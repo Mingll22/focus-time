@@ -54,7 +54,7 @@ python -m focus.server
 日常使用 WSL Codex CLI 开发。已配置本机短路径时，从 WSL 进入项目可用：
 
 ```bash
-codex-code -C "$HOME/data/admin/focus-time"
+codex-code -C "$HOME/data/focus-time"
 ```
 
 该入口是指向 Windows 工作区的符号链接。Windows 登录自启继续使用实际的 Windows 路径。需要从 WSL 启动正常服务时，先进入项目目录，再通过 Windows 互操作调用现有启动脚本：
