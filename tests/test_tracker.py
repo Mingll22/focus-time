@@ -1,0 +1,198 @@
+import gzip
+import json
+import sqlite3
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+from focus.manage import export, replay
+from focus.events import InputEvent
+from focus.tracker import Tracker, midnight
+
+
+class TrackingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "focus.sqlite3"
+        self.tracker = Tracker(self.path)
+        self.base = midnight(date(2026, 9, 15)) + 9 * 3600
+
+    def tearDown(self):
+        self.tracker.close()
+        self.tmp.cleanup()
+
+    def tick(self, seconds, idle=0, **kwargs):
+        self.tracker.sample(self.base + seconds, seconds, idle, run_id="test", **kwargs)
+
+    def active(self):
+        return sum(r["end"] - r["start"] for r in self.tracker.rows(self.base - 86400, self.base + 86400)
+                   if r["kind"] == "active")
+
+    def test_short_break_is_kept(self):
+        for second in range(0, 121, 2):
+            self.tick(second, second)
+        self.tick(122, 0)
+        self.assertEqual(self.active(), 122)
+
+    def test_live_day_does_not_label_sampling_delay_as_offline(self):
+        self.tick(0)
+        self.tick(2)
+        live = self.tracker.day("2026-09-15", self.base + 3)
+        self.assertEqual(live["intervals"][-1]["kind"], "active")
+        self.assertEqual(live["intervals"][-1]["end"], self.base + 2)
+        stale = self.tracker.day("2026-09-15", self.base + 13)
+        self.assertEqual(stale["intervals"][-1]["kind"], "offline")
+        self.assertEqual(stale["intervals"][-1]["start"], self.base + 2)
+
+    def test_long_break_removes_entire_idle_tail(self):
+        for second in range(0, 321, 2):
+            self.tick(second, max(0, second - 20))
+        self.assertEqual(self.active(), 20)
+        self.assertEqual(self.tracker.state, "away")
+        self.tick(322, 0)
+        self.tick(324, 0)
+        self.assertEqual(self.active(), 22)
+
+    def test_threshold_boundary(self):
+        for second in range(0, 300, 2):
+            self.tick(second, second)
+        self.assertEqual(self.active(), 298)
+        self.tick(300, 300)
+        self.assertEqual(self.active(), 0)
+
+    def test_lock_and_pause(self):
+        self.tick(0)
+        self.tick(2)
+        self.tick(4, locked=True)
+        self.tick(6, locked=True)
+        self.tracker.set_paused(True)
+        self.tick(8)
+        self.tick(10)
+        self.assertEqual(self.active(), 4)
+        self.assertEqual(self.tracker.state, "paused")
+
+    def test_suspend_not_counted(self):
+        self.tick(0)
+        self.tick(2)
+        self.tick(3600)
+        self.tick(3602)
+        self.assertEqual(self.active(), 4)
+
+    def test_restart_not_counted(self):
+        self.tick(0)
+        self.tick(2)
+        self.tracker.close()
+        self.tracker = Tracker(self.path)
+        self.tick(4000)
+        self.tick(4002)
+        self.assertEqual(self.active(), 4)
+
+    def test_midnight_split_and_zero_day_average(self):
+        self.base = midnight(date(2026, 9, 16)) - 4
+        for sec in range(0, 9, 2):
+            self.tick(sec)
+        report = self.tracker.report("2026-09-15", "2026-09-17")
+        self.assertEqual([d["active_seconds"] for d in report["days"]], [4, 4, 0])
+        self.assertEqual(report["active_day_average_seconds"], 4)
+        self.assertEqual(report["average_seconds"], 3)
+        self.assertEqual(report["longest_seconds"], 8)
+
+    def test_error_does_not_count_as_active(self):
+        self.tick(0, error="probe unavailable")
+        self.tick(2, error="probe unavailable")
+        self.assertEqual(self.active(), 0)
+        self.assertEqual(self.tracker.status(self.base + 2)["error"], "probe unavailable")
+
+    def test_clock_backwards_never_overlaps(self):
+        self.tick(0)
+        self.tick(2)
+        self.tick(-10)
+        self.tick(4)
+        rows = self.tracker.rows(self.base - 100, self.base + 100)
+        self.assertTrue(all(r["end"] >= r["start"] for r in rows))
+        self.assertTrue(all(a["end"] <= b["start"] for a, b in zip(rows, rows[1:])))
+
+    def test_settings_are_persisted_and_validated(self):
+        for changes in ({"idle_minutes": 0}, {"idle_minutes": True}, {"foo": 1}):
+            with self.assertRaises(ValueError):
+                self.tracker.configure(changes)
+        self.tracker.configure({"idle_minutes": 10})
+        self.tracker.close()
+        self.tracker = Tracker(self.path)
+        self.assertEqual(self.tracker.settings["idle_minutes"], 10)
+
+    def test_raw_logs_replay_with_different_threshold(self):
+        for second in range(0, 401, 2):
+            self.tick(second, max(0, second - 20))
+        self.assertEqual(self.active(), 20)
+        path = Path(self.tmp.name) / "replayed.sqlite3"
+        self.assertEqual(replay(self.path, path, 10), 201)
+        rebuilt = Tracker(path)
+        try:
+            self.assertEqual(rebuilt.report("2026-09-15", "2026-09-15")["total_seconds"], 400)
+        finally:
+            rebuilt.close()
+        self.assertEqual(self.active(), 20)
+
+    def test_replay_preserves_original_rules_and_run_gaps(self):
+        self.tick(0)
+        self.tick(2)
+        self.tracker.configure({"idle_minutes": 10})
+        self.tick(4)
+        self.tracker.begin_run()
+        self.tracker.sample(self.base + 100, 0, run_id="next-run")
+        self.tracker.sample(self.base + 102, 2, run_id="next-run")
+        path = Path(self.tmp.name) / "original-rules.sqlite3"
+        replay(self.path, path)
+        rebuilt = Tracker(path)
+        try:
+            self.assertEqual(rebuilt.report("2026-09-15", "2026-09-15")["total_seconds"], self.active())
+        finally:
+            rebuilt.close()
+
+    def test_export_and_replay_preserve_key_identifiers(self):
+        self.tick(0)
+        self.tracker.add_events([InputEvent(self.base, self.base, "key_down", 1, 0, 65, 30, "A", flags=0)])
+        out = Path(self.tmp.name) / "events.jsonl.gz"
+        counts = export(self.path, out)
+        with gzip.open(out, "rt", encoding="utf-8") as stream:
+            rows = [json.loads(line) for line in stream]
+        self.assertEqual(rows[-1]["type"], "complete")
+        self.assertEqual(counts["input_events"], 1)
+        self.assertTrue(rows[0]["contains_key_identifiers"])
+        self.assertFalse(rows[0]["contains_decoded_text"])
+        event = next(row["data"] for row in rows if row["type"] == "input_events")
+        self.assertEqual(event["vk_code"], 65)
+        self.assertEqual(event["key_name"], "A")
+        rebuilt = Path(self.tmp.name) / "replayed.sqlite3"
+        replay(self.path, rebuilt)
+        with sqlite3.connect(rebuilt) as db:
+            self.assertEqual(db.execute("SELECT vk_code,scan_code,key_name,flags FROM input_events").fetchone(),
+                             (65, 30, "A", 0))
+        with self.assertRaises(ValueError):
+            export(self.path, out)
+
+    def test_existing_event_database_gets_nullable_detail_columns(self):
+        legacy = Path(self.tmp.name) / "legacy.sqlite3"
+        with sqlite3.connect(legacy) as db:
+            db.execute("CREATE TABLE input_events (id INTEGER PRIMARY KEY, start REAL, end REAL, kind TEXT, count INTEGER, injected INTEGER)")
+            db.execute("INSERT INTO input_events VALUES (1,1,1,'key_down',1,0)")
+        migrated = Tracker(legacy)
+        try:
+            old = migrated.db.execute("SELECT * FROM input_events").fetchone()
+            self.assertEqual(old["id"], 1)
+            self.assertIsNone(old["vk_code"])
+            migrated.add_events([InputEvent(2, 2, "mouse_extra_down", 1, 0, mouse_button="x2", flags=0)])
+        finally:
+            migrated.close()
+        reopened = Tracker(legacy)
+        try:
+            self.assertEqual(reopened.db.execute("SELECT COUNT(*) FROM input_events").fetchone()[0], 2)
+            self.assertEqual(reopened.db.execute("SELECT mouse_button FROM input_events WHERE id=2").fetchone()[0], "x2")
+        finally:
+            reopened.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

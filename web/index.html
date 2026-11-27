@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>工作专注时间</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/codex.css">
+  <script src="/codex.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到内容</a>
+  <header class="app-header">
+    <a href="#overview" class="brand" aria-label="工作专注时间，今天"><img src="/favicon.svg" alt=""><span>工作专注时间</span></a>
+    <nav class="floating-nav" id="navigation" aria-label="主导航"></nav>
+    <div class="header-controls">
+    <div class="statusbar" id="statusbar" aria-label="采集状态">
+      <div class="status-copy"><strong id="global-state">正在连接</strong><span id="global-note">正在读取本机采集服务</span></div>
+      <div class="status-actions"><button id="global-action" class="button soft" disabled>连接中</button></div>
+    </div>
+    </div>
+  </header>
+  <div class="workspace">
+    <main id="main" tabindex="-1"></main>
+    <footer class="page-foot"><span>数据只保存在这台电脑</span><span id="updated-at">等待首次同步</span></footer>
+  </div>
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <div id="notification" class="notification" role="status" aria-live="polite" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+</body>
+</html>
