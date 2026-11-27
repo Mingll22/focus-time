@@ -49,6 +49,24 @@ python -m focus.server
 服务状态：<http://127.0.0.1:8765/api/status>。
 重复启动不会创建第二个同端口服务。其他进程占用端口时启动失败并提示，不终止其他进程。
 
+## WSL 开发与 Windows 验收
+
+日常使用 WSL Codex CLI 开发。已配置本机短路径时，从 WSL 进入项目可用：
+
+```bash
+codex-code -C "$HOME/data/admin/focus-time"
+```
+
+该入口是指向 Windows 工作区的符号链接。Windows 登录自启继续使用实际的 Windows 路径。需要从 WSL 启动正常服务时，先进入项目目录，再通过 Windows 互操作调用现有启动脚本：
+
+```bash
+powershell.exe -NoProfile -NonInteractive -File "$(wslpath -w "$(pwd -P)/Start.ps1")"
+```
+
+WSL 可用 `python3 -B -m unittest discover -s tests` 和 `node --test tests/test_web_charts.js tests/test_web_data.js` 验证业务逻辑、接口和前端行为。需要验证 Windows 原生运行时，可从同一工作目录用 WSL 调用 Windows 的 `python.exe` 执行同一套 Python 测试。真实采集检查读取 `/api/status`，确认最近两次查询之间 `last_sample` 前进且 `error` 为空。锁屏、休眠、注销和登录自启的全流程需要对应的真实系统事件。
+
+正式服务从自己的工作目录读取网页文件。需要反复改前端或验证后端变更时，在独立源码检出启动预览，使用空闲端口（如 `8766`）、独立 `--data` 路径与 `--no-focus-collector`。在临时数据库的目录预先放入内容为 `{"sources":[]}` 的 `codex-sources.json`，避免预览实例扫描真实 Codex 历史。使用 Chrome DevTools MCP 联调。真实数据库始终由正式的 Windows 采集进程管理。
+
 ## 计时口径
 
 默认 5 分钟离开阈值，可改为 1–60 分钟。每日目标默认 240 分钟。
@@ -105,6 +123,14 @@ python -m focus.manage replay --idle-minutes 10 --output .\data\replayed-10min.s
 
 页面只保留各区块当前成功的数据与对应 URL，不创建持久缓存。每 15 秒只刷新包含今天的范围，历史范围在手动重试或重新加载页面时刷新；已有请求未完成时不叠加轮询。失败明确显示，换范围不会把旧数据标为新日期。键鼠聚合使用独立的只读 WAL 连接，不持有采集与状态接口的共享锁。
 
+## 会话观察
+
+“会话”页是可选的本机只读观察面板。它按项目、线程和已有的 turn 关联显示日志。重点消息展示用户实际提交的输入、公开进度和最终回复。工具输出、环境上下文和日志中已有的公开摘要可按需查看。同一消息的多种表示在时间线去重，原始记录保留顺序和来源。缺少时间、phase 或 turn 信息时保留未知，日志静默时任务状态仍可能未知。
+
+数据源通过本机 `data/codex-sources.json`（或 `--codex-config`）配置。每项包含 `id`、`label`、`path`，`interval_seconds` 默认 30 秒。`sources: []` 关闭来源扫描。缺少配置文件时，现有代码默认扫描运行进程所用 Codex home 下的 `sessions`，因此需要保持关闭的环境应显式使用空来源。Windows 与 WSL 是独立来源，覆盖范围取决于实际配置、可访问路径与日志格式。当前观察器扫描追加式 `.jsonl`，压缩历史和 App 的分页数据库未接入。
+
+`data/codex.sqlite3` 是会话派生索引，与记账主库 `data/focus.sqlite3` 生命周期独立。观察器保留文件读取位置，按批处理历史，只在完整记录入库后前移检查点。首次回填有 I/O 成本，实际可见延迟由 Codex 落盘、轮询和页面刷新共同决定。遇到丢条、重条或延迟时，分别检查来源状态、原始日志、续读位置和页面分页。观察面板的范围止于读取和展示，独立的个人工作台负责对话与执行。
+
 ## HTTP 接口
 
 所有写入使用 JSON；无跨域开放。日期采用 `YYYY-MM-DD`，范围最多 366 天且不允许未来结束日期。
@@ -133,7 +159,7 @@ python -m unittest discover -s tests -v
 ```
 
 测试覆盖短暂停顿、达到阈值回扣、暂停、锁屏状态、休眠间隔、跨日、重启、异常、时钟回拨、持久化、重算、完整导出、HTTP 参数和事件分页。
-自动测试里的锁屏/休眠使用可控观测值，不会实际锁定或休眠你的电脑；真实系统锁屏/休眠验收需另行手动完成。
+自动测试里的锁屏和休眠使用可控观测值。真实的锁屏、休眠和重新登录需观察对应的 Windows 会话事件。
 
 ## 参考
 
