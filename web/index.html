@@ -14,15 +14,7 @@
   <header class="app-header">
     <a href="#overview" class="brand" aria-label="Focus Time 首页"><img src="/favicon.svg" alt=""><span lang="en">Focus Time</span></a>
     <nav class="floating-nav" id="navigation" aria-label="主导航"></nav>
-    <div class="header-controls">
-      <div class="statusbar" id="statusbar" role="group" aria-label="采集状态">
-        <div class="status-copy">
-          <strong id="global-state"><span class="status-label">正在连接</span></strong>
-          <span id="global-note">正在读取本机采集服务</span>
-        </div>
-        <div class="status-actions"><button id="global-action" class="button soft" disabled><span class="action-label">连接中</span></button></div>
-      </div>
-    </div>
+    <button type="button" id="global-action" class="icon-button recording-control" aria-label="正在连接采集服务" disabled></button>
   </header>
   <div class="workspace">
     <main id="main" tabindex="-1"></main>
