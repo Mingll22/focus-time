@@ -57,7 +57,28 @@ function notify(message,error=false){clearTimeout(notifyTimer);const el=$('#noti
 async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await fetch(path,{...options,signal:controller.signal,headers:{...options.headers,...(options.body?{'Content-Type':'application/json'}:{})}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.error||`请求失败 (${res.status})`);}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
 const reportURL=(a,b,inputs=false)=>`/api/report?start=${a}&end=${b}${inputs?'&inputs=1':''}`;
 function comparison(field){if(!model.summary||!model.prior)return '';const before=model.prior[field],now=model.summary[field];if(!model.prior.days.some(d=>d.observed_seconds>0))return '<span>上期无记录</span>';if(field==='active_days'){const change=now-before;return `<span class="comparison ${change<0?'negative':''}">${change>0?'+':''}${change} 天</span><span>较上期</span>`;}if(!before)return '<span>上期无专注</span>';const pct=Math.round((now-before)/before*100);return `<span class="comparison ${pct<0?'negative':''}">${pct>0?'↑ +':pct<0?'↓ ':''}${pct}%</span><span>较上期</span>`;}
-function rangeTabs(){return `<div class="segmented range-tabs" role="group" aria-label="统计日期范围">${[['1',model.view==='overview'&&model.selectedDay!==model.today?'当天':'今天'],['7','近七天'],['30','近一个月'],['year','今年'],['custom','自选日期']].map(([v,t])=>`<button data-action="range" data-value="${v}" aria-pressed="${model.range===v}">${t}</button>`).join('')}</div>`;}
+function pageHeading(title,controls=''){
+  return `<header class="page-heading"><h1>${title}</h1>${controls}</header>`;
+}
+function dateButton(action,content,attrs=''){
+  return `<button type="button" class="date-button" data-action="${action}" aria-haspopup="dialog" ${attrs}>${icon('calendar')}${content}</button>`;
+}
+function rangeTabs({chart=false}={}){
+  const dayLabel=model.view==='overview'&&model.selectedDay!==model.today?'当天':'今天';
+  const options=[['1',dayLabel],['7','近七天'],['30','近一个月'],['year','今年']];
+  if(chart)options.push(['custom','自选日期']);
+  return `<div class="segmented range-tabs" role="group" aria-label="${chart?'节奏统计范围':'日期范围快捷选项'}">${options.map(([v,t])=>`<button data-action="range" data-value="${v}" aria-pressed="${model.range===v}">${t}</button>`).join('')}</div>`;
+}
+function periodLabel(){
+  return model.start===model.end?model.start:`${model.start} 至 ${model.end}`;
+}
+function rangeControls(){
+  return `<div class="date-toolbar range-controls" role="group" aria-label="统计日期">
+    ${rangeTabs()}
+    ${dateButton('range',`<span class="sr-only">自选日期，</span><span id="period-label">${periodLabel()}</span>`,
+      `data-value="custom" data-focus="date-range" aria-pressed="${model.range==='custom'}" title="自选日期"`)}
+  </div>`;
+}
 function stats(){const r=model.summary;return `<div class="stats-grid">${[['clock','总专注时长','total_seconds',''],['chart','日均专注时长','average_seconds',''],['calendar','活跃天数','active_days',''],['fire','最长连续专注','longest_seconds','orange']].map(([symbol,name,field,color])=>`<div class="stat"><span class="stat-icon ${color}">${icon(symbol)}</span><div class="stat-body"><div class="stat-name">${name}${field==='average_seconds'?help('总专注时长 ÷ 所选范围全部天数，包含零记录日。'):''}</div><div class="stat-value">${field==='active_days'?`<span class="duration">${r?r.active_days:'—'}<small>天</small></span>`:duration(r?.[field])}</div><div class="stat-bottom">${comparison(field)}</div></div></div>`).join('')}</div>`;}
 function heatmapSummary(){return `<div class="summary-heatmap">${panelHead('半年热力图'+help('格内数字为每日专注时长四舍五入后的小时数；颜色按实际时长划分，悬停或聚焦查看精确时长。'),`<div class="heatmap-controls"><button class="button quiet" id="exit-day-selection" data-action="exit-day-selection" hidden>${icon('left')}<span>返回原范围</span></button><div class="year-control">${arrow('half-prev','前半年','left')}<span id="heatmap-year">${model.year}年</span>${arrow('half-next','后半年')}</div></div>`)}<div id="heatmap"></div><p class="stale-note" id="heatmap-note"></p></div>`;}
 function quote(){return `<aside class="quote" ${prefs.quotes?'':'hidden'}><p>专注当下，时间自有回响。</p></aside>`;}
@@ -72,19 +93,20 @@ function inputs(counts){
 }
 function inputPanel(title='输入活动（今日）'){return `<section class="panel">${panelHead(title+help('此处显示次数；具体按键和鼠标操作保存在事件日志，次数不代表专注程度。'))}<div id="input-counts"></div></section>`;}
 function emptyState(title,description,symbol='file'){return `<div class="empty-state">${icon(symbol)}<strong>${title}</strong><p>${description}</p></div>`;}
-function overviewDate(isToday){
-  return `<header class="overview-date">
-    <div class="overview-date-title"><h1 id="overview-title">${isToday?'今天':'当日记录'}</h1>${isToday?'':button('return-today','回到今天','','quiet')}</div>
-    <div class="records-picker" role="group" aria-label="查看每日记录">
+function dayControls(isToday){
+  return `<div class="date-toolbar records-picker" role="group" aria-label="查看每日记录">
+    ${isToday?'':button('return-today','回到今天','','quiet')}
+    <div class="day-controls">
       ${arrow('day-prev','前一天','left')}
-      <button type="button" class="date-button" data-action="pick-day" data-focus="pick-day" aria-haspopup="dialog">${icon('calendar')}<time datetime="${model.selectedDay}">${model.selectedDay}</time><span>${weekday(model.selectedDay)}</span></button>
+      ${dateButton('pick-day',`<time datetime="${model.selectedDay}">${model.selectedDay}</time><span class="weekday">${weekday(model.selectedDay)}</span>`,
+        'data-focus="pick-day"')}
       ${arrow('day-next','后一天','chevron',isToday?'disabled':'')}
     </div>
-  </header>`;
+  </div>`;
 }
 function overviewLayout(){const isToday=model.selectedDay===model.today;return `
-  ${isToday?`<section class="panel focus-stage" aria-labelledby="overview-title">
-    ${overviewDate(isToday)}
+  ${pageHeading(isToday?'今天':'当日记录',dayControls(isToday))}
+  ${isToday?`<section class="panel focus-stage" aria-label="今日专注进度">
     <div class="focus-summary">
       <div class="goal"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle id="goal-arc" class="ring-value" cx="100" cy="100" r="86" stroke-dasharray="0 541"/></svg><div class="ring-content" id="goal-content"></div></div><div class="goal-foot" id="goal-foot"></div></div>
       <div class="focus-context">
@@ -94,25 +116,25 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
       </div>
       <div class="focus-actions">${button('today-detail','查看时间片段','chevron','soft')}<a class="button quiet" href="#settings">${icon('target')}调整目标</a></div>
     </div>
-  </section>`:`<section class="panel history-metrics" aria-labelledby="overview-title">${overviewDate(isToday)}<div id="day-metrics" class="metrics-four"></div></section>`}
-  <section class="panel rhythm-panel">${panelHead(model.range==='1'?'当天的节奏':'最近的节奏',rangeTabs())}<div class="chart" id="daily-chart"></div>${model.range!=='1'?`<details class="disclosure"><summary>统计摘要 ${icon('chevron')}</summary><div id="statistics"></div></details>`:''}<div class="stale-note" id="statistics-note"></div></section>
+  </section>`:`<section class="panel history-metrics" aria-label="当日专注指标"><div id="day-metrics" class="metrics-four"></div></section>`}
+  <section class="panel rhythm-panel">${panelHead(model.range==='1'?'当天的节奏':'最近的节奏',rangeTabs({chart:true}))}<div class="chart" id="daily-chart"></div>${model.range!=='1'?`<details class="disclosure"><summary>统计摘要 ${icon('chevron')}</summary><div id="statistics"></div></details>`:''}<div class="stale-note" id="statistics-note"></div></section>
   <section class="panel day-preview" id="day-records">${panelHead('当天记录',timelineLegend())}<div id="timeline"></div><details class="disclosure record-disclosure"><summary>时间片段 <span id="interval-count"></span>${icon('chevron')}</summary>${collectionToolbar('record')}<div id="interval-table" class="table-scroll"></div></details><details class="disclosure"><summary>当日输入与计时说明 ${icon('chevron')}</summary><div id="input-counts"></div><div class="notice-box" id="detail-notice"></div></details></section>`;}
 function timelineLegend(){return `<div class="timeline-legend">${[['active','专注工作'],['away','离开/锁屏'],['paused','手动暂停'],['offline','未记录']].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
 function settingControl(key,title,description,min,max,step){const value=model.status?.settings[key]??(key==='idle_minutes'?5:240);return `<div class="setting-row"><div><h3><label for="${key}">${title}</label>${help(description)}</h3></div><div><div class="stepper"><div class="stepper-controls"><button type="button" data-action="step" data-field="${key}" data-step="-${step}" aria-label="减少${title}">−</button><input id="${key}" name="${key}" type="number" min="${min}" max="${max}" step="1" value="${value}" required aria-describedby="settings-feedback"><button type="button" data-action="step" data-field="${key}" data-step="${step}" aria-label="增加${title}">+</button></div><span class="unit">分钟</span></div><input class="range-input" type="range" min="${min}" max="${max}" step="1" value="${value}" data-sync="${key}" aria-label="${title}滑块"><div class="range-labels"><span>${min}</span><span>${max}${key==='daily_goal_minutes'?'（24 小时）':''}</span></div></div></div>`;}
 function appearanceOptions(key,options){return `<div class="segmented" aria-label="${key==='theme'?'主题模式':'时间显示格式'}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
-function settingsLayout(){return `<div class="page-heading"><h1>设置</h1></div><section class="panel settings-status"><div><div class="status-heading">${dot('active')}当前状态</div><h2 id="settings-status-text">正在读取采集状态</h2></div><div class="settings-current">${icon('computer')}<div id="settings-current-text"></div></div>${button('today-detail','查看今日记录','chevron')}</section><div class="settings-grid"><div class="stack"><section class="panel">${panelHead('专注识别设置'+help('更改设置只用于后续识别，不修改历史记录。'))}<form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>${settingControl('idle_minutes','离开阈值','键盘、鼠标按键和滚轮在设定时间内均无操作时，判定为离开；移动鼠标不计。',1,60,1)}${settingControl('daily_goal_minutes','每日目标','设置每天期望的专注时长，用于目标进度统计。',15,1440,15)}<div class="settings-save"><button class="button" type="submit" id="save-settings">${icon('save')}保存设置</button><span id="settings-feedback" class="save-feedback" aria-live="polite"></span></div></form></section><section class="panel">${panelHead(icon('info')+' 关于')}<div class="about-content"><div><div class="about-brand"><img src="/favicon.svg" alt=""><div><strong>工作专注时间</strong><p class="subtle">专注当下，成就更好的自己。</p></div></div><span class="subtle">版本 <span id="app-version">0.1.0</span> · 本机运行</span></div><div class="about-links">${button('help','使用帮助','file','quiet')}${button('privacy','数据与隐私','shield','quiet')}</div></div></section></div><div class="stack"><section class="panel export-card">${panelHead(icon('download')+' 数据导出')}<h3>导出所选日期范围 CSV</h3><p class="section-description">导出每日专注汇总，用于个人备份或进一步分析。</p><div class="export-dates"><button class="date-button" data-action="export-start" id="export-start">${icon('calendar')}${model.exportStart}</button><span>至</span><button class="date-button" data-action="export-end" id="export-end">${icon('calendar')}${model.exportEnd}</button></div>${button('export','导出 CSV','download','soft wide')}<div class="notice-box"><strong>${icon('info')}原始数据始终保留</strong>完整事件日志、数据库备份与历史重算由本机命令行工具提供。${button('data-help','查看使用方式','','quiet')}</div></section><section class="panel">${panelHead(icon('computer')+' 界面与显示')}<div class="preference-row"><span>主题模式</span>${appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']])}</div><div class="preference-row"><span>时间格式</span>${appearanceOptions('hour12',[[false,'24 小时制'],[true,'12 小时制']])}</div><div class="preference-row"><span>显示鼓励语</span><button class="switch" role="switch" aria-label="显示鼓励语" aria-checked="${prefs.quotes}" data-action="quotes"></button></div></section>${quote()}</div></div>`;}
-function analysisLayout(){return `<div class="page-heading"><div><h1>统计分析</h1><p id="period-label"></p></div>${rangeTabs()}</div>
+function settingsLayout(){return `${pageHeading('设置')}<section class="panel settings-status"><div><div class="status-heading">${dot('active')}当前状态</div><h2 id="settings-status-text">正在读取采集状态</h2></div><div class="settings-current">${icon('computer')}<div id="settings-current-text"></div></div>${button('today-detail','查看今日记录','chevron')}</section><div class="settings-grid"><div class="stack"><section class="panel">${panelHead('专注识别设置'+help('更改设置只用于后续识别，不修改历史记录。'))}<form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>${settingControl('idle_minutes','离开阈值','键盘、鼠标按键和滚轮在设定时间内均无操作时，判定为离开；移动鼠标不计。',1,60,1)}${settingControl('daily_goal_minutes','每日目标','设置每天期望的专注时长，用于目标进度统计。',15,1440,15)}<div class="settings-save"><button class="button" type="submit" id="save-settings">${icon('save')}保存设置</button><span id="settings-feedback" class="save-feedback" aria-live="polite"></span></div></form></section><section class="panel">${panelHead(icon('info')+' 关于')}<div class="about-content"><div><div class="about-brand"><img src="/favicon.svg" alt=""><div><strong>工作专注时间</strong><p class="subtle">专注当下，成就更好的自己。</p></div></div><span class="subtle">版本 <span id="app-version">0.1.0</span> · 本机运行</span></div><div class="about-links">${button('help','使用帮助','file','quiet')}${button('privacy','数据与隐私','shield','quiet')}</div></div></section></div><div class="stack"><section class="panel export-card">${panelHead(icon('download')+' 数据导出')}<h3>导出所选日期范围 CSV</h3><p class="section-description">导出每日专注汇总，用于个人备份或进一步分析。</p><div class="export-dates"><button class="date-button" data-action="export-start" id="export-start">${icon('calendar')}${model.exportStart}</button><span>至</span><button class="date-button" data-action="export-end" id="export-end">${icon('calendar')}${model.exportEnd}</button></div>${button('export','导出 CSV','download','soft wide')}<div class="notice-box"><strong>${icon('info')}原始数据始终保留</strong>完整事件日志、数据库备份与历史重算由本机命令行工具提供。${button('data-help','查看使用方式','','quiet')}</div></section><section class="panel">${panelHead(icon('computer')+' 界面与显示')}<div class="preference-row"><span>主题模式</span>${appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']])}</div><div class="preference-row"><span>时间格式</span>${appearanceOptions('hour12',[[false,'24 小时制'],[true,'12 小时制']])}</div><div class="preference-row"><span>显示鼓励语</span><button class="switch" role="switch" aria-label="显示鼓励语" aria-checked="${prefs.quotes}" data-action="quotes"></button></div></section>${quote()}</div></div>`;}
+function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
   <section class="panel analysis-summary" aria-label="统计摘要与半年热力图"><div id="statistics"></div><div class="stale-note" id="statistics-note"></div>${heatmapSummary()}</section>
   <section class="panel activity-panel">${panelHead('活动趋势'+help('专注时长按电脑活动估算，包含短暂停顿；单日按小时、多日按天展示。活动次数统计键盘按下、鼠标按下与滚轮。连线不改变原始数值。'),`<div class="activity-controls"><div class="segmented" aria-label="活动趋势指标">${[['duration','专注时长'],['count','活动次数']].map(([v,t])=>`<button data-action="activity-metric" data-value="${v}" aria-pressed="${model.activityMetric===v}">${t}</button>`).join('')}</div><span class="activity-granularity" id="activity-granularity"></span></div>`)}<div id="activity-chart"></div><p class="stale-note" id="activity-note"></p></section>
   <div class="analysis-charts"><section class="panel">${panelHead('<span id="daily-chart-title">每日专注时长</span>')}<div class="chart" id="daily-chart"></div></section><section class="panel">${panelHead('一天中的专注分布','', '所选范围累计')}<div class="hour-chart" id="hour-chart"></div></section></div>`;}
-function behaviorLayout(){return `<div class="page-heading"><div><h1>输入活动</h1><p id="period-label"></p></div>${rangeTabs()}</div>
+function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总',help('输入次数不代表生产力；软件注入事件可能包含在其中。'))}<div id="input-counts"></div></section>
   <section class="panel behavior-summary">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span>${button('more-events','加载更多','','soft')}</div></section>`;}
 function renderShell(){
   hideTip();
   const main=$('#main');
-  const dateAction=document.activeElement.closest('.overview-date button')?.dataset.action;
-  const rangeValue=document.activeElement.closest('.range-tabs button')?.dataset.value;
+  const dateAction=document.activeElement.closest('.records-picker button')?.dataset.action;
+  const rangeValue=document.activeElement.closest('[data-action=range]')?.dataset.value;
   main.dataset.view=model.view;
   main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
   $$('.nav-link').forEach(el=>{
@@ -123,14 +145,35 @@ function renderShell(){
   });
   applyPrefs();paint();
   if(dateAction){
-    const button=$(`.overview-date [data-action="${dateAction}"]:enabled`)||$('.records-picker .date-button');
+    const button=$(`.records-picker [data-action="${dateAction}"]:enabled`)||$('.records-picker .date-button');
     button?.focus({preventScroll:true});
   }
   if(rangeValue)$('[data-action="range"][aria-pressed="true"]')?.focus({preventScroll:true});
 }
 const collectorUnavailable=()=>!model.connected||!model.status||['offline','unknown'].includes(model.status.state);
 function syncSettingsForm(){const form=$('#settings-form');if(!form||!model.status||form.dataset.initialized||form.dataset.dirty)return;for(const key of ['idle_minutes','daily_goal_minutes']){$('#'+key).value=model.status.settings[key];$(`[data-sync="${key}"]`).value=model.status.settings[key];}form.dataset.initialized='true';}
-function paintStatus(){syncSettingsForm();const s=model.status,disconnected=!model.connected||!s||s.state==='offline'||s.state==='unknown';const paused=!!s?.settings.paused;let title=disconnected?'采集已断开':paused?'已暂停':s.state==='away'?'已离开':s.state==='locked'?'已锁屏':'正在记录';const bar=$('#statusbar');bar.className=`statusbar${disconnected?' disconnected':paused?' paused':''}`;markup('#global-state',disconnected?icon('alert')+title:paused?icon('pause')+title:dot(s.state)+title);$('#global-note').textContent=disconnected?'无法获取最新数据，历史报表可能不完整。':paused?'记录已暂停，点击继续记录可恢复':model.view==='overview'&&model.todayReport?`今日已记录 ${fmt(model.todayReport.total_seconds)}`:'数据保存在本机';const action=$('#global-action');action.innerHTML=icon(disconnected?'refresh':paused?'play':'pause')+(disconnected?'重试连接':paused?'继续记录':'暂停记录');action.dataset.action=disconnected?'retry':'toggle';action.disabled=actionBusy;action.className=`button ${paused||disconnected?'':'soft'}`;if($('#settings-status-text')){$('#settings-status-text').textContent=title==='正在记录'?'正在记录专注时间':title;$('#settings-current-text').innerHTML=`当前：${escapeHTML(disconnected?'采集不可用':labels[s.state])}<br>${s?.state_since?`开始于 ${timeText(s.state_since)}`:'等待采集连接'}`;$('#app-version').textContent=s?.version||'—';}
+function paintStatus(){
+  syncSettingsForm();
+  const s=model.status;
+  const disconnected=collectorUnavailable();
+  const paused=!!s?.settings.paused;
+  const title=disconnected?'采集已断开':paused?'已暂停':s.state==='away'?'已离开':s.state==='locked'?'已锁屏':'正在记录';
+  const statusMark=disconnected?icon('alert'):paused?icon('pause'):dot(s.state);
+  $('#statusbar').className=`statusbar${disconnected?' disconnected':paused?' paused':''}`;
+  markup('#global-state',`${statusMark}<span class="status-label">${title}</span>`);
+  $('#global-note').textContent=disconnected?'无法获取最新数据，历史报表可能不完整。':paused?'记录已暂停，点击继续记录可恢复':model.view==='overview'&&model.todayReport?`今日已记录 ${fmt(model.todayReport.total_seconds)}`:'数据保存在本机';
+  const action=$('#global-action');
+  const actionLabel=disconnected?'重试连接':paused?'继续记录':'暂停记录';
+  action.innerHTML=`${icon(disconnected?'refresh':paused?'play':'pause')}<span class="action-label">${actionLabel}</span>`;
+  action.title=`${title} · ${actionLabel}`;
+  action.dataset.action=disconnected?'retry':'toggle';
+  action.disabled=actionBusy;
+  action.className=`button ${paused||disconnected?'':'soft'}`;
+  if($('#settings-status-text')){
+    $('#settings-status-text').textContent=title==='正在记录'?'正在记录专注时间':title;
+    $('#settings-current-text').innerHTML=`当前：${escapeHTML(disconnected?'采集不可用':labels[s.state])}<br>${s?.state_since?`开始于 ${timeText(s.state_since)}`:'等待采集连接'}`;
+    $('#app-version').textContent=s?.version||'—';
+  }
   if(!$('#session-label'))return;
   const sec=model.todayReport?.total_seconds,goal=s?.settings.daily_goal_minutes,percent=sec!=null&&goal?Math.round(sec/(goal*60)*100):null;
   markup('#goal-content',disconnected?`${icon('alert')}<strong class="hero-error">无法获取<br>实时数据</strong><small>采集服务已断开</small>`:`${duration(sec)}<small>今日专注时长</small>`);
@@ -337,7 +380,7 @@ function paintTimeline(){if(!$('#timeline'))return;if(!model.day){markup('#timel
 }
 function paintSegment(){if(!$('#segment-detail')||!model.day)return;const rows=model.day?.intervals||[];if(model.selectedSegment==null||!rows[model.selectedSegment])model.selectedSegment=Math.max(0,rows.findIndex(r=>r.kind==='active'));const r=rows[model.selectedSegment];markup('#segment-detail',r?`<div class="segment-detail"><div class="segment-summary">${dot(r.kind)}${labels[r.kind]}<span class="subtle">${timeText(r.start)} – ${intervalEndText(r.end)}</span></div><div class="segment-duration">${duration(r.end-r.start)}</div><div class="segment-description">${icon('computer')}<div><strong>状态说明</strong>${descriptions[r.kind]}</div></div></div>`:emptyState('尚无片段','请选择一个有记录的日期。'));$('[data-action="segment-prev"]').disabled=!r||model.selectedSegment===0;$('[data-action="segment-next"]').disabled=!r||model.selectedSegment>=rows.length-1;$$('#interval-table tr[data-index]').forEach(el=>el.classList.toggle('selected',Number(el.dataset.index)===model.selectedSegment));}
 function paintDayMetrics(){if(!$('#day-metrics'))return;const r=model.dayReport?.days[0];const goal=model.status?.settings.daily_goal_minutes;const pc=r&&goal?Math.round(r.active_seconds/(goal*60)*100):null;markup('#day-metrics',[[icon('clock')+' 专注总时长',duration(r?.active_seconds),`目标 ${goal?fmt(goal*60):'—'}`],[icon('chart')+' 最长连续专注',duration(r?.longest_seconds),'当日最长连续时间段'],[icon('calendar')+' 专注时段',`<span class="duration">${r?r.sessions:'—'}<small>个</small></span>`,'按连续活跃区间统计'],[icon('target')+' 日目标达成',`<span class="duration">${pc==null?'—':pc}<small>${pc==null?'':'%'}</small></span>`,pc==null?'':pc>=100?'当日目标已达成':`距离目标 ${fmt(goal*60-r.active_seconds)}`]].map(([name,value,sub])=>`<div class="stat"><div class="stat-name">${name}</div>${value}<div class="stat-bottom">${sub}</div></div>`).join(''));$('[data-action="day-next"]').disabled=model.selectedDay>=model.today;}
-function paint(){paintStatus();paintActivity();markup('#statistics',stats());if($('#statistics-note'))$('#statistics-note').textContent=model.reportError?'部分报表未更新，当前显示上次获取的数据。':collectorUnavailable()?'当前为历史数据，重新连接后将更新。':'';paintCharts();paintHeatmap();paintTimeline();if(dialog.open)paintSegment();paintDayMetrics();markup('#input-counts',inputs(model.view==='behavior'?model.summary?.input_counts:model.view==='overview'?model.day?.input_counts:model.todayReport?.input_counts));if($('#period-label'))$('#period-label').textContent=model.start===model.end?model.start:`${model.start} 至 ${model.end}`;if(model.updated)$('#updated-at').textContent=`上次同步 ${timeText(model.updated/1000)}`;}
+function paint(){paintStatus();paintActivity();markup('#statistics',stats());if($('#statistics-note'))$('#statistics-note').textContent=model.reportError?'部分报表未更新，当前显示上次获取的数据。':collectorUnavailable()?'当前为历史数据，重新连接后将更新。':'';paintCharts();paintHeatmap();paintTimeline();if(dialog.open)paintSegment();paintDayMetrics();markup('#input-counts',inputs(model.view==='behavior'?model.summary?.input_counts:model.view==='overview'?model.day?.input_counts:model.todayReport?.input_counts));if($('#period-label'))$('#period-label').textContent=periodLabel();if(model.updated)$('#updated-at').textContent=`上次同步 ${timeText(model.updated/1000)}`;}
 
 // The view owns the read plan. One in-flight request per URL; results render
 // independently, and an obsolete range never commits over a newer selection.

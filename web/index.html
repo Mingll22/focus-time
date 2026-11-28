@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>工作专注时间</title>
+  <title>Focus Time</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
@@ -12,13 +12,16 @@
 <body>
   <a class="skip-link" href="#main">跳到内容</a>
   <header class="app-header">
-    <a href="#overview" class="brand" aria-label="工作专注时间，今天"><img src="/favicon.svg" alt=""><span>工作专注时间</span></a>
+    <a href="#overview" class="brand" aria-label="Focus Time 首页"><img src="/favicon.svg" alt=""><span lang="en">Focus Time</span></a>
     <nav class="floating-nav" id="navigation" aria-label="主导航"></nav>
     <div class="header-controls">
-    <div class="statusbar" id="statusbar" aria-label="采集状态">
-      <div class="status-copy"><strong id="global-state">正在连接</strong><span id="global-note">正在读取本机采集服务</span></div>
-      <div class="status-actions"><button id="global-action" class="button soft" disabled>连接中</button></div>
-    </div>
+      <div class="statusbar" id="statusbar" role="group" aria-label="采集状态">
+        <div class="status-copy">
+          <strong id="global-state"><span class="status-label">正在连接</span></strong>
+          <span id="global-note">正在读取本机采集服务</span>
+        </div>
+        <div class="status-actions"><button id="global-action" class="button soft" disabled><span class="action-label">连接中</span></button></div>
+      </div>
     </div>
   </header>
   <div class="workspace">
