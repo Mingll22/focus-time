@@ -1,4 +1,4 @@
-# 工作专注时间
+# Focus Time
 
 项目是个人 Windows 本机专注时间记录工具。Python 标准库负责后台采集、SQLite 与 HTTP，`web/` 使用原生 HTML、CSS 和 JavaScript。
 
