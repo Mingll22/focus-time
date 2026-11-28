@@ -84,9 +84,10 @@ class MousePacket(C.Structure):
 
 
 class InputEvents:
-    def __init__(self):
+    def __init__(self, recording=True):
         self.queue = queue.SimpleQueue()
         self.lock = threading.Lock()
+        self.recording = recording
         self.last_activity = None
         self.ready = threading.Event()
         self.error = None
@@ -100,14 +101,20 @@ class InputEvents:
         if self.error:
             raise RuntimeError(self.error)
 
-    def _emit(self, kind, injected, **details):
+    def set_recording(self, value):
+        with self.lock:
+            self.recording = value
+
+    def _emit(self, kind, read_details):
         if kind == "mouse_move":
             return
-        now = time.time()
-        event = InputEvent(now, now, kind, 1, injected, **details)
         with self.lock:
             self.last_activity = time.monotonic()
-        self.queue.put(event)
+            # Pause keeps the activity clock but never reads or queues input details.
+            if self.recording:
+                now = time.time()
+                injected, details = read_details()
+                self.queue.put(InputEvent(now, now, kind, 1, injected, **details))
 
     def idle_seconds(self):
         with self.lock:
@@ -142,12 +149,18 @@ class InputEvents:
                        0x208: "mouse_middle_up", 0x20A: "mouse_wheel", 0x20B: "mouse_extra_down",
                        0x20C: "mouse_extra_up", 0x20E: "mouse_wheel_horizontal"}
 
+        def read_keyboard(packet):
+            data = C.cast(packet, C.POINTER(KeyboardPacket)).contents
+            return int(bool(data.flags & 0x10)), keyboard_details(data.vkCode, data.scanCode, data.flags)
+
+        def read_mouse(message, packet):
+            data = C.cast(packet, C.POINTER(MousePacket)).contents
+            return int(bool(data.flags & 1)), mouse_details(message, data.mouseData, data.flags)
+
         def keyboard(code, message, packet):
             if code >= 0 and message in keyboard_names:
                 try:
-                    data = C.cast(packet, C.POINTER(KeyboardPacket)).contents
-                    self._emit(keyboard_names[message], int(bool(data.flags & 0x10)),
-                               **keyboard_details(data.vkCode, data.scanCode, data.flags))
+                    self._emit(keyboard_names[message], lambda: read_keyboard(packet))
                 except Exception as exc:
                     self.error = str(exc)
             return user.CallNextHookEx(None, code, message, packet)
@@ -155,9 +168,7 @@ class InputEvents:
         def mouse(code, message, packet):
             if code >= 0 and message in mouse_names:
                 try:
-                    data = C.cast(packet, C.POINTER(MousePacket)).contents
-                    self._emit(mouse_names[message], int(bool(data.flags & 1)),
-                               **mouse_details(message, data.mouseData, data.flags))
+                    self._emit(mouse_names[message], lambda: read_mouse(message, packet))
                 except Exception as exc:
                     self.error = str(exc)
             return user.CallNextHookEx(None, code, message, packet)
