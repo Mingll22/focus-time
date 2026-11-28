@@ -115,11 +115,11 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
   <div class="overview-grid">
     ${isToday?`<section class="panel focus-stage" aria-label="今日专注进度">
       <div class="focus-summary">
-        <div class="goal"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle id="goal-arc" class="ring-value" cx="100" cy="100" r="86" stroke-dasharray="0 541"/></svg><div class="ring-content" id="goal-content"></div></div><div class="goal-foot" id="goal-foot"></div></div>
+        <div class="goal"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle id="goal-arc" class="ring-value" cx="100" cy="100" r="86" stroke-dasharray="0 541"/></svg><div class="ring-content"><span id="goal-total">${duration(null)}</span><small>今日专注时长</small></div></div><div class="goal-foot" id="goal-foot"></div></div>
         <div class="focus-context">
-          <h2 id="session-label" class="session-label"></h2>
-          <div id="session-clock" class="session-clock"></div>
-          <div id="session-info" class="session-info"></div>
+          <h2 class="session-label"><span id="session-indicator" class="dot offline" aria-hidden="true"></span><span id="session-label">正在连接</span></h2>
+          <div id="session-clock" class="session-clock">--:--:--</div>
+          <div id="session-info" class="session-info">—</div>
         </div>
         <div class="focus-actions">${button('today-detail','查看时间片段','chevron','soft')}<a class="button quiet" href="#settings">${icon('target')}调整目标</a></div>
       </div>
@@ -225,36 +225,34 @@ function syncSettingsForm(){const form=$('#settings-form');if(!form||!model.stat
 function paintStatus(){
   syncSettingsForm();
   const s=model.status;
-  const connecting=model.connected===null;
-  const disconnected=collectorUnavailable();
-  const paused=!!s?.settings.paused;
-  const title=connecting?'正在连接':disconnected?'采集已断开':paused?'已暂停':s.state==='away'?'已离开':s.state==='locked'?'已锁屏':'正在记录';
+  const state=model.connected===null?'connecting':collectorUnavailable()?'disconnected':s.settings.paused?'paused':s.state;
+  const title={connecting:'正在连接',disconnected:'采集已断开',paused:'已暂停',away:'已离开',locked:'已锁屏',active:'正在记录'}[state];
+  const connecting=state==='connecting',unavailable=connecting||state==='disconnected',paused=state==='paused';
   const action=$('#global-action');
-  const actionLabel=disconnected?'重试连接':paused?'继续记录':'暂停记录';
-  markup('#global-action',icon(disconnected?'refresh':paused?'play':'pause'));
-  action.parentElement.dataset.state=connecting?'connecting':disconnected?'disconnected':paused?'paused':s.state;
+  const actionLabel=unavailable?'重试连接':paused?'继续记录':'暂停记录';
+  markup('#global-action',icon(unavailable?'refresh':paused?'play':'pause'));
+  action.parentElement.dataset.state=state;
   $('#recording-state').textContent=title;
-  action.dataset.action=disconnected?'retry':'toggle';
+  action.dataset.action=unavailable?'retry':'toggle';
   action.dataset.tip=connecting?title:`${title} · ${actionLabel}`;
   action.setAttribute('aria-label',connecting?'正在连接采集服务':`${title}，${actionLabel}`);
   action.disabled=actionBusy||connecting;
   const version=$('#app-version');
   if(version)version.textContent=s?.version||'—';
   if(!$('#session-label'))return;
-  const sec=model.todayReport?.total_seconds,goal=s?.settings.daily_goal_minutes,percent=sec!=null&&goal?Math.round(sec/(goal*60)*100):null;
-  markup('#goal-content',disconnected?`${icon('alert')}<strong class="hero-error">无法获取<br>实时数据</strong><small>采集服务已断开</small>`:`${duration(sec)}<small>今日专注时长</small>`);
-  $('#goal-arc').setAttribute('opacity',disconnected||!sec?'0':'1');
-  $('#goal-arc').setAttribute('stroke-dasharray',`${disconnected?0:Math.min(1,(sec||0)/((goal||240)*60))*540.354} 541`);
-  markup('#goal-foot',`<span>目标 ${goal?fmt(goal*60):'—'}</span><span>完成度 <b>${disconnected||percent===null?'—':percent+'%'}</b></span>`);
-  const sessionKind=disconnected?'error':paused?'paused':s.state;
-  const focusSession=sessionKind==='active'||sessionKind==='paused';
-  const titleText=disconnected?'采集已断开':focusSession?'本次专注':labels[sessionKind];
-  markup('#session-label',dot(sessionKind)+titleText);
-  const started=disconnected?null:focusSession?s.session_started_at??(paused?null:s.state_since):s.state_since;
-  $('#session-clock').textContent=disconnected?'--:--:--':focusSession&&started!=null?clockText(s.session_seconds):'—';
-  const startedAt=started!=null?`开始于 ${timeText(started)}`:sessionKind==='active'?'等待开始记录':'';
-  const sessionHint={error:'请检查采集服务并重试连接',away:'恢复输入后将自动继续计时',locked:'解锁后恢复采集'}[sessionKind];
-  markup('#session-info',[startedAt,sessionHint].filter(Boolean).map(text=>`<span>${escapeHTML(text)}</span>`).join(''));
+  const sec=model.todayReport?.total_seconds,goal=s?.settings.daily_goal_minutes;
+  const ratio=sec!=null&&goal?sec/(goal*60):null;
+  markup('#goal-total',duration(sec));
+  $('#goal-arc').setAttribute('opacity',ratio>0?'1':'0');
+  $('#goal-arc').setAttribute('stroke-dasharray',`${Math.min(1,ratio??0)*540.354} 541`);
+  markup('#goal-foot',`<span>目标 ${goal?fmt(goal*60):'—'}</span><span>完成度 <b>${ratio===null?'—':Math.round(ratio*100)+'%'}</b></span>`);
+  const focusSession=state==='active'||paused;
+  const started=unavailable?null:focusSession?s.session_started_at??(paused?null:s.state_since):s.state_since;
+  const timeLabel=state==='away'?'离开于':state==='locked'?'锁屏于':'开始于';
+  $('#session-indicator').className=`dot ${connecting?'offline':unavailable?'error':state}`;
+  $('#session-label').textContent=focusSession?'本次专注':title;
+  $('#session-clock').textContent=clockText(focusSession&&started!=null?s.session_seconds:null);
+  $('#session-info').textContent=started!=null?`${timeLabel} ${timeText(started)}`:'—';
 }
 function dayPeriods(report){
   if(!report)return null;
@@ -442,7 +440,7 @@ function paintHeatmap(){
 }
 function paintTimeline(){if(!$('#timeline'))return;if(!model.day){markup('#timeline',emptyState(model.reportError?'时间轴未能加载':'正在读取时间轴',model.reportError?'请使用顶部重试或稍后刷新。':''));return;}const start=dayDate(model.selectedDay).getTime()/1000;const intervals=model.day.intervals;const w=1000;const segments=intervals.map((r,i)=>{const x=(r.start-start)/86400*w,width=(r.end-r.start)/86400*w;return `<rect class="timeline-segment fill-${r.kind}" x="${x}" y="12" width="${Math.max(.35,width)}" height="27" rx="3" tabindex="0" role="button" aria-label="${labels[r.kind]} ${timeText(r.start)}至${intervalEndText(r.end)} ${fmt(r.end-r.start)}" data-action="segment" data-index="${i}" data-focus="segment-${i}" ${tip(`${timeText(r.start)} – ${intervalEndText(r.end)}\n${labels[r.kind]}\n${fmt(r.end-r.start)}`)}/>`;}).join('');const ticks=[0,4,8,12,16,20,24].map(h=>`<span>${prefs.hour12?(h===24?'午夜':h===0?'凌晨12':h<12?'上午'+h:h===12?'中午12':'下午'+(h-12)):`${String(h).padStart(2,'0')}:00`}</span>`).join('');markup('#timeline',`<svg class="timeline-svg" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-label="全天时间轴"><rect class="fill-offline" opacity=".35" x="0" y="12" width="1000" height="27" rx="3"/>${segments}</svg><div class="timeline-ticks">${ticks}</div>`);
   const tracked=intervals.filter(r=>r.kind!=='offline');if($('#compact-intervals')){markup('#compact-intervals',!tracked.length?emptyState('这一天还没有记录','检测到活动后，将自动显示专注时间轴。'):intervals.slice(-6).map(r=>`<button class="interval-row" data-action="open-segment" data-index="${intervals.indexOf(r)}"><span class="dot ${r.kind}"></span><span>${labels[r.kind]}</span><span>${timeText(r.start)} – ${intervalEndText(r.end)}</span><span>${fmt(r.end-r.start)}</span></button>`).join(''));$('#timeline-title').textContent=`${dateLabel(model.selectedDay)}的时间轴`;}
-  const paused=model.status?.settings.paused;const notice=collectorUnavailable()?'当前显示的是已获取的历史数据。重新连接后，将继续更新。':paused?'当前处于暂停状态，不计入专注时间，也不保存键鼠事件。继续记录后会重新评估活动状态。':`连续无输入不足 ${model.status?.settings.idle_minutes||5} 分钟时仍暂计为专注；达到阈值后，这段时间会被扣除。`;markup('#timeline-notice',`<strong>${icon(paused?'pause':'info')}${paused?'已暂停':'提示'}</strong>${notice}`);markup('#detail-notice',`<strong>${icon('info')}计时说明</strong>${notice}`);
+  markup('#detail-notice',`<strong>${icon('info')}计时说明</strong>连续无输入不足 ${model.status?.settings.idle_minutes||5} 分钟时仍暂计为专注，达到阈值后会扣除这段时间。手动暂停时停止计时。`);
   if($('#interval-table')){paintRecordTable();}
 }
 function paintSegment(){if(!$('#segment-detail')||!model.day)return;const rows=model.day?.intervals||[];if(model.selectedSegment==null||!rows[model.selectedSegment])model.selectedSegment=Math.max(0,rows.findIndex(r=>r.kind==='active'));const r=rows[model.selectedSegment];markup('#segment-detail',r?`<div class="segment-detail"><div class="segment-summary">${dot(r.kind)}${labels[r.kind]}<span class="subtle">${timeText(r.start)} – ${intervalEndText(r.end)}</span></div><div class="segment-duration">${duration(r.end-r.start)}</div><div class="segment-description">${icon('computer')}<div><strong>状态说明</strong>${descriptions[r.kind]}</div></div></div>`:emptyState('尚无片段','请选择一个有记录的日期。'));$('[data-action="segment-prev"]').disabled=!r||model.selectedSegment===0;$('[data-action="segment-next"]').disabled=!r||model.selectedSegment>=rows.length-1;$$('#interval-table tr[data-index]').forEach(el=>el.classList.toggle('selected',Number(el.dataset.index)===model.selectedSegment));}
