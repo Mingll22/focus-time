@@ -8,10 +8,11 @@ Windows 本机后台采集 + HTTP 统计服务。Python 3.10+，仅使用标准�
 - Windows 当前登录会话的键鼠事件日志、空闲与锁屏状态采集。
 - 持久化原始事件和状态观测，派生工作时间段；支持按原规则或新阈值重算。
 - 每日时间、日均时间、活跃日均、最长连续时间、小时分布、年度热力图数据、每日时间轴。
+- Windows 全局框选截图、持久化图片与本地图文草稿。
 - 暂停/恢复、设置、CSV 汇总导出、完整 JSONL.GZ 日志导出、SQLite 一致性备份。
 - 仅监听 `127.0.0.1:8765`；数据不上传，无账号、云依赖或遥测。
 
-网页以今日进度为中心：今天、统计分析、输入活动与设置。浅灰白与森林绿、顶部半透明悬浮导航、按需展开的统计摘要和片段详情；目标环、半年热力图与时间轴使用真实数据，支持空记录、暂停、离开与断开状态。
+网页以今日进度为中心：今天、统计分析、输入活动、草稿与设置。浅灰白与森林绿、顶部半透明悬浮导航、按需展开的统计摘要和片段详情；目标环、半年热力图与时间轴使用真实数据，支持空记录、暂停、离开与断开状态。
 
 今天、分析和输入活动共用顶部日期工具栏。今天可前后切换单日，分析和输入活动可使用日期范围快捷选项或点击日期字段选择范围。时间片段按需展开，支持时间与状态组合筛选。活动页支持按键和事件搜索及类型筛选，搜索范围限定为已加载记录，可继续分页加载。界面支持浅色、深色与跟随系统。
 
@@ -49,6 +50,18 @@ python -m focus.server
 服务状态：<http://127.0.0.1:8765/api/status>。
 重复启动不会创建第二个同端口服务。其他进程占用端口时启动失败并提示，不终止其他进程。
 
+## Windows 截图与图文草稿
+
+在运行 Focus Time 的 Windows 登录会话中按 `Ctrl+Alt+Shift+S`。拖动框选后按 Enter 或在选区内双击确认，按 Esc 取消。确认会保存 PNG 并复制到 Windows 剪贴板。截图不依赖网页打开。注册失败、保存失败或剪贴板失败时，Windows 会显示实际结果。
+
+打开顶部「草稿」。可在任意光标位置写备注、粘贴截图或本地图片路径，也可点击「导入图片」选择一个或多个文件。路径支持 Windows 盘符路径、本地 `file:///` URI 和可从当前 WSL 访问的绝对路径。粘贴文字时，每行完整的图片路径会尝试导入，失败会保留原文并提示原因。最近的 24 张热键截图可从「最近截图」插入。支持 PNG、JPEG、GIF 和 BMP，单张上限 24 MiB。
+
+编辑会自动保存，工具栏显示是否写入成功。点选图片后按 Ctrl+C 单独复制，也可用剪切和粘贴调整位置。编辑器内 Ctrl+A 只选择草稿内容。整段 Ctrl+C 生成保留图文顺序的富文本，并在纯文本中逐行输出受管图片路径。单图也提供图像和可粘贴到资源管理器的文件表示。整段可再次粘回草稿并按顺序恢复文字和图片。复制中的富文本图片数据超过 32 MiB 时，页面会提示分段复制。
+
+WSL Codex CLI 可将单独粘贴的可访问图片路径识别为附件。混合草稿一次粘贴到原版 CLI 时保留备注和路径，图片路径可分别粘贴为附件。Windows `file:///F:/…` 可用于导入，给 WSL CLI 的路径使用实际 WSL 挂载。仅 Linux 预览的网页复制可提供 HTML 和文本，原生热键与 Windows 图像、文件剪贴板由 Windows 服务提供。
+
+附件在写入草稿引用前已另存到项目本机数据目录。默认保存在 `data/focus.sqlite3.draft/images/`，图文顺序及图片元数据保存在同级 `draft.sqlite3`。指定 `--data` 时使用相应主数据库所在目录和完整文件名。原文件移动或删除后，草稿仍读取受管副本。移除草稿中的图片只移除引用，受管文件保留，以维持已复制的路径和最近截图的可用性。随本机备份一并保存该草稿目录。
+
 ## WSL 开发与 Windows 验收
 
 日常使用 WSL Codex CLI 开发。已配置本机短路径时，从 WSL 进入项目可用：
@@ -63,9 +76,17 @@ codex-code -C "$HOME/data/focus-time"
 powershell.exe -NoProfile -NonInteractive -File "$(wslpath -w "$(pwd -P)/Start.ps1")"
 ```
 
-WSL 可用 `python3 -B -m unittest discover -s tests` 和 `node --test tests/test_web_charts.js tests/test_web_data.js` 验证业务逻辑、接口和前端行为。需要验证 Windows 原生运行时，可从同一工作目录用 WSL 调用 Windows 的 `python.exe` 执行同一套 Python 测试。真实采集检查读取 `/api/status`，确认最近两次查询之间 `last_sample` 前进且 `error` 为空。锁屏、休眠、注销和登录自启的全流程需要对应的真实系统事件。
+WSL 可用 `python3 -B -m unittest discover -s tests` 和 `node --test tests/test_web*.js` 验证业务逻辑、接口和前端行为。需要验证 Windows 原生运行时，可从同一工作目录用 WSL 调用 Windows 的 `python.exe` 执行同一套 Python 测试。真实采集检查读取 `/api/status`，确认最近两次查询之间 `last_sample` 前进且 `error` 为空。锁屏、休眠、注销和登录自启的全流程需要对应的真实系统事件。
 
 正式服务从自己的工作目录读取网页文件。需要反复改前端或验证后端变更时，在独立源码检出启动预览，使用空闲端口（如 `8766`）、独立 `--data` 路径与 `--no-focus-collector`。使用 Chrome DevTools MCP 联调。真实数据库始终由正式的 Windows 采集进程管理。
+
+Windows 原生截图和 WPS 验收示例：
+
+```powershell
+python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focus-collector
+```
+
+同一 Windows 会话中的热键只能由一个服务注册。如果已有服务占用快捷键，可加 `--no-screenshot-hotkey` 验证预览的 Windows 剪贴板。热键验收需使用能正常注册的候选服务。使用可丢弃的图片验证保存、取消、WPS 混排、资源管理器文件粘贴和原版 CLI 草稿。
 
 ## 计时口径
 
@@ -96,7 +117,7 @@ WSL 可用 `python3 -B -m unittest discover -s tests` 和 `node --test tests/tes
 | `settings` | 当前离开阈值、每日目标、暂停状态 |
 
 保存具体按键标识，但不调用文字解码或读取输入框内容。按键序列仍可能反映输入内容，包括密码；采集器无法识别并自动排除密码输入框。不要将数据库或原始导出当作无敏感信息的统计报表分享。
-不读取剪贴板、鼠标坐标、窗口标题、网址或截图。
+计时采集不读取剪贴板、鼠标坐标、窗口标题、网址或截图。草稿只处理用户主动选取或粘贴的内容，原生截图只在触发热键后进入选区。
 
 启动时为旧数据库添加可为空的事件详情列，保留全部旧记录；旧键盘日志无法追溯具体按键。鼠标支持左/右/中键、侧键 X1/X2、垂直及水平滚轮的有符号幅度。按键名称是 Windows 虚拟键标识，不等同于经 Shift、输入法或键盘布局处理后的文字；OEM 标点键保留 OEM 编号。
 暂停时停止写入键鼠事件，但保留“处于暂停”的状态观测。锁屏安全桌面的输入不会被普通用户桌面监听。
@@ -125,7 +146,7 @@ python -m focus.manage replay --idle-minutes 10 --output .\data\replayed-10min.s
 
 ## HTTP 接口
 
-所有写入使用 JSON；无跨域开放。日期采用 `YYYY-MM-DD`，范围最多 366 天且不允许未来结束日期。
+写入使用 JSON，草稿图片上传也接受受支持的图片 MIME。接口无跨域开放。日期采用 `YYYY-MM-DD`，范围最多 366 天且不允许未来结束日期。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -140,6 +161,10 @@ python -m focus.manage replay --idle-minutes 10 --output .\data\replayed-10min.s
 | `GET /api/events?...&type=observations` | 同样分页查看原始状态观测 |
 | `POST /api/settings` | `{"idle_minutes":5,"daily_goal_minutes":240}`；允许仅传一项 |
 | `POST /api/pause` / `POST /api/resume` | `{}`；暂停状态跨重启保留 |
+| `GET /api/draft` / `POST /api/draft` | 读取图文顺序与原生状态，按修订号保存文本和附件引用 |
+| `POST /api/draft/import` | 接收 `{"path":"…"}` 或原始图片字节，可在查询中提供 `name` |
+| `GET /api/draft/images/<id>` / `GET /api/draft/screenshots` | 读取受管图片或最近的热键截图 |
+| `POST /api/draft/copy` | 将有序的文本和附件写入当前 Windows 会话的剪贴板 |
 | `POST /api/stop` | `{}`；落盘后退出后台服务 |
 
 时间戳是 UTC Unix 秒，报表按北京时间归属日期。

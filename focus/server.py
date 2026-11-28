@@ -3,18 +3,23 @@ import csv
 import io
 import json
 import logging
+import os
+import sqlite3
 import threading
 import time
 import uuid
 import webbrowser
+from contextlib import ExitStack, closing
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .drafts import MAX_DRAFT_BYTES, MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftConflict, DraftImageMissing, Drafts
 from .events import InputEvents
 from .native import WindowsActivity
 from .tracker import Tracker, TZ
+from .windows_draft import HOTKEY_TEXT, WindowsDrafts
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -104,8 +109,10 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, tracker, collector=None):
+    def __init__(self, address, tracker, collector=None, *, drafts=None, native_drafts=None):
         self.tracker, self.collector = tracker, collector
+        self.drafts, self.native_drafts = drafts, native_drafts
+        self.draft_error = None
         super().__init__(address, Handler)
 
 
@@ -117,13 +124,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         logging.info(fmt, *args)
 
-    def send_bytes(self, body, content_type="application/json; charset=utf-8", status=200, filename=None):
+    def send_bytes(self, body, content_type="application/json; charset=utf-8", status=200,
+                   filename=None, same_origin=False):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+        if same_origin:
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         if filename:
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.end_headers()
@@ -143,11 +153,48 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def draft_store(self):
+        if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none"):
+            self.json({"error": "拒绝跨站请求"}, 403)
+        elif self.server.draft_error:
+            self.json({"error": self.server.draft_error}, 503)
+        elif self.server.drafts is None:
+            self.json({"error": "未找到"}, 404)
+        else:
+            return self.server.drafts
+
+    def native_status(self):
+        native = self.server.native_drafts
+        if native:
+            status = native.status()
+            if status.get("error") is None:
+                status.pop("error", None)
+            return status
+        return {"available": False, "hotkey": HOTKEY_TEXT, "hotkey_registered": False,
+                "error": "Windows 桌面剪贴板不可用"}
+
+    def get_draft(self, path):
+        drafts = self.draft_store()
+        if drafts is None:
+            return
+        if path == "/api/draft":
+            self.json({**drafts.read(), "native": self.native_status()})
+        elif path == "/api/draft/screenshots":
+            self.json({"items": drafts.latest_screenshots()})
+        elif path.startswith("/api/draft/images/"):
+            data, mime = drafts.read_image(path.removeprefix("/api/draft/images/"))
+            self.send_bytes(data, mime, same_origin=True)
+        else:
+            self.json({"error": "未找到"}, 404)
+
     def do_GET(self):
         if not self.safe_host():
             return
         try:
             path = urlparse(self.path)
+            if path.path == "/api/draft" or path.path.startswith("/api/draft/"):
+                self.get_draft(path.path)
+                return
             query = parse_qs(path.query)
             today = datetime.now(TZ).date().isoformat()
             start, end = query.get("start", [today])[0], query.get("end", [today])[0]
@@ -195,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(tracker.event_page(start, end, table, after, order))
                 else:
                     raise ValueError("view 须为 raw 或 activity")
-            elif path.path in ("/", "/index.html", "/app.js", "/styles.css", "/favicon.svg"):
+            elif path.path in ("/", "/index.html", "/app.js", "/draft.js", "/styles.css", "/favicon.svg"):
                 file = ROOT / "web" / ("index.html" if path.path == "/" else path.path[1:])
                 if not file.exists():
                     self.json({"message": "采集与统计服务已启动", "status": "/api/status", "report": "/api/report"})
@@ -204,6 +251,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_bytes(file.read_bytes(), mime + "; charset=utf-8")
             else:
                 self.json({"error": "未找到"}, 404)
+        except DraftImageMissing as exc:
+            self.json({"error": str(exc)}, 404)
         except (ValueError, TypeError) as exc:
             self.json({"error": str(exc)}, 400)
         except (BrokenPipeError, ConnectionResetError):
@@ -212,19 +261,69 @@ class Handler(BaseHTTPRequestHandler):
             logging.exception("请求失败")
             self.json({"error": "读取失败，请查看本机服务日志"}, 500)
 
+    def read_body(self, limit):
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) > 1 or self.headers.get("Transfer-Encoding"):
+            raise ValueError("请求体长度无效")
+        length = int(lengths[0]) if lengths else 0
+        if not 0 <= length <= limit:
+            raise ValueError("请求体过大")
+        body = self.rfile.read(length)
+        if len(body) != length:
+            raise ValueError("请求体不完整")
+        return body
+
+    def read_json(self, limit):
+        body = json.loads(self.read_body(limit) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError("请求体须为对象")
+        return body
+
+    def post_draft(self, path, query, content_type):
+        drafts = self.draft_store()
+        if drafts is None:
+            return
+        if path == "/api/draft/import" and content_type in UPLOAD_TYPES:
+            name = parse_qs(query).get("name", [""])[0]
+            self.json(drafts.import_bytes(self.read_body(MAX_IMAGE_BYTES), name, content_type))
+            return
+        if content_type != "application/json":
+            message = "仅接受 JSON 或支持的图片类型" if path == "/api/draft/import" else "仅接受 application/json"
+            self.json({"error": message}, 415)
+            return
+        body = self.read_json(MAX_DRAFT_BYTES)
+        if path == "/api/draft/import":
+            self.json(drafts.import_path(body.get("path")))
+        elif path == "/api/draft":
+            self.json({"revision": drafts.save(body.get("revision"), body.get("blocks"))})
+        elif path == "/api/draft/copy":
+            native = self.native_status()
+            if not native["available"]:
+                self.json({"error": native.get("error") or "Windows 桌面剪贴板暂不可用"}, 503)
+                return
+            blocks = drafts.resolve_copy(body.get("blocks"))
+            try:
+                self.server.native_drafts.copy(blocks)
+            except (OSError, RuntimeError) as exc:
+                self.json({"error": str(exc)}, 503)
+            else:
+                self.json({"copied": True})
+        else:
+            self.json({"error": "未找到"}, 404)
+
     def do_POST(self):
         if not self.safe_host():
             return
         try:
-            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            path = urlparse(self.path)
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if path.path == "/api/draft" or path.path.startswith("/api/draft/"):
+                self.post_draft(path.path, path.query, content_type)
+                return
+            if content_type != "application/json":
                 self.json({"error": "仅接受 application/json"}, 415)
                 return
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 <= length <= 4096:
-                raise ValueError("请求体过大")
-            body = json.loads(self.rfile.read(length) or b"{}")
-            if not isinstance(body, dict):
-                raise ValueError("请求体须为对象")
+            body = self.read_json(4096)
             if self.path == "/api/settings":
                 self.json(self.server.collector.configure(body) if self.server.collector else self.server.tracker.configure(body))
             elif self.path in ("/api/pause", "/api/resume"):
@@ -239,8 +338,14 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
             else:
                 self.json({"error": "未找到"}, 404)
+        except DraftConflict as exc:
+            self.json({"error": str(exc), "revision": exc.revision}, 409)
+        except DraftImageMissing as exc:
+            self.json({"error": str(exc)}, 404)
         except (ValueError, TypeError) as exc:
             self.json({"error": str(exc)}, 400)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
         except Exception:
             logging.exception("保存失败")
             self.json({"error": "保存失败，请查看本机服务日志"}, 500)
@@ -252,30 +357,40 @@ def main():
     parser.add_argument("--data", type=Path, default=ROOT / "data" / "focus.sqlite3")
     parser.add_argument("--open", action="store_true")
     parser.add_argument("--no-focus-collector", action="store_true", help="为独立预览关闭专注采集")
+    parser.add_argument("--no-screenshot-hotkey", action="store_true", help="禁用 Windows 全局截图快捷键，保留剪贴板")
     args = parser.parse_args()
     args.data.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(filename=args.data.parent / "service.log", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
-    tracker = Tracker(args.data)
-    server = Server(("127.0.0.1", args.port), tracker)
-    collector = None if args.no_focus_collector else Collector(tracker)
-    server.collector = collector
-    try:
-        if collector:
-            collector.start()
-        logging.info("工作专注时间启动 http://127.0.0.1:%s", args.port)
-        if args.open:
-            webbrowser.open(f"http://127.0.0.1:{args.port}")
-        server.serve_forever(poll_interval=.5)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        if collector and collector.thread.is_alive():
-            collector.stop()
-        elif collector:
-            collector.events.stop()
-        server.server_close()
-        tracker.close()
+    with ExitStack() as cleanup:
+        tracker = cleanup.enter_context(closing(Tracker(args.data)))
+        server = cleanup.enter_context(Server(("127.0.0.1", args.port), tracker))
+        collector = None if args.no_focus_collector else Collector(tracker)
+        server.collector = collector
+        try:
+            server.drafts = Drafts(args.data)
+        except (OSError, sqlite3.Error):
+            logging.exception("草稿存储初始化失败")
+            server.draft_error = "草稿存储无法打开，请查看本机服务日志"
+        if os.name == "nt" and server.drafts:
+            server.native_drafts = WindowsDrafts(server.drafts.add_screenshot,
+                                                register_hotkey=not args.no_screenshot_hotkey)
+            cleanup.callback(server.native_drafts.close)
+            server.native_drafts.start()
+        try:
+            if collector:
+                collector.start()
+            logging.info("工作专注时间启动 http://127.0.0.1:%s", args.port)
+            if args.open:
+                webbrowser.open(f"http://127.0.0.1:{args.port}")
+            server.serve_forever(poll_interval=.5)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if collector and collector.thread.is_alive():
+                collector.stop()
+            elif collector:
+                collector.events.stop()
 
 
 if __name__ == "__main__":

@@ -269,3 +269,20 @@
   #day-records {--timeline-height:42px;--timeline-tick-size:12px}
   #day-records .timeline-legend,#day-records summary {font-size:13px}
 }
+
+/* The draft shares the page header and panel; only the editing surface is local. */
+.draft-toolbar,.draft-foot,.draft-actions{display:flex;align-items:center;gap:10px}
+.draft-toolbar{margin-bottom:12px;flex-wrap:wrap}
+.draft-actions{margin-inline-start:auto;gap:6px}
+.draft-toolbar .error,.draft-foot [data-error]{color:var(--red)}
+.draft-editor{min-height:clamp(260px,52vh,580px);padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--input);font-size:15px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+.draft-editor:focus{outline:2px solid var(--blue);outline-offset:2px}
+.draft-editor[contenteditable=true]:is(:empty,:has(>br:only-child))::before{content:attr(data-placeholder);color:var(--muted);pointer-events:none}
+.draft-editor[aria-busy=true]{cursor:progress}
+.draft-image{display:block;max-width:100%;max-height:52vh;object-fit:contain;margin-block:8px;border-radius:6px;cursor:pointer}
+.draft-image.selected{outline:2px solid var(--blue);outline-offset:2px}
+.draft-foot{justify-content:space-between;flex-wrap:wrap;min-height:20px;margin-top:10px;color:var(--muted);font-size:12px}
+.draft-recent-list{position:absolute;right:0;top:calc(100% + 6px);z-index:2;width:min(240px,72vw);max-height:320px;overflow:auto;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:var(--elevation);color:var(--muted);font-size:12px}
+.draft-recent-list .button{width:100%;white-space:normal;justify-content:flex-start;text-align:left;overflow-wrap:anywhere}
+.draft-recent-list img{width:44px;height:32px;object-fit:contain;flex:none}
+@media(max-width:700px){.draft-editor{padding:12px}.draft-actions .button{padding-inline:9px}}
