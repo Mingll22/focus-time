@@ -7,14 +7,18 @@ const model={view:'analysis',range:'7',start:'2026-10-17',end:'2026-10-23',today
 const requests=[],painted=[];
 const context=vm.createContext({model,AbortController,Date,Map,Set,Promise,
   paint:()=>painted.push(model.summary?.tag),
+  paintEvents:()=>{},paintStatus:()=>{},notify:()=>{},$:()=>null,
   request:(url,options,signal)=>new Promise((resolve,reject)=>requests.push({url,signal,resolve,reject})),
 });
-vm.runInContext(`let loadGeneration=0;
+vm.runInContext(`let loadGeneration=0,statusGeneration=0,eventRequest,actionBusy=false;
 const dayDate=value=>new Date(value+'T00:00:00+08:00');
 const addDays=(value,n)=>new Date(dayDate(value).getTime()+n*86400000+28800000).toISOString().slice(0,10);
 const reportURL=(a,b,inputs=false)=>'/api/report?start='+a+'&end='+b+(inputs?'&inputs=1':'');
 `+source.slice(source.indexOf('function halfYearRange('),source.indexOf('function paintHeatmap('))+
 source.slice(source.indexOf('const loadedURLs='),source.indexOf('async function refreshStatus(')),context);
+vm.runInContext(source.slice(source.indexOf('const eventLimit='),source.indexOf('const eventLabels=')),context);
+vm.runInContext(source.slice(source.indexOf('async function refreshStatus('),source.indexOf('async function route('))+
+  source.slice(source.indexOf('async function toggle('),source.indexOf('async function exportCSV(')),context);
 
 async function flush(){await new Promise(resolve=>setImmediate(resolve));}
 async function run(){
@@ -67,9 +71,32 @@ async function run(){
   assert.equal(model.annual.tag,'joined refresh','A still relevant refresh must not be discarded');
 
   model.view='behavior';
-  assert(context.dataPlan().summary.endsWith('&inputs=1'));
+  assert.equal(context.dataPlan().inputSummary,'/api/input-summary?start=2026-10-20&end=2026-10-20');
   assert.equal(Object.keys(context.dataPlan()).length,1);
+  model.eventFilter='all';
+  const allEvents=context.loadEvents(true);
+  model.eventFilter='mouse';
+  const mouseEvents=context.loadEvents(true);
+  assert(requests[12].signal.aborted);
+  assert(requests[13].url.endsWith('&view=activity&category=mouse'));
+  requests[13].resolve({items:Array.from({length:100},(_,id)=>({id}))});await mouseEvents;
+  requests[12].resolve({items:[{id:'stale'}]});await allEvents;
+  assert.equal(model.events.length,100);
+  assert.equal(model.events[0].id,0);
+
+  const reload=context.loadEvents();
+  requests[14].resolve({items:[{id:101}]});await reload;
+  assert.equal(model.events.length,1,'Refreshing replaces the previous results');
+  assert.equal(model.events[0].id,101);
   model.view='settings';assert.equal(Object.keys(context.dataPlan()).length,0);
+  model.connected=true;
+  model.status={app:'focus-time',settings:{paused:false}};
+  const staleStatus=context.refreshStatus();
+  const pause=context.toggle();
+  assert.equal(requests[16].url,'/api/pause');
+  requests[16].resolve({app:'focus-time',settings:{paused:true}});await pause;
+  requests[15].resolve({app:'focus-time',settings:{paused:false}});await staleStatus;
+  assert(model.status.settings.paused,'A status read started before pause must not overwrite the new state');
   console.log('Data flow checks passed: scoped reads, progressive rendering, in-flight reuse, race/abort handling, live-only polling and recovery.');
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

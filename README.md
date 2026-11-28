@@ -73,7 +73,7 @@ WSL 可用 `python3 -B -m unittest discover -s tests` 和 `node --test tests/tes
 
 1. 键盘按下/松开、鼠标按钮按下/松开、滚轮操作计为有效输入；鼠标移动既不采集，也不刷新活跃状态。有有效输入时计为活跃；不到 5 分钟的阅读、思考或短暂离开计入同一时间段。
 2. 连续无输入达到 5 分钟时，从最后一次输入起回扣整段空闲时间。因此正在显示的短暂停顿时长是暂计值。
-3. 锁屏、断开登录会话、手动暂停、采集异常均不计为活跃。
+3. 锁屏、断开登录会话、手动暂停、采集异常均不计为活跃。手动暂停期间停止保存键鼠详情，今天页的本次专注计时冻结。暂停未达到离开阈值且期间采样连续、电脑仍处于活跃状态时，继续记录会保留原开始时间并从已累计的专注时长续计。时间轴保留独立的暂停片段。
 4. 两次采样相隔超过 10 秒或时钟异常，间隔标为未记录，不推断为工作。重启不补记停机时间。
 5. 锁屏/解锁在下一次采样生效，通常误差不超过约 2 秒；不能声称具有毫秒级工作时间精度。
 6. 按 `Asia/Shanghai` 固定时区拆分跨午夜记录，日均包含范围内零记录日；另外返回仅活跃日的平均值。
@@ -119,7 +119,7 @@ python -m focus.manage replay --idle-minutes 10 --output .\data\replayed-10min.s
 
 ## 页面读取与响应
 
-时长报表默认只计算时间段，不扫描键鼠事件；活动页用 `inputs=1` 显式请求次数统计。分析页选日只读取所选范围和上期范围；半年热力图按当前半年单独加载，活动次数曲线仅在切换到该指标时请求。各区块独立显示结果，不等待最慢报表；相同 URL 的在途请求共享，换范围取消过期前端请求并丢弃旧结果。浏览器取消不代表服务端已经开始的 SQLite 查询会中止。
+活动页分别读取所选范围的三个键鼠计数和最新 100 条事件。事件类型在 SQL 中筛选，按时间倒序读取，表内搜索在当前结果中进行。时长报表默认只计算时间段。分析页选日只读取所选范围和上期范围，半年热力图按当前半年单独加载，活动次数曲线在切换到该指标时请求。各区块独立显示结果，相同 URL 的在途报表请求共享。换范围取消过期前端请求并丢弃旧结果，已经开始的 SQLite 查询可能继续执行。
 
 页面只保留各区块当前成功的数据与对应 URL，不创建持久缓存。每 15 秒只刷新包含今天的范围，历史范围在手动重试或重新加载页面时刷新；已有请求未完成时不叠加轮询。失败明确显示，换范围不会把旧数据标为新日期。键鼠聚合使用独立的只读 WAL 连接，不持有采集与状态接口的共享锁。
 
@@ -129,12 +129,14 @@ python -m focus.manage replay --idle-minutes 10 --output .\data\replayed-10min.s
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /api/status` | 服务标识、实时状态、采样新鲜度、错误、当前设置 |
+| `GET /api/status` | 服务标识、实时状态、采样新鲜度、错误、当前设置。`state_since` 是状态片段起点，`session_started_at` 和 `session_seconds` 是本次专注的起点及累计活跃秒数 |
 | `GET /api/activity?start=2026-09-24&end=2026-09-30` | 按范围自动分组的输入次数曲线，含分组起止时间、次数及总计；不返回具体按键 |
+| `GET /api/input-summary?start=...&end=...` | 所选日期范围的键盘按下、鼠标点击、滚轮事件次数，分别由 `keyboard`、`clicks`、`wheel` 返回 |
 | `GET /api/report?start=2026-01-01&end=2026-09-29` | 总计、两种日均、最长时段、每日热力图数据、24 小时分布；可加 `inputs=1` 获取输入次数 |
 | `GET /api/day?date=2026-09-29` | 当日各状态时间段与输入次数；采集空白明确为 `offline` |
 | `GET /api/export?start=...&end=...` | 每日 CSV 汇总 |
-| `GET /api/events?start=...&end=...&type=input_events&after=0` | 事件分页；每页最多 500 条，以 `next_after` 继续，null 代表完整结束；可加 `order=desc` 最新优先，后续页保持相同 order |
+| `GET /api/events?start=...&end=...&view=activity&category=all` | 活动页面的 `items`，按时间倒序最多 100 条，可按 `keyboard` 或 `mouse` 筛选 |
+| `GET /api/events?start=...&end=...&type=input_events&after=0` | 原始事件分页，每页最多 100 条。以 `next_after` 继续，null 代表完整结束。可用 `order=desc` 按行 ID 倒序，换页时保留相同 order |
 | `GET /api/events?...&type=observations` | 同样分页查看原始状态观测 |
 | `POST /api/settings` | `{"idle_minutes":5,"daily_goal_minutes":240}`；允许仅传一项 |
 | `POST /api/pause` / `POST /api/resume` | `{}`；暂停状态跨重启保留 |

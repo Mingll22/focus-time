@@ -1,11 +1,15 @@
 import unittest
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from focus.events import InputEvent, InputEvents, keyboard_details, mouse_details
 from focus.server import Collector
 from focus.tracker import Tracker
+
+
+def event_details(**details):
+    return lambda: (0, details)
 
 
 class InputEventTests(unittest.TestCase):
@@ -28,10 +32,10 @@ class InputEventTests(unittest.TestCase):
     def test_queue_keeps_key_edges_and_discards_moves(self):
         source = InputEvents()
         with patch("focus.events.time.time", side_effect=[10, 10.01, 10.02, 10.1, 10.4]):
-            source._emit("key_down", 0, **keyboard_details(65, 30, 0))
-            source._emit("key_up", 0, **keyboard_details(65, 30, 128))
+            source._emit("key_down", event_details(**keyboard_details(65, 30, 0)))
+            source._emit("key_up", event_details(**keyboard_details(65, 30, 128)))
             for _ in range(3):
-                source._emit("mouse_move", 0, **mouse_details(0x200, 0, 0))
+                source._emit("mouse_move", event_details())
         rows = [InputEvent(*r) for r in source.drain()]
         self.assertEqual([r.kind for r in rows], ["key_down", "key_up"])
         self.assertEqual([r.count for r in rows], [1, 1])
@@ -41,17 +45,17 @@ class InputEventTests(unittest.TestCase):
 
     def test_moves_do_not_start_or_refresh_idle_clock(self):
         source = InputEvents()
-        source._emit("mouse_move", 0)
+        source._emit("mouse_move", event_details())
         self.assertIsNone(source.idle_seconds())
         with patch("focus.events.time.monotonic", return_value=10):
-            source._emit("key_down", 0)
+            source._emit("key_down", event_details())
         with patch("focus.events.time.monotonic", return_value=310):
-            source._emit("mouse_move", 0)
+            source._emit("mouse_move", event_details())
             self.assertEqual(source.idle_seconds(), 300)
-            source._emit("mouse_wheel", 0, wheel_delta=120)
+            source._emit("mouse_wheel", event_details(wheel_delta=120))
             self.assertEqual(source.idle_seconds(), 0)
         with patch("focus.events.time.monotonic", return_value=312):
-            source._emit("mouse_left_down", 0, mouse_button="left")
+            source._emit("mouse_left_down", event_details(mouse_button="left"))
             self.assertEqual(source.idle_seconds(), 0)
 
     def test_collector_ignores_continuous_moves_and_recovers_on_button(self):
@@ -66,7 +70,7 @@ class InputEventTests(unittest.TestCase):
                         with patch("focus.events.time.monotonic", return_value=second), \
                                 patch("focus.events.time.time", return_value=1800000000 + second):
                             if event:
-                                collector.events._emit(event, 0)
+                                collector.events._emit(event, event_details())
                             collector.sample()
                     tick(0, "mouse_move")
                     self.assertEqual(tracker.state, "away")
@@ -83,5 +87,42 @@ class InputEventTests(unittest.TestCase):
                     self.assertEqual(tracker.status(1800000306)["session_seconds"], 2)
                     self.assertEqual(tracker.db.execute("SELECT algorithm FROM observations ORDER BY id DESC LIMIT 1").fetchone()[0],
                                      "grace-backdate-keys-buttons-wheel-v2")
+            finally:
+                tracker.close()
+
+    def test_collector_pause_preserves_prior_input_and_skips_details_until_resume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tracker = Tracker(Path(directory) / "test.sqlite3")
+            try:
+                with patch("focus.server.WindowsActivity") as native:
+                    native.return_value.read_locked.return_value = False
+                    collector = Collector(tracker)
+                base = 1800000000
+                paused_details = Mock(return_value=(0, keyboard_details(90, 44, 0)))
+                with patch.object(collector.events.thread, "is_alive", return_value=True), \
+                        patch("focus.server.time.time", return_value=base) as wall, \
+                        patch("focus.server.time.monotonic", return_value=0) as mono:
+                    collector.events._emit("key_down", event_details(vk_code=65))
+                    collector.sample()
+                    wall.return_value, mono.return_value = base + 2, 2
+                    collector.events._emit("key_up", event_details(vk_code=65))
+                    paused = collector.pause(True)
+                    self.assertEqual((paused["session_started_at"], paused["session_seconds"]), (base, 2))
+                    wall.return_value, mono.return_value = base + 4, 4
+                    collector.events._emit("key_down", paused_details)
+                    self.assertEqual(collector.events.idle_seconds(), 0)
+                    self.assertEqual(collector.events.drain(), [])
+                    paused_details.assert_not_called()
+                    collector.sample()
+                    wall.return_value, mono.return_value = base + 6, 6
+                    resumed = collector.pause(False)
+                    self.assertEqual((resumed["session_started_at"], resumed["session_seconds"]), (base, 2))
+                    wall.return_value, mono.return_value = base + 8, 8
+                    collector.events._emit("key_down", event_details(vk_code=66))
+                    collector.sample()
+                self.assertEqual(tracker.status(base + 8)["session_seconds"], 4)
+                self.assertEqual([tuple(row) for row in tracker.db.execute(
+                    "SELECT kind, vk_code FROM input_events ORDER BY id"
+                )], [("key_down", 65), ("key_up", 65), ("key_down", 66)])
             finally:
                 tracker.close()

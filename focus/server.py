@@ -7,21 +7,22 @@ import threading
 import time
 import uuid
 import webbrowser
-from datetime import datetime, timedelta
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .events import InputEvents
 from .native import WindowsActivity
-from .tracker import Tracker, TZ, midnight, parse_range
+from .tracker import Tracker, TZ
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 class Collector:
     def __init__(self, tracker):
-        self.tracker, self.native, self.events = tracker, WindowsActivity(), InputEvents()
+        self.tracker, self.native = tracker, WindowsActivity()
+        self.events = InputEvents(recording=not tracker.settings["paused"])
         self.run_id = uuid.uuid4().hex
         self.stop_event = threading.Event()
         self.sample_lock = threading.RLock()
@@ -60,9 +61,18 @@ class Collector:
 
     def pause(self, value):
         with self.sample_lock:
-            self.sample()
-            self.tracker.set_paused(value)
-            self.sample()
+            changing = value != self.tracker.settings["paused"]
+            if changing and value:
+                # Seal the input queue before draining the last pre-pause events.
+                self.events.set_recording(False)
+            try:
+                self.sample()
+                if changing:
+                    self.tracker.set_paused(value)
+                    self.sample()
+            finally:
+                self.events.set_recording(not self.tracker.settings["paused"])
+            return self.tracker.status(time.time())
 
     def start(self):
         self.events.start()
@@ -144,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
             tracker = self.server.tracker
             if path.path == "/api/activity":
                 self.json(tracker.activity(start, end))
+            elif path.path == "/api/input-summary":
+                self.json(tracker.input_summary(start, end))
             elif path.path == "/api/status":
                 self.json(tracker.status(time.time()))
             elif path.path == "/api/report":
@@ -168,22 +180,21 @@ class Handler(BaseHTTPRequestHandler):
                     writer.writerow(day.values())
                 self.send_bytes(stream.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8", filename=f"focus-{start}-{end}.csv")
             elif path.path == "/api/events":
-                # Bounded keyset pagination; raw export uses the CLI for streaming all pages.
-                first, last = parse_range(start, end)
                 table = query.get("type", ["input_events"])[0]
-                if table not in ("input_events", "observations"):
-                    raise ValueError("type 必须为 input_events 或 observations")
                 after = int(query.get("after", ["0"])[0])
-                order = query.get("order", ["asc"])[0]
-                if order not in ("asc", "desc") or after < 0:
-                    raise ValueError("order 须为 asc 或 desc，after 须为非负整数")
-                comparison = "<" if order == "desc" and after else ">"
-                field = "start" if table == "input_events" else "at"
-                with tracker.lock:
-                    rows = [dict(r) for r in tracker.db.execute(
-                        f"SELECT * FROM {table} WHERE id{comparison}? AND {field}>=? AND {field}<? ORDER BY id {order} LIMIT 501",
-                        (after, midnight(first), midnight(last + timedelta(days=1))))]
-                self.json({"items": rows[:500], "next_after": rows[499]["id"] if len(rows) > 500 else None})
+                view = query.get("view", ["raw"])[0]
+                category = query.get("category", ["all"])[0]
+                order = query.get("order", ["desc" if view == "activity" else "asc"])[0]
+                if view == "activity":
+                    if table != "input_events" or order != "desc" or after != 0:
+                        raise ValueError("活动列表仅支持最新的键鼠事件")
+                    self.json({"items": tracker.recent_events(start, end, category)})
+                elif view == "raw":
+                    if category != "all":
+                        raise ValueError("category 仅适用于活动列表")
+                    self.json(tracker.event_page(start, end, table, after, order))
+                else:
+                    raise ValueError("view 须为 raw 或 activity")
             elif path.path in ("/", "/index.html", "/app.js", "/styles.css", "/favicon.svg"):
                 file = ROOT / "web" / ("index.html" if path.path == "/" else path.path[1:])
                 if not file.exists():
@@ -217,11 +228,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/settings":
                 self.json(self.server.collector.configure(body) if self.server.collector else self.server.tracker.configure(body))
             elif self.path in ("/api/pause", "/api/resume"):
+                value = self.path == "/api/pause"
                 if self.server.collector:
-                    self.server.collector.pause(self.path == "/api/pause")
+                    self.json(self.server.collector.pause(value))
                 else:
-                    self.server.tracker.set_paused(self.path == "/api/pause")
-                self.json(self.server.tracker.status(time.time()))
+                    self.server.tracker.set_paused(value)
+                    self.json(self.server.tracker.status(time.time()))
             elif self.path == "/api/stop":
                 self.json({"stopping": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()

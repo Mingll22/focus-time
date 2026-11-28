@@ -48,13 +48,13 @@ const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div 
 const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['settings','settings','设置']];
 $('#navigation').innerHTML=navItems.map(([id,symbol,label])=>`<a class="nav-link" href="#${id}" data-route="${id}" aria-label="${label}">${icon(symbol)}<span>${label}</span></a>`).join('');
 
-const model={today:isoToday(),view:'overview',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,events:[],eventCursor:null,eventLoading:false,eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,updated:null,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
-let loadGeneration=0,notifyTimer,statusTimer,reportTimer,actionBusy=false,dialogReturn,dialogReturnKey,calendarState,rangeDraft,eventGeneration=0;
+const model={today:isoToday(),view:'overview',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,inputSummary:null,events:[],eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,updated:null,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
+let loadGeneration=0,statusGeneration=0,notifyTimer,statusTimer,reportTimer,actionBusy=false,dialogReturn,dialogReturnKey,calendarState,rangeDraft,eventRequest;
 const renderedMarkup = new WeakMap();
 function markup(selector,html){const el=$(selector);if(!el||renderedMarkup.get(el)===html)return;renderedMarkup.set(el,html);const active=document.activeElement;const key=el.contains(active)?active.dataset.focus:null;el.innerHTML=html;if(key){const target=$$('[data-focus]',el).find(n=>n.dataset.focus===key);target?.focus({preventScroll:true});}}
 function notify(message,error=false){clearTimeout(notifyTimer);const el=$('#notification');el.textContent=message;el.className=`notification${error?' error':''}`;el.hidden=false;notifyTimer=setTimeout(()=>el.hidden=true,error?8000:3500);}
 async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await fetch(path,{...options,signal:controller.signal,headers:{...options.headers,...(options.body?{'Content-Type':'application/json'}:{})}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.error||`请求失败 (${res.status})`);}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
-const reportURL=(a,b,inputs=false)=>`/api/report?start=${a}&end=${b}${inputs?'&inputs=1':''}`;
+const reportURL=(a,b)=>`/api/report?start=${a}&end=${b}`;
 function comparison(field){if(!model.summary||!model.prior)return '';const before=model.prior[field],now=model.summary[field];if(!model.prior.days.some(d=>d.observed_seconds>0))return '<span>上期无记录</span>';if(field==='active_days'){const change=now-before;return `<span class="comparison ${change<0?'negative':''}">${change>0?'+':''}${change} 天</span><span>较上期</span>`;}if(!before)return '<span>上期无专注</span>';const pct=Math.round((now-before)/before*100);return `<span class="comparison ${pct<0?'negative':''}">${pct>0?'↑ +':pct<0?'↓ ':''}${pct}%</span><span>较上期</span>`;}
 function pageHeading(title,controls=''){
   return `<header class="page-heading"><h1>${title}</h1>${controls}</header>`;
@@ -68,26 +68,33 @@ function rangeTabs({chart=false,selected=model.range}={}){
   if(chart)options.push(['custom','自选日期']);
   return `<div class="segmented range-tabs" role="group" aria-label="${chart?'节奏统计范围':'日期范围快捷选项'}">${options.map(([v,t])=>`<button type="button" data-action="range" data-value="${v}" aria-pressed="${selected===v}">${t}</button>`).join('')}</div>`;
 }
-function periodLabel(){
-  if(model.end===model.today)return `${model.start} 到 现在`;
-  return model.start===model.end?model.start:`${model.start} 至 ${model.end}`;
+function periodDates(){
+  const start=escapeHTML(model.start),end=escapeHTML(model.end);
+  return `<time datetime="${start}">${start}</time><span>至</span><time datetime="${end}">${end}</time>`;
 }
 function rangeControls(){
   return `<div class="date-toolbar range-controls" role="group" aria-label="统计日期">
     ${rangeTabs()}
-    ${dateButton('range',`<span class="sr-only">自选日期，</span><span id="period-label">${periodLabel()}</span>`,
+    ${dateButton('range',`<span class="sr-only">自选日期，</span><span class="period-dates" id="period-label">${periodDates()}</span>`,
       `data-value="custom" data-focus="date-range" aria-pressed="${model.range==='custom'}" title="自选日期"`)}
   </div>`;
 }
 function stats(){const r=model.summary;return `<div class="stats-grid">${[['clock','总专注时长','total_seconds',''],['chart','日均专注时长','average_seconds',''],['calendar','活跃天数','active_days',''],['fire','最长连续专注','longest_seconds','orange']].map(([symbol,name,field,color])=>`<div class="stat"><span class="stat-icon ${color}">${icon(symbol)}</span><div class="stat-body"><div class="stat-name">${name}</div><div class="stat-value">${field==='active_days'?`<span class="duration">${r?r.active_days:'—'}<small>天</small></span>`:duration(r?.[field])}</div><div class="stat-bottom">${comparison(field)}</div></div></div>`).join('')}</div>`;}
 function heatmapSummary(){return `<div class="summary-heatmap">${panelHead('半年热力图',`<div class="heatmap-controls"><button class="button quiet" id="exit-day-selection" data-action="exit-day-selection" hidden>${icon('left')}<span>返回原范围</span></button><div class="year-control">${arrow('half-prev','前半年','left')}<span id="heatmap-year">${model.year}年</span>${arrow('half-next','后半年')}</div></div>`)}<div id="heatmap"></div><p class="stale-note" id="heatmap-note"></p></div>`;}
 function quote(){return `<aside class="quote" ${prefs.quotes?'':'hidden'}><p>专注当下，时间自有回响。</p></aside>`;}
+function dayInputMetrics(counts){
+  if(!counts)return null;
+  return {
+    keyboard:counts.key_down??0,
+    clicks:Object.entries(counts).filter(([kind])=>kind.startsWith('mouse_')&&kind.endsWith('_down')).reduce((sum,[,n])=>sum+n,0),
+    wheel:(counts.mouse_wheel??0)+(counts.mouse_wheel_horizontal??0),
+  };
+}
 function inputs(counts){
-  const clicks=counts&&Object.entries(counts).filter(([kind])=>kind.startsWith('mouse_')&&kind.endsWith('_down')).reduce((sum,[,n])=>sum+n,0);
   const metrics=[
-    ['keyboard','键盘输入',counts?.key_down??0],
-    ['mouse','鼠标点击',clicks],
-    ['wheel','鼠标滚轮',(counts?.mouse_wheel??0)+(counts?.mouse_wheel_horizontal??0)]
+    ['keyboard','键盘输入',counts?.keyboard],
+    ['mouse','鼠标点击',counts?.clicks],
+    ['wheel','鼠标滚轮',counts?.wheel]
   ];
   return `<div class="input-grid">${metrics.map(([symbol,name,n])=>`<div class="input-box"><span class="input-label">${icon(symbol)}${name}</span><div class="input-number">${counts?formatCount(n):'—'}<small>次</small></div></div>`).join('')}</div>`;
 }
@@ -108,11 +115,11 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
   <div class="overview-grid">
     ${isToday?`<section class="panel focus-stage" aria-label="今日专注进度">
       <div class="focus-summary">
-        <div class="goal"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle id="goal-arc" class="ring-value" cx="100" cy="100" r="86" stroke-dasharray="0 541"/></svg><div class="ring-content" id="goal-content"></div></div><div class="goal-foot" id="goal-foot"></div></div>
+        <div class="goal"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle id="goal-arc" class="ring-value" cx="100" cy="100" r="86" stroke-dasharray="0 541"/></svg><div class="ring-content"><span id="goal-total">${duration(null)}</span><small>今日专注时长</small></div></div><div class="goal-foot" id="goal-foot"></div></div>
         <div class="focus-context">
-          <h2 id="session-label" class="session-label"></h2>
-          <div id="session-clock" class="session-clock"></div>
-          <div id="session-info" class="session-info"></div>
+          <h2 class="session-label"><span id="session-indicator" class="dot offline" aria-hidden="true"></span><span id="session-label">正在连接</span></h2>
+          <div id="session-clock" class="session-clock">--:--:--</div>
+          <div id="session-info" class="session-info">—</div>
         </div>
         <div class="focus-actions">${button('today-detail','查看时间片段','chevron','soft')}<a class="button quiet" href="#settings">${icon('target')}调整目标</a></div>
       </div>
@@ -192,7 +199,7 @@ function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
   <div class="analysis-charts"><section class="panel">${panelHead('<span id="daily-chart-title">每日专注时长</span>')}<div class="chart" id="daily-chart"></div></section><section class="panel">${panelHead('一天中的专注分布','', '所选范围累计')}<div class="hour-chart" id="hour-chart"></div></section></div>`;}
 function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
-  <section class="panel behavior-summary">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span>${button('more-events','加载更多','','soft')}</div></section>`;}
+  <section class="panel behavior-summary">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
 function renderShell(){
   hideTip();
   const main=$('#main');
@@ -218,34 +225,34 @@ function syncSettingsForm(){const form=$('#settings-form');if(!form||!model.stat
 function paintStatus(){
   syncSettingsForm();
   const s=model.status;
-  const connecting=model.connected===null;
-  const disconnected=collectorUnavailable();
-  const paused=!!s?.settings.paused;
-  const title=connecting?'正在连接':disconnected?'采集已断开':paused?'已暂停':s.state==='away'?'已离开':s.state==='locked'?'已锁屏':'正在记录';
+  const state=model.connected===null?'connecting':collectorUnavailable()?'disconnected':s.settings.paused?'paused':s.state;
+  const title={connecting:'正在连接',disconnected:'采集已断开',paused:'已暂停',away:'已离开',locked:'已锁屏',active:'正在记录'}[state];
+  const connecting=state==='connecting',unavailable=connecting||state==='disconnected',paused=state==='paused';
   const action=$('#global-action');
-  const actionLabel=disconnected?'重试连接':paused?'继续记录':'暂停记录';
-  markup('#global-action',icon(disconnected?'refresh':paused?'play':'pause'));
-  action.parentElement.dataset.state=connecting?'connecting':disconnected?'disconnected':paused?'paused':s.state;
+  const actionLabel=unavailable?'重试连接':paused?'继续记录':'暂停记录';
+  markup('#global-action',icon(unavailable?'refresh':paused?'play':'pause'));
+  action.parentElement.dataset.state=state;
   $('#recording-state').textContent=title;
-  action.dataset.action=disconnected?'retry':'toggle';
+  action.dataset.action=unavailable?'retry':'toggle';
   action.dataset.tip=connecting?title:`${title} · ${actionLabel}`;
   action.setAttribute('aria-label',connecting?'正在连接采集服务':`${title}，${actionLabel}`);
   action.disabled=actionBusy||connecting;
   const version=$('#app-version');
   if(version)version.textContent=s?.version||'—';
   if(!$('#session-label'))return;
-  const sec=model.todayReport?.total_seconds,goal=s?.settings.daily_goal_minutes,percent=sec!=null&&goal?Math.round(sec/(goal*60)*100):null;
-  markup('#goal-content',disconnected?`${icon('alert')}<strong class="hero-error">无法获取<br>实时数据</strong><small>采集服务已断开</small>`:`${duration(sec)}<small>今日专注时长</small>`);
-  $('#goal-arc').setAttribute('opacity',disconnected||!sec?'0':'1');
-  $('#goal-arc').setAttribute('stroke-dasharray',`${disconnected?0:Math.min(1,(sec||0)/((goal||240)*60))*540.354} 541`);
-  markup('#goal-foot',`<span>目标 ${goal?fmt(goal*60):'—'}</span><span>完成度 <b>${disconnected||percent===null?'—':percent+'%'}</b></span>`);
-  const titleText=disconnected?'采集已断开':paused?'已暂停记录':s.state==='active'?'本次专注':labels[s.state];
-  const sessionKind=disconnected?'error':paused?'paused':s.state;
-  markup('#session-label',dot(sessionKind)+titleText);
-  $('#session-clock').textContent=disconnected?'--:--:--':sessionKind==='active'?clockText(s.session_seconds):'—';
-  const startedAt=disconnected?'':s.state_since?`开始于 ${timeText(s.state_since)}`:'等待开始记录';
-  const sessionHint={error:'请检查采集服务并重试连接',paused:'专注时间与键鼠事件已暂停',away:'恢复输入后将自动继续计时',locked:'解锁后恢复采集'}[sessionKind];
-  markup('#session-info',[startedAt,sessionHint].filter(Boolean).map(text=>`<span>${escapeHTML(text)}</span>`).join(''));
+  const sec=model.todayReport?.total_seconds,goal=s?.settings.daily_goal_minutes;
+  const ratio=sec!=null&&goal?sec/(goal*60):null;
+  markup('#goal-total',duration(sec));
+  $('#goal-arc').setAttribute('opacity',ratio>0?'1':'0');
+  $('#goal-arc').setAttribute('stroke-dasharray',`${Math.min(1,ratio??0)*540.354} 541`);
+  markup('#goal-foot',`<span>目标 ${goal?fmt(goal*60):'—'}</span><span>完成度 <b>${ratio===null?'—':Math.round(ratio*100)+'%'}</b></span>`);
+  const focusSession=state==='active'||paused;
+  const started=unavailable?null:focusSession?s.session_started_at??(paused?null:s.state_since):s.state_since;
+  const timeLabel=state==='away'?'离开于':state==='locked'?'锁屏于':'开始于';
+  $('#session-indicator').className=`dot ${connecting?'offline':unavailable?'error':state}`;
+  $('#session-label').textContent=focusSession?'本次专注':title;
+  $('#session-clock').textContent=clockText(focusSession&&started!=null?s.session_seconds:null);
+  $('#session-info').textContent=started!=null?`${timeLabel} ${timeText(started)}`:'—';
 }
 function dayPeriods(report){
   if(!report)return null;
@@ -433,27 +440,29 @@ function paintHeatmap(){
 }
 function paintTimeline(){if(!$('#timeline'))return;if(!model.day){markup('#timeline',emptyState(model.reportError?'时间轴未能加载':'正在读取时间轴',model.reportError?'请使用顶部重试或稍后刷新。':''));return;}const start=dayDate(model.selectedDay).getTime()/1000;const intervals=model.day.intervals;const w=1000;const segments=intervals.map((r,i)=>{const x=(r.start-start)/86400*w,width=(r.end-r.start)/86400*w;return `<rect class="timeline-segment fill-${r.kind}" x="${x}" y="12" width="${Math.max(.35,width)}" height="27" rx="3" tabindex="0" role="button" aria-label="${labels[r.kind]} ${timeText(r.start)}至${intervalEndText(r.end)} ${fmt(r.end-r.start)}" data-action="segment" data-index="${i}" data-focus="segment-${i}" ${tip(`${timeText(r.start)} – ${intervalEndText(r.end)}\n${labels[r.kind]}\n${fmt(r.end-r.start)}`)}/>`;}).join('');const ticks=[0,4,8,12,16,20,24].map(h=>`<span>${prefs.hour12?(h===24?'午夜':h===0?'凌晨12':h<12?'上午'+h:h===12?'中午12':'下午'+(h-12)):`${String(h).padStart(2,'0')}:00`}</span>`).join('');markup('#timeline',`<svg class="timeline-svg" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-label="全天时间轴"><rect class="fill-offline" opacity=".35" x="0" y="12" width="1000" height="27" rx="3"/>${segments}</svg><div class="timeline-ticks">${ticks}</div>`);
   const tracked=intervals.filter(r=>r.kind!=='offline');if($('#compact-intervals')){markup('#compact-intervals',!tracked.length?emptyState('这一天还没有记录','检测到活动后，将自动显示专注时间轴。'):intervals.slice(-6).map(r=>`<button class="interval-row" data-action="open-segment" data-index="${intervals.indexOf(r)}"><span class="dot ${r.kind}"></span><span>${labels[r.kind]}</span><span>${timeText(r.start)} – ${intervalEndText(r.end)}</span><span>${fmt(r.end-r.start)}</span></button>`).join(''));$('#timeline-title').textContent=`${dateLabel(model.selectedDay)}的时间轴`;}
-  const paused=model.status?.settings.paused;const notice=collectorUnavailable()?'当前显示的是已获取的历史数据。重新连接后，将继续更新。':paused?'当前处于暂停状态，不计入专注时间，也不保存键鼠事件。继续记录后会重新评估活动状态。':`连续无输入不足 ${model.status?.settings.idle_minutes||5} 分钟时仍暂计为专注；达到阈值后，这段时间会被扣除。`;markup('#timeline-notice',`<strong>${icon(paused?'pause':'info')}${paused?'已暂停':'提示'}</strong>${notice}`);markup('#detail-notice',`<strong>${icon('info')}计时说明</strong>${notice}`);
+  markup('#detail-notice',`<strong>${icon('info')}计时说明</strong>连续无输入不足 ${model.status?.settings.idle_minutes||5} 分钟时仍暂计为专注，达到阈值后会扣除这段时间。手动暂停时停止计时。`);
   if($('#interval-table')){paintRecordTable();}
 }
 function paintSegment(){if(!$('#segment-detail')||!model.day)return;const rows=model.day?.intervals||[];if(model.selectedSegment==null||!rows[model.selectedSegment])model.selectedSegment=Math.max(0,rows.findIndex(r=>r.kind==='active'));const r=rows[model.selectedSegment];markup('#segment-detail',r?`<div class="segment-detail"><div class="segment-summary">${dot(r.kind)}${labels[r.kind]}<span class="subtle">${timeText(r.start)} – ${intervalEndText(r.end)}</span></div><div class="segment-duration">${duration(r.end-r.start)}</div><div class="segment-description">${icon('computer')}<div><strong>状态说明</strong>${descriptions[r.kind]}</div></div></div>`:emptyState('尚无片段','请选择一个有记录的日期。'));$('[data-action="segment-prev"]').disabled=!r||model.selectedSegment===0;$('[data-action="segment-next"]').disabled=!r||model.selectedSegment>=rows.length-1;$$('#interval-table tr[data-index]').forEach(el=>el.classList.toggle('selected',Number(el.dataset.index)===model.selectedSegment));}
 function paintDayMetrics(){if(!$('#day-metrics'))return;const r=model.dayReport?.days[0];const goal=model.status?.settings.daily_goal_minutes;const pc=r&&goal?Math.round(r.active_seconds/(goal*60)*100):null;markup('#day-metrics',[[icon('clock')+' 专注总时长',duration(r?.active_seconds),`目标 ${goal?fmt(goal*60):'—'}`],[icon('chart')+' 最长连续专注',duration(r?.longest_seconds),'当日最长连续时间段'],[icon('calendar')+' 专注时段',`<span class="duration">${r?r.sessions:'—'}<small>个</small></span>`,'按连续活跃区间统计'],[icon('target')+' 日目标达成',`<span class="duration">${pc==null?'—':pc}<small>${pc==null?'':'%'}</small></span>`,pc==null?'':pc>=100?'当日目标已达成':`距离目标 ${fmt(goal*60-r.active_seconds)}`]].map(([name,value,sub])=>`<div class="stat"><div class="stat-name">${name}</div>${value}<div class="stat-bottom">${sub}</div></div>`).join(''));$('[data-action="day-next"]').disabled=model.selectedDay>=model.today;}
-function paint(){paintStatus();paintActivity();markup('#statistics',stats());if($('#statistics-note'))$('#statistics-note').textContent=model.reportError?'部分报表未更新，当前显示上次获取的数据。':collectorUnavailable()?'当前为历史数据，重新连接后将更新。':'';paintCharts();paintHeatmap();paintTimeline();if(dialog.open)paintSegment();paintDayMetrics();markup('#input-counts',inputs(model.view==='behavior'?model.summary?.input_counts:model.view==='overview'?model.day?.input_counts:model.todayReport?.input_counts));if($('#period-label'))$('#period-label').textContent=periodLabel();if(model.updated)$('#updated-at').textContent=`上次同步 ${timeText(model.updated/1000)}`;}
+function paint(){paintStatus();paintActivity();markup('#statistics',stats());if($('#statistics-note'))$('#statistics-note').textContent=model.reportError?'部分报表未更新，当前显示上次获取的数据。':collectorUnavailable()?'当前为历史数据，重新连接后将更新。':'';paintCharts();paintHeatmap();paintTimeline();if(dialog.open)paintSegment();paintDayMetrics();if($('#input-counts'))markup('#input-counts',inputs(model.view==='behavior'?model.inputSummary:dayInputMetrics(model.day?.input_counts)));markup('#period-label',periodDates());if(model.updated)$('#updated-at').textContent=`上次同步 ${timeText(model.updated/1000)}`;}
 
 // The view owns the read plan. One in-flight request per URL; results render
 // independently, and an obsolete range never commits over a newer selection.
 const loadedURLs=new Map(),dataRequests=new Map(),dataErrors=new Map();
 function dataPlan(){
-  const jobs={},count=Math.round((dayDate(model.end)-dayDate(model.start))/86400000)+1;
-  const previousEnd=addDays(model.start,-1);
+  if(model.view==='behavior')return {inputSummary:`/api/input-summary?start=${model.start}&end=${model.end}`};
+  const jobs={};
   if(model.view==='overview'){
     jobs.todayReport=reportURL(model.today,model.today);
     jobs.day=`/api/day?date=${model.selectedDay}`;
     jobs.dayReport=reportURL(model.selectedDay,model.selectedDay);
   }
-  if(model.view==='analysis'||model.view==='behavior'||model.view==='overview'&&model.range!=='1'){
-    jobs.summary=reportURL(model.start,model.end,model.view==='behavior');
-    if(model.view!=='behavior')jobs.prior=reportURL(addDays(previousEnd,1-count),previousEnd);
+  if(model.view==='analysis'||model.view==='overview'&&model.range!=='1'){
+    const count=Math.round((dayDate(model.end)-dayDate(model.start))/86400000)+1;
+    const previousEnd=addDays(model.start,-1);
+    jobs.summary=reportURL(model.start,model.end);
+    jobs.prior=reportURL(addDays(previousEnd,1-count),previousEnd);
   }
   if(model.view==='analysis'){
     const {first,last}=halfYearRange(model.year,model.half);
@@ -501,7 +510,20 @@ async function loadData({refresh=false,force=false}={}){
     updateDataErrors(jobs);paint();
   }));
 }
-async function refreshStatus(){try{const s=await request('/api/status');if(s.app!=='focus-time')throw new Error('服务标识不匹配');model.status=s;model.connected=true;}catch{model.connected=false;}paintStatus();if($('#statistics-note'))$('#statistics-note').textContent=collectorUnavailable()?'当前为历史数据，重新连接后将更新。':model.reportError?'部分报表未更新，当前显示上次获取的数据。':'';}
+async function refreshStatus(){
+  const generation=++statusGeneration;
+  try{
+    const s=await request('/api/status');
+    if(s.app!=='focus-time')throw new Error('服务标识不匹配');
+    if(generation!==statusGeneration)return;
+    model.status=s;model.connected=true;
+  }catch{
+    if(generation!==statusGeneration)return;
+    model.connected=false;
+  }
+  paintStatus();
+  if($('#statistics-note'))$('#statistics-note').textContent=collectorUnavailable()?'当前为历史数据，重新连接后将更新。':model.reportError?'部分报表未更新，当前显示上次获取的数据。':'';
+}
 async function route(){
   if(dialog.open)dialog.close();hideTip();
   if(location.hash==='#main'){$('#main').focus();return;}
@@ -520,9 +542,10 @@ async function route(){
     model.summary=null;model.prior=null;model.activity=null;activityIndex=null;
     model.summaryError=false;model.activityError=false;
   }
-  model.selectedSegment=null;model.events=[];model.eventCursor=null;model.day=null;model.dayReport=null;
-  renderShell();await loadData();
-  if(model.view==='behavior')await loadEvents(true);
+  cancelEventRequest();
+  model.selectedSegment=null;model.events=[];model.day=null;model.dayReport=null;
+  renderShell();
+  await Promise.all([loadData(),model.view==='behavior'?loadEvents(true):null]);
 }
 function selectDay(day){
   if(model.view==='analysis'){
@@ -542,7 +565,29 @@ function exitDaySelection(){
   const previous=model.analysisRangeBeforeDay;if(!previous)return;
   applyRange(previous.range,previous.start,previous.end);
 }
-async function loadEvents(reset=false){if(model.eventLoading&&!reset)return;const generation=++eventGeneration;model.eventLoading=true;model.eventError=false;const more=$('[data-action="more-events"]');if(more)more.disabled=true;if(reset){model.events=[];model.eventCursor=null;}const range=`${model.start}:${model.end}`;try{const data=await request(`/api/events?start=${model.start}&end=${model.end}&order=desc&after=${reset?0:model.eventCursor||0}`);if(generation!==eventGeneration||model.view!=='behavior'||range!==`${model.start}:${model.end}`)return;model.events.push(...data.items);model.eventCursor=data.next_after;}catch(exc){if(generation===eventGeneration){model.eventError=true;notify('事件读取失败：'+exc.message,true);}}finally{if(generation===eventGeneration){model.eventLoading=false;paintEvents();}}}
+const eventLimit=100;
+function cancelEventRequest(){
+  eventRequest?.abort();
+  eventRequest=null;
+}
+async function loadEvents(reset=false){
+  if(eventRequest&&!reset)return;
+  cancelEventRequest();
+  if(reset)model.events=[];
+  const controller=new AbortController();
+  eventRequest=controller;
+  model.eventError=false;
+  paintEvents();
+  try{
+    const {start,end,eventFilter}=model;
+    const data=await request(`/api/events?start=${start}&end=${end}&view=activity&category=${eventFilter}`,{},controller.signal);
+    if(eventRequest===controller)model.events=data.items.slice(0,eventLimit);
+  }catch(exc){
+    if(eventRequest===controller){model.eventError=true;notify(`事件读取失败：${exc.message}`,true);}
+  }finally{
+    if(eventRequest===controller){eventRequest=null;paintEvents();}
+  }
+}
 const eventLabels={key_down:'键盘按下',key_up:'键盘松开',mouse_move:'鼠标移动',mouse_left_down:'左键按下',mouse_left_up:'左键松开',mouse_right_down:'右键按下',mouse_right_up:'右键松开',mouse_middle_down:'中键按下',mouse_middle_up:'中键松开',mouse_extra_down:'侧键按下',mouse_extra_up:'侧键松开',mouse_wheel:'鼠标滚轮',mouse_wheel_horizontal:'横向滚轮'};
 function eventDetail(row){
   if(row.kind.startsWith('key_')){
@@ -565,16 +610,18 @@ function eventDetail(row){
 function paintEvents(){
   if(!$('#events-table'))return;
   const query=model.eventQuery.trim().toLowerCase();
-  const rows=model.events.filter(r=>(model.eventFilter==='all'||(model.eventFilter==='keyboard'?r.kind.startsWith('key_'):r.kind.startsWith('mouse_')))&&(!query||[eventLabels[r.kind],r.key_name,r.mouse_button,timeText(r.start),new Date(r.start*1000+8*3600000).toISOString().slice(0,10)].some(v=>String(v||'').toLowerCase().includes(query))));
-  markup('#events-table',rows.length?`<table class="events-table"><thead><tr><th>日期</th><th>时间</th><th>事件</th><th>按键 / 操作</th><th>次数</th><th>来源标记</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${new Date(r.start*1000+8*3600000).toISOString().slice(0,10)}</td><td>${timeText(r.start)}</td><td>${escapeHTML(eventLabels[r.kind]||r.kind)}</td><td>${eventDetail(r)}</td><td>${formatCount(r.count)}</td><td class="subtle">${r.injected?'软件注入':'未标记为注入'}</td></tr>`).join('')}</tbody></table>`:emptyState(model.eventError?'事件未能加载':model.eventLoading?'正在读取事件':query||model.eventFilter!=='all'?'已加载记录中没有匹配事件':'所选范围暂无事件',model.eventError?'请点击刷新重试；已加载的内容仍会保留。':model.eventCursor?'可继续加载更多记录，或调整筛选。':'尝试其他日期范围或筛选条件。','mouse'));
-  $('#event-count').textContent=`匹配 ${formatCount(rows.length)} / 已加载 ${formatCount(model.events.length)} 条${model.eventError?' · 加载失败，请刷新重试':model.eventCursor==null&&!model.eventLoading?' · 已加载全部':' · 仅筛选已加载记录'}`;
-  const more=$('[data-action="more-events"]');if(more){more.hidden=model.eventCursor==null&&!model.eventLoading;more.disabled=model.eventLoading;more.textContent=model.eventLoading?'正在加载…':'加载更多';}
+  const rows=query?model.events.filter(r=>[eventLabels[r.kind],r.key_name,r.mouse_button,timeText(r.start),new Date(r.start*1000+8*3600000).toISOString().slice(0,10)].some(v=>String(v||'').toLowerCase().includes(query))):model.events;
+  const emptyTitle=model.eventError?'事件未能加载':eventRequest?'正在读取事件':query?'当前记录中没有匹配事件':'所选范围暂无所选类型的事件';
+  markup('#events-table',rows.length?`<table class="events-table"><thead><tr><th>日期</th><th>时间</th><th>事件</th><th>按键 / 操作</th><th>次数</th><th>来源标记</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${new Date(r.start*1000+8*3600000).toISOString().slice(0,10)}</td><td>${timeText(r.start)}</td><td>${escapeHTML(eventLabels[r.kind]||r.kind)}</td><td>${eventDetail(r)}</td><td>${formatCount(r.count)}</td><td class="subtle">${r.injected?'软件注入':'未标记为注入'}</td></tr>`).join('')}</tbody></table>`:emptyState(emptyTitle,model.eventError?'请点击刷新重试。':'','mouse'));
+  const count=query?`匹配 ${formatCount(rows.length)} / ${formatCount(model.events.length)} 条`:`最近 ${formatCount(rows.length)} 条`;
+  $('#event-count').textContent=eventRequest&&!model.events.length?'':`${count}${model.eventError?' · 更新失败':''}`;
+  $('[data-action="reload-events"]').disabled=!!eventRequest;
 }
 
 
 function collectionToolbar(kind){
   const isRecord=kind==='record',options=isRecord?[['all','全部状态'],['active','专注'],['away','离开 / 锁屏'],['paused','暂停'],['offline','未记录'],['unknown','采集异常']]:[['all','全部事件'],['keyboard','键盘'],['mouse','鼠标']];
-  return `<div class="collection-toolbar"><label class="search-field">${icon('search')}<input id="${kind}-search" type="search" value="${escapeHTML(model[kind+'Query'])}" placeholder="${isRecord?'搜索时间或状态':'搜索已加载事件、按键'}" aria-label="${isRecord?'搜索时间片段':'搜索已加载事件'}" autocomplete="off"></label><details class="filter-menu"><summary>${icon('filter')}<span id="${kind}-filter-label">${options.find(([v])=>v===model[kind+'Filter'])[1]}</span></summary><div class="filter-options" role="group" aria-label="${isRecord?'状态筛选':'事件筛选'}">${options.map(([value,label])=>`<button data-action="collection-filter" data-kind="${kind}" data-value="${value}" aria-pressed="${model[kind+'Filter']===value}">${label}${icon('check')}</button>`).join('')}</div></details></div>`;
+  return `<div class="collection-toolbar"><label class="search-field">${icon('search')}<input id="${kind}-search" type="search" value="${escapeHTML(model[kind+'Query'])}" placeholder="${isRecord?'搜索时间或状态':'搜索当前事件、按键'}" aria-label="${isRecord?'搜索时间片段':'搜索当前事件'}" autocomplete="off"></label><details class="filter-menu"><summary>${icon('filter')}<span id="${kind}-filter-label">${options.find(([v])=>v===model[kind+'Filter'])[1]}</span></summary><div class="filter-options" role="group" aria-label="${isRecord?'状态筛选':'事件筛选'}">${options.map(([value,label])=>`<button data-action="collection-filter" data-kind="${kind}" data-value="${value}" aria-pressed="${model[kind+'Filter']===value}">${label}${icon('check')}</button>`).join('')}</div></details></div>`;
 }
 function paintRecordTable(){
   if(!$('#interval-table'))return;
@@ -603,8 +650,8 @@ function presetRange(range){
   const start=range==='year'?`${end.slice(0,4)}-01-01`:addDays(end,1-Number(range));
   return {range,start,end};
 }
-function openRange(preset='custom'){
-  rangeDraft=preset==='custom'?{range:model.range,start:model.start,end:model.end}:presetRange(preset);
+function openRange(){
+  rangeDraft={range:model.range,start:model.start,end:model.end};
   const presets=model.view==='overview'?'':rangeTabs({selected:rangeDraft.range});
   const fields=[['start','开始日期'],['end','结束日期']].map(([key,title])=>`
     <button type="button" class="date-button range-field" id="range-${key}" data-action="range-field" data-field="${key}" aria-controls="calendar">
@@ -643,10 +690,10 @@ function chooseRange(trigger){
   if(trigger.closest('#range-form')){
     rangeDraft=presetRange(range);
     showRangeField(calendarState.target);
-  }else if(model.view==='overview'&&range!=='custom'){
+  }else if(range!=='custom'){
     const {start,end}=presetRange(range);
     applyRange(range,start,end);
-  }else openRange(range);
+  }else openRange();
 }
 function validDate(value){return /^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(dayDate(value).getTime())&&addDays(value,0)===value;}
 function applyRange(value,start,end,{preserveDaySelection=false}={}){
@@ -655,9 +702,8 @@ function applyRange(value,start,end,{preserveDaySelection=false}={}){
   if(model.range===value&&model.start===start&&model.end===end){if(hadSelection)paintHeatmap();return;}
   model.summaryError=false;model.activity=null;model.activityError=false;activityIndex=null;
   model.range=value;model.start=start;model.end=end;model.summary=null;model.prior=null;
-  if(model.view==='analysis'){
-    $$('[data-action="range"]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.value===value)));
-    paint();
+  if(model.view==='analysis'||model.view==='behavior'){
+    $$('.range-controls [data-action="range"]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.value===value)));
   }else renderShell();
   void loadData();if(model.view==='behavior')void loadEvents(true);
 }
@@ -705,9 +751,18 @@ function chooseCalendarDay(day){
   }
 }
 function helpDialog(kind){const content=kind==='privacy'?'<p>数据只保存在本机。保存具体按键标识、编码、按下/松开、鼠标按钮和滚轮幅度。不将按键转换成输入文字，也不读取剪贴板、截图、窗口标题或鼠标坐标。但按键序列可能反映敏感输入，包括密码，无法自动识别并排除密码输入框。</p><p>暂停期间停止保存键鼠事件，但保留暂停状态观测。关闭网页不会停止后台采集。</p>':'<p>后台程序自动记录当前 Windows 会话的活动。短暂离开仍计时，超过离开阈值后会回扣整段空闲时间。锁屏、暂停、采集中断不计为专注。</p><p>分析页热力图和每日柱状图用于原地筛选当天，不跳转页面；“今天”页切换日期后，可以展开时间片段查看详情。</p><p>采集断开时，请在项目目录运行 Start.ps1，再点击重试连接。关闭网页不停止采集；停止后台程序请运行 Stop.ps1。</p>';openDialog(kind==='privacy'?'数据与隐私':'使用帮助',`<div class="dialog-description">${content}</div>`, `<div class="dialog-actions">${button('close-dialog','知道了','','')}</div>`);}
-async function toggle(){if(actionBusy||!model.connected)return;actionBusy=true;paintStatus();try{const paused=model.status.settings.paused;model.status=await request(paused?'/api/resume':'/api/pause',{method:'POST',body:'{}'});notify(paused?'已继续记录':'已暂停记录');await loadData();}catch(exc){notify('操作失败：'+exc.message,true);await refreshStatus();}finally{actionBusy=false;paintStatus();}}
+async function toggle(){
+  if(actionBusy||!model.connected)return;
+  actionBusy=true;statusGeneration++;paintStatus();
+  try{
+    const paused=model.status.settings.paused;
+    model.status=await request(paused?'/api/resume':'/api/pause',{method:'POST',body:'{}'});
+    if(model.view==='overview'&&model.selectedDay===model.today)void loadData({refresh:true});
+  }catch(exc){notify('操作失败：'+exc.message,true);await refreshStatus();}
+  finally{actionBusy=false;paintStatus();}
+}
 async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify('导出范围须为 1–366 天，结束日期不能晚于今天。',true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await fetch(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('服务未能生成导出文件');const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('CSV 已生成并开始下载');}catch(exc){notify('导出失败：'+exc.message,true);}finally{control.disabled=false;}}
-document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='activity-metric'){model.activityMetric=el.dataset.value;activityIndex=null;$$('[data-action="activity-metric"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintActivity();void loadData();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='quotes'){prefs.quotes=!prefs.quotes;el.setAttribute('aria-checked',String(prefs.quotes));storePrefs();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='more-events'||action==='reload-events'){void loadEvents(action==='reload-events');}});
+document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind,changed=model[kind+'Filter']!==el.dataset.value;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else if(changed)void loadEvents(true);}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='activity-metric'){model.activityMetric=el.dataset.value;activityIndex=null;$$('[data-action="activity-metric"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintActivity();void loadData();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='quotes'){prefs.quotes=!prefs.quotes;el.setAttribute('aria-checked',String(prefs.quotes));storePrefs();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='reload-events'){void loadEvents();}});
 document.addEventListener('input',event=>{const input=event.target;if(input.id==='record-search'||input.id==='event-search'){const kind=input.id.split('-')[0];model[kind+'Query']=input.value;if(kind==='record')paintRecordTable();else paintEvents();return;}if(input.matches('[data-sync]')){$('#'+input.dataset.sync).value=input.value;}else if(['idle_minutes','daily_goal_minutes'].includes(input.id)){$(`[data-sync="${input.id}"]`).value=input.value;}if(input.closest('#settings-form')){input.closest('#settings-form').dataset.dirty='true';$('#settings-feedback').textContent='有未保存的更改';$('#settings-feedback').classList.remove('error');}});
 document.addEventListener('submit',async event=>{event.preventDefault();if(event.target.id==='range-form'){const {range,start,end}=rangeDraft;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){$('#range-error').textContent='范围须为 1–366 天，结束日期须在开始日期当天或之后，且不晚于今天。';return;}dialog.close();applyRange(range,start,end);}else if(event.target.id==='settings-form'){const idle=Number($('#idle_minutes').value),goal=Number($('#daily_goal_minutes').value);const feedback=$('#settings-feedback');if(!Number.isInteger(idle)||idle<1||idle>60||!Number.isInteger(goal)||goal<15||goal>1440){feedback.textContent='离开阈值须为 1–60，目标为 15–1440 分钟。';notify('请检查设置数值。',true);return;}const save=$('#save-settings');save.disabled=true;try{const settings=await request('/api/settings',{method:'POST',body:JSON.stringify({idle_minutes:idle,daily_goal_minutes:goal})});if(model.status)model.status.settings=settings;feedback.textContent='设置已保存';delete event.target.dataset.dirty;event.target.dataset.initialized='true';notify('设置已保存，将用于后续记录');}catch(exc){feedback.textContent='保存失败，输入已保留。';notify(exc.message,true);}finally{save.disabled=false;}}});
 let tipTarget=null;
@@ -737,8 +792,8 @@ document.addEventListener('keydown',e=>{
   if(el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();if(el.dataset.action)el.dispatchEvent(new MouseEvent('click',{bubbles:true}));else showTip(el);}
   if(el&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();const bars=$$('[role="button"]',el.closest('svg')),index=bars.indexOf(el);bars[Math.max(0,Math.min(bars.length-1,index+(e.key==='ArrowRight'?1:-1)))].focus();}
 });
-async function statusLoop(){clearTimeout(statusTimer);if(document.hidden)return;await refreshStatus();statusTimer=setTimeout(statusLoop,2500);}
-async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();}if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
+async function statusLoop(){clearTimeout(statusTimer);if(document.hidden)return;if(!actionBusy)await refreshStatus();statusTimer=setTimeout(statusLoop,2500);}
+async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();if(model.view==='behavior'&&model.range!=='custom')void loadEvents(true);}if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
 document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clearTimeout(reportTimer);if(document.hidden){cancelDataRequests();}else{void statusLoop();void reportLoop();}});
 addEventListener('hashchange',()=>void route());
 void route();void statusLoop();reportTimer=setTimeout(reportLoop,15000);

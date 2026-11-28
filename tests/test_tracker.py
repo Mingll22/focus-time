@@ -72,6 +72,78 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(self.active(), 4)
         self.assertEqual(self.tracker.state, "paused")
 
+    def test_short_pause_keeps_live_session_and_splits_timeline(self):
+        self.tick(0)
+        self.tick(2)
+        self.tracker.set_paused(True)
+        self.tick(4)
+        self.tick(10)
+        paused = self.tracker.status(self.base + 10)
+        self.assertEqual((paused["state"], paused["state_since"]), ("paused", self.base + 4))
+        self.assertEqual((paused["session_started_at"], paused["session_seconds"]), (self.base, 4))
+
+        self.tracker.set_paused(False)
+        self.tick(12)
+        self.tick(18)
+        resumed = self.tracker.status(self.base + 18)
+        self.assertEqual((resumed["state"], resumed["state_since"]), ("active", self.base + 12))
+        self.assertEqual((resumed["session_started_at"], resumed["session_seconds"]), (self.base, 10))
+        self.assertEqual(self.tracker.day("2026-09-15", self.base + 18)["intervals"][-3:], [
+            {"kind": "active", "start": self.base, "end": self.base + 4},
+            {"kind": "paused", "start": self.base + 4, "end": self.base + 12},
+            {"kind": "active", "start": self.base + 12, "end": self.base + 18},
+        ])
+        report = self.tracker.report("2026-09-15", "2026-09-15")["days"][0]
+        self.assertEqual((report["active_seconds"], report["sessions"], report["longest_seconds"]), (10, 2, 6))
+
+    def test_pause_at_idle_limit_starts_new_session_even_with_input(self):
+        self.tracker.configure({"idle_minutes": 1})
+        self.tick(0)
+        self.tick(2)
+        self.tracker.set_paused(True)
+        for second in range(4, 65, 2):
+            self.tick(second)
+        paused = self.tracker.status(self.base + 64)
+        self.assertEqual((paused["session_started_at"], paused["session_seconds"]), (self.base, 4))
+        self.tracker.set_paused(False)
+        self.tick(64)
+        self.tick(66)
+        resumed = self.tracker.status(self.base + 66)
+        self.assertEqual((resumed["session_started_at"], resumed["session_seconds"]), (self.base + 64, 2))
+
+    def test_interrupted_observations_break_pause_continuity(self):
+        for index, interrupted in enumerate(({"locked": True}, {"error": "probe unavailable"},
+                                             {"idle": 300}, {})):
+            with self.subTest(interrupted=interrupted):
+                start = 100 * index
+                self.tick(start)
+                self.tick(start + 2)
+                self.tracker.set_paused(True)
+                self.tick(start + 4)
+                interrupted_at = start + (16 if not interrupted else 6)
+                self.tick(interrupted_at, **interrupted)
+                self.tracker.set_paused(False)
+                self.tick(interrupted_at + 2)
+                resumed = self.tracker.status(self.base + interrupted_at + 2)
+                self.assertEqual(resumed["state"], "active")
+                self.assertEqual(resumed["session_started_at"], self.base + interrupted_at + 2)
+                self.assertEqual(resumed["session_seconds"], 0)
+
+    def test_restart_keeps_pause_setting_and_drops_live_session(self):
+        self.tick(0)
+        self.tick(2)
+        self.tracker.set_paused(True)
+        self.tick(4)
+        self.tracker.close()
+        self.tracker = Tracker(self.path)
+        self.tick(6)
+        paused = self.tracker.status(self.base + 6)
+        self.assertEqual(paused["state"], "paused")
+        self.assertIsNone(paused["session_started_at"])
+        self.tracker.set_paused(False)
+        self.tick(8)
+        self.assertEqual(self.tracker.status(self.base + 8)["session_started_at"], self.base + 8)
+
     def test_suspend_not_counted(self):
         self.tick(0)
         self.tick(2)

@@ -66,15 +66,64 @@ class ApiTests(unittest.TestCase):
 
     def test_event_pagination_preserves_every_record(self):
         at = midnight(date(2026, 9, 15))
-        self.tracker.add_events([(at + n, at + n, "key_down", 1, 0) for n in range(503)])
-        _, raw, _ = self.request("GET", "/api/events?start=2026-09-15&end=2026-09-15")
-        first = json.loads(raw)
-        self.assertEqual(len(first["items"]), 500)
-        _, raw, _ = self.request("GET", f'/api/events?start=2026-09-15&end=2026-09-15&after={first["next_after"]}')
-        second = json.loads(raw)
-        self.assertEqual(len(second["items"]), 3)
-        self.assertIsNone(second["next_after"])
-        self.assertEqual(len({r["id"] for r in first["items"] + second["items"]}), 503)
+        self.tracker.add_events([(at + n, at + n, "key_down", 1, 0) for n in range(300)])
+        cursor = 0
+        url = "/api/events?start=2026-09-15&end=2026-09-15"
+        for offset in (0, 100, 200):
+            status, raw, _ = self.request("GET", f"{url}&after={cursor}")
+            self.assertEqual(status, 200)
+            result = json.loads(raw)
+            self.assertEqual([r["id"] for r in result["items"]], list(range(offset + 1, offset + 101)))
+            cursor = result["next_after"]
+            self.assertEqual(cursor, None if offset == 200 else offset + 100)
+
+    def test_activity_events_limit_and_filter_before_projection(self):
+        at = midnight(date(2026, 9, 15))
+        self.tracker.add_events([
+            InputEvent(at + 100 + n // 2, at + 100 + n // 2, "key_down", n + 1, 0, 65, 30, "A", flags=0)
+            for n in range(105)
+        ] + [
+            InputEvent(at + 200 + n // 2, at + 200 + n // 2, "mouse_wheel", n + 1, 1, wheel_delta=-120)
+            for n in range(110)
+        ] + [
+            InputEvent(at + 10, at + 10, "key_down", 1, 0),  # Later insertion with an earlier timestamp.
+            InputEvent(at + 86400, at + 86400, "key_down", 1, 0),  # Outside the selected date.
+        ])
+        url = "/api/events?start=2026-09-15&end=2026-09-15&view=activity"
+        for category, newest in (("all", 110), ("mouse", 110), ("keyboard", 105)):
+            with self.subTest(category=category):
+                status, body, _ = self.request("GET", f"{url}&category={category}")
+                self.assertEqual(status, 200)
+                result = json.loads(body)
+                self.assertEqual([r["count"] for r in result["items"]], list(range(newest, newest - 100, -1)))
+                self.assertEqual(set(result), {"items"})
+                first = result["items"][0]
+                self.assertNotIn("end", first)
+                self.assertNotIn("id", first)
+                if category == "keyboard":
+                    self.assertEqual((first["key_name"], first["vk_code"], first["scan_code"], first["flags"]),
+                                     ("A", 65, 30, 0))
+                else:
+                    self.assertEqual((first["wheel_delta"], first["injected"]), (-120, 1))
+        self.assertEqual(self.request("GET", url + "&category=invalid")[0], 400)
+        self.assertEqual(self.request("GET", url + "&after=105")[0], 400)
+
+    def test_input_summary_reads_only_displayed_kinds_over_the_whole_range(self):
+        at = midnight(date(2026, 9, 15))
+        self.tracker.add_events([(at + n, at + n, "key_down", 2, 0) for n in range(120)] + [
+            (at, at, "key_up", 7, 0), (at, at, "mouse_move", 11, 0),
+            (at, at, "mouse_extra_down", 3, 0), (at, at, "mouse_wheel_horizontal", 5, 0),
+            (at + 86400, at + 86400, "key_down", 13, 0),
+        ])
+        url = "/api/input-summary?start=2026-09-15&end=2026-09-15"
+        with patch.object(self.tracker, "report") as report:
+            status, body, _ = self.request("GET", url)
+        report.assert_not_called()
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"keyboard": 240, "clicks": 3, "wheel": 5})
+        status, body, _ = self.request("GET", url.replace("2026-09-15", "2026-09-17"))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"keyboard": 0, "clicks": 0, "wheel": 0})
 
     def test_activity_aggregates_all_rows_without_exposing_key_details(self):
         at = midnight(date(2026, 9, 15))
@@ -110,15 +159,16 @@ class ApiTests(unittest.TestCase):
 
     def test_newest_events_keep_details_and_paginate_without_duplicates(self):
         at = midnight(date(2026, 9, 15))
-        self.tracker.add_events([InputEvent(at+n, at+n, "key_down", 1, 0, 65, 30, "A", flags=0) for n in range(503)])
+        self.tracker.add_events([InputEvent(at+n, at+n, "key_down", 1, 0, 65, 30, "A", flags=0) for n in range(103)])
         url = "/api/events?start=2026-09-15&end=2026-09-15&order=desc"
         _, body, _ = self.request("GET", url)
         first = json.loads(body)
+        self.assertEqual(len(first["items"]), 100)
         self.assertEqual(first["items"][0]["vk_code"], 65)
         self.assertEqual(first["items"][0]["key_name"], "A")
         _, body, _ = self.request("GET", url + f'&after={first["next_after"]}')
         second = json.loads(body)
-        self.assertEqual([r["id"] for r in first["items"] + second["items"]], list(range(503, 0, -1)))
+        self.assertEqual([r["id"] for r in first["items"] + second["items"]], list(range(103, 0, -1)))
         self.assertIsNone(second["next_after"])
         self.assertEqual(self.request("GET", url.replace("desc", "invalid"))[0], 400)
 
