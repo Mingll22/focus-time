@@ -48,8 +48,8 @@ const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div 
 const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['settings','settings','设置']];
 $('#navigation').innerHTML=navItems.map(([id,symbol,label])=>`<a class="nav-link" href="#${id}" data-route="${id}" aria-label="${label}">${icon(symbol)}<span>${label}</span></a>`).join('');
 
-const model={today:isoToday(),view:'overview',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:false,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,events:[],eventCursor:null,eventLoading:false,eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,updated:null,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
-let loadGeneration=0,notifyTimer,statusTimer,reportTimer,actionBusy=false,dialogReturn,dialogReturnKey,calendarState,eventGeneration=0;
+const model={today:isoToday(),view:'overview',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,events:[],eventCursor:null,eventLoading:false,eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,updated:null,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
+let loadGeneration=0,notifyTimer,statusTimer,reportTimer,actionBusy=false,dialogReturn,dialogReturnKey,calendarState,rangeDraft,eventGeneration=0;
 const renderedMarkup = new WeakMap();
 function markup(selector,html){const el=$(selector);if(!el||renderedMarkup.get(el)===html)return;renderedMarkup.set(el,html);const active=document.activeElement;const key=el.contains(active)?active.dataset.focus:null;el.innerHTML=html;if(key){const target=$$('[data-focus]',el).find(n=>n.dataset.focus===key);target?.focus({preventScroll:true});}}
 function notify(message,error=false){clearTimeout(notifyTimer);const el=$('#notification');el.textContent=message;el.className=`notification${error?' error':''}`;el.hidden=false;notifyTimer=setTimeout(()=>el.hidden=true,error?8000:3500);}
@@ -62,11 +62,11 @@ function pageHeading(title,controls=''){
 function dateButton(action,content,attrs=''){
   return `<button type="button" class="date-button" data-action="${action}" aria-haspopup="dialog" ${attrs}>${icon('calendar')}${content}</button>`;
 }
-function rangeTabs({chart=false}={}){
+function rangeTabs({chart=false,selected=model.range}={}){
   const dayLabel=model.view==='overview'&&model.selectedDay!==model.today?'当天':'今天';
   const options=[['1',dayLabel],['7','近七天'],['30','近一个月'],['year','今年']];
   if(chart)options.push(['custom','自选日期']);
-  return `<div class="segmented range-tabs" role="group" aria-label="${chart?'节奏统计范围':'日期范围快捷选项'}">${options.map(([v,t])=>`<button data-action="range" data-value="${v}" aria-pressed="${model.range===v}">${t}</button>`).join('')}</div>`;
+  return `<div class="segmented range-tabs" role="group" aria-label="${chart?'节奏统计范围':'日期范围快捷选项'}">${options.map(([v,t])=>`<button type="button" data-action="range" data-value="${v}" aria-pressed="${selected===v}">${t}</button>`).join('')}</div>`;
 }
 function periodLabel(){
   if(model.end===model.today)return `${model.start} 到 现在`;
@@ -121,27 +121,41 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
     <section class="panel day-preview" id="day-records">${panelHead('当天记录',timelineLegend())}<div id="timeline"></div><details class="disclosure record-disclosure"><summary>时间片段 <span id="interval-count"></span>${icon('chevron')}</summary>${collectionToolbar('record')}<div id="interval-table" class="table-scroll"></div></details><details class="disclosure"><summary>当日输入与计时说明 ${icon('chevron')}</summary><div id="input-counts"></div><div class="notice-box" id="detail-notice"></div></details></section>
   </div>`;}
 function timelineLegend(){return `<div class="timeline-legend">${[['active','专注工作'],['away','离开/锁屏'],['paused','手动暂停'],['offline','未记录']].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
-function settingControl(key,title,min,max,step){const value=model.status?.settings[key]??(key==='idle_minutes'?5:240);return `<div class="setting-row"><div><h3><label for="${key}">${title}</label></h3></div><div><div class="stepper"><div class="stepper-controls"><button type="button" data-action="step" data-field="${key}" data-step="-${step}" aria-label="减少${title}">−</button><input id="${key}" name="${key}" type="number" min="${min}" max="${max}" step="1" value="${value}" required aria-describedby="settings-feedback"><button type="button" data-action="step" data-field="${key}" data-step="${step}" aria-label="增加${title}">+</button></div><span class="unit">分钟</span></div><input class="range-input" type="range" min="${min}" max="${max}" step="1" value="${value}" data-sync="${key}" aria-label="${title}滑块"><div class="range-labels"><span>${min}</span><span>${max}${key==='daily_goal_minutes'?'（24 小时）':''}</span></div></div></div>`;}
+function settingControl(key,title,min,max,step){
+  const value=model.status?.settings[key]??(key==='idle_minutes'?5:240);
+  return `<div class="setting-row">
+    <h3><label for="${key}">${title}</label></h3>
+    <div class="setting-edit">
+      <div class="stepper">
+        <div class="stepper-controls">
+          <button type="button" data-action="step" data-field="${key}" data-step="-${step}" aria-label="减少${title}">−</button>
+          <input id="${key}" name="${key}" type="number" min="${min}" max="${max}" step="1" value="${value}" required aria-describedby="settings-feedback">
+          <button type="button" data-action="step" data-field="${key}" data-step="${step}" aria-label="增加${title}">+</button>
+        </div>
+        <span class="unit">分钟</span>
+      </div>
+      <input class="range-input" type="range" min="${min}" max="${max}" step="1" value="${value}" data-sync="${key}" aria-label="${title}滑块">
+      <div class="range-labels"><span>${min}</span><span>${max}${key==='daily_goal_minutes'?'（24 小时）':''}</span></div>
+    </div>
+  </div>`;
+}
 function appearanceOptions(key,options){return `<div class="segmented" aria-label="${key==='theme'?'主题模式':'时间显示格式'}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
 function settingsLayout(){
   return `${pageHeading('设置')}
     <div class="stack settings-grid">
       <section class="panel">
-        ${panelHead('专注识别设置')}
+        ${panelHead('专注识别设置',`<button class="button" type="submit" form="settings-form" id="save-settings">${icon('save')}保存设置</button>`)}
         <form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>
           ${settingControl('idle_minutes','离开阈值',1,60,1)}
           ${settingControl('daily_goal_minutes','每日目标',15,1440,15)}
-          <div class="settings-save">
-            <button class="button" type="submit" id="save-settings">${icon('save')}保存设置</button>
-            <span id="settings-feedback" class="save-feedback" aria-live="polite"></span>
-          </div>
+          <p id="settings-feedback" class="save-feedback" aria-live="polite"></p>
         </form>
       </section>
       <section class="panel export-card">
-        ${panelHead(icon('download')+' 数据导出')}
+        ${panelHead('数据导出',button('export','导出 CSV','download','soft'))}
         <div class="setting-row export-row">
           <div>
-            <h3>导出所选日期范围 CSV</h3>
+            <h3>日期范围</h3>
             <p class="section-description">导出每日专注汇总，用于个人备份或进一步分析。</p>
           </div>
           <div>
@@ -150,7 +164,6 @@ function settingsLayout(){
               <span>至</span>
               <button class="date-button" data-action="export-end" id="export-end">${icon('calendar')}${model.exportEnd}</button>
             </div>
-            ${button('export','导出 CSV','download','soft wide')}
           </div>
         </div>
       </section>
@@ -205,17 +218,19 @@ function syncSettingsForm(){const form=$('#settings-form');if(!form||!model.stat
 function paintStatus(){
   syncSettingsForm();
   const s=model.status;
+  const connecting=model.connected===null;
   const disconnected=collectorUnavailable();
   const paused=!!s?.settings.paused;
-  const title=disconnected?'采集已断开':paused?'已暂停':s.state==='away'?'已离开':s.state==='locked'?'已锁屏':'正在记录';
+  const title=connecting?'正在连接':disconnected?'采集已断开':paused?'已暂停':s.state==='away'?'已离开':s.state==='locked'?'已锁屏':'正在记录';
   const action=$('#global-action');
   const actionLabel=disconnected?'重试连接':paused?'继续记录':'暂停记录';
   markup('#global-action',icon(disconnected?'refresh':paused?'play':'pause'));
-  action.dataset.state=disconnected?'disconnected':paused?'paused':s.state;
+  action.parentElement.dataset.state=connecting?'connecting':disconnected?'disconnected':paused?'paused':s.state;
+  $('#recording-state').textContent=title;
   action.dataset.action=disconnected?'retry':'toggle';
-  action.dataset.tip=`${title} · ${actionLabel}`;
-  action.setAttribute('aria-label',`${title}，${actionLabel}`);
-  action.disabled=actionBusy;
+  action.dataset.tip=connecting?title:`${title} · ${actionLabel}`;
+  action.setAttribute('aria-label',connecting?'正在连接采集服务':`${title}，${actionLabel}`);
+  action.disabled=actionBusy||connecting;
   const version=$('#app-version');
   if(version)version.textContent=s?.version||'—';
   if(!$('#session-label'))return;
@@ -575,11 +590,63 @@ function openSegment(){
 document.addEventListener('click',event=>{if(!event.target.closest('.filter-menu'))$$('.filter-menu[open]').forEach(el=>el.open=false);});
 const dialog=$('#dialog');
 function openDialog(title,content,actions=''){dialogReturn=document.activeElement;dialogReturnKey=dialogReturn?.dataset.focus;dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2>${arrow('close-dialog','关闭','close')}</div>${content}${actions}`;if(!dialog.open)dialog.showModal();}
-dialog.addEventListener('close',()=>{const target=dialogReturnKey?$$('[data-focus]').find(el=>el.dataset.focus===dialogReturnKey):dialogReturn; (target?.isConnected?target:$('#main')).focus?.({preventScroll:true});});
+dialog.addEventListener('close',()=>{
+  if(dialog.open)return;
+  rangeDraft=null;
+  calendarState=null;
+  const target=dialogReturnKey?$$('[data-focus]').find(el=>el.dataset.focus===dialogReturnKey):dialogReturn;
+  (target?.isConnected?target:$('#main')).focus({preventScroll:true});
+});
 dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
-function openRange(){
-  const presets=model.view==='overview'?'':rangeTabs();
-  openDialog('选择日期范围',`${presets}<form id="range-form" novalidate><div class="date-fields"><div class="date-field"><label for="range-start">开始日期</label><input id="range-start" inputmode="numeric" placeholder="YYYY-MM-DD" value="${model.start}"></div><div class="date-field"><label for="range-end">结束日期</label><input id="range-end" inputmode="numeric" placeholder="YYYY-MM-DD" value="${model.end}"></div></div><p class="subtle">格式：YYYY-MM-DD，最多 366 天</p><div id="range-error" class="dialog-error" aria-live="polite"></div><div class="dialog-actions">${button('close-dialog','取消','','quiet')}<button class="button" type="submit">应用日期范围</button></div></form>`);
+function presetRange(range){
+  const end=model.view==='overview'?model.selectedDay:model.today;
+  const start=range==='year'?`${end.slice(0,4)}-01-01`:addDays(end,1-Number(range));
+  return {range,start,end};
+}
+function openRange(preset='custom'){
+  rangeDraft=preset==='custom'?{range:model.range,start:model.start,end:model.end}:presetRange(preset);
+  const presets=model.view==='overview'?'':rangeTabs({selected:rangeDraft.range});
+  const fields=[['start','开始日期'],['end','结束日期']].map(([key,title])=>`
+    <button type="button" class="date-button range-field" id="range-${key}" data-action="range-field" data-field="${key}" aria-controls="calendar">
+      ${icon('calendar')}<span><span class="subtle">${title}</span><time datetime="${rangeDraft[key]}">${rangeDraft[key]}</time></span>
+    </button>`).join('');
+  openDialog('选择日期范围',`<form id="range-form">
+    ${presets}
+    <div class="date-fields">${fields}</div>
+    <div id="calendar"></div>
+    <div id="range-error" class="dialog-error" aria-live="polite"></div>
+    <div class="dialog-actions">
+      ${button('close-dialog','取消','','quiet')}
+      <button class="button" type="submit">应用日期范围</button>
+    </div>
+  </form>`);
+  showRangeField('start');
+}
+function showRangeField(target){
+  const value=rangeDraft[target];
+  calendarState={target,value,month:value.slice(0,7)};
+  paintRangeEditor();
+}
+function paintRangeEditor(){
+  for(const control of $$('#range-form .range-field')){
+    const value=rangeDraft[control.dataset.field],time=$('time',control);
+    time.dateTime=value;
+    time.textContent=value;
+    control.setAttribute('aria-pressed',String(control.dataset.field===calendarState.target));
+  }
+  $$('#range-form [data-action="range"]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.value===rangeDraft.range)));
+  $('#range-error').textContent='';
+  paintCalendar();
+}
+function chooseRange(trigger){
+  const range=trigger.dataset.value;
+  if(trigger.closest('#range-form')){
+    rangeDraft=presetRange(range);
+    showRangeField(calendarState.target);
+  }else if(model.view==='overview'&&range!=='custom'){
+    const {start,end}=presetRange(range);
+    applyRange(range,start,end);
+  }else openRange(range);
 }
 function validDate(value){return /^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(dayDate(value).getTime())&&addDays(value,0)===value;}
 function applyRange(value,start,end,{preserveDaySelection=false}={}){
@@ -601,13 +668,48 @@ function openCalendar(target,value){
   openDialog('选择日期','<div id="calendar"></div>',actions);
   paintCalendar();
 }
-function paintCalendar(){const {month,value}=calendarState;const first=`${month}-01`;const offset=(new Date(`${first}T12:00:00Z`).getUTCDay()+6)%7;let day=addDays(first,-offset);const cells=[];for(let i=0;i<42;i++){cells.push(`<button class="calendar-day ${day===value?'selected':''} ${day===model.today?'today':''} ${day.slice(0,7)!==month?'outside':''}" data-action="calendar-day" data-day="${day}" ${day>model.today?'disabled':''} aria-label="${day}">${Number(day.slice(8))}</button>`);day=addDays(day,1);}markup('#calendar',`<div class="calendar-header">${arrow('month-prev','上个月','left')}<strong>${month.slice(0,4)}年 ${Number(month.slice(5))}月</strong>${arrow('month-next','下个月','chevron',month>=model.today.slice(0,7)?'disabled':'')}</div><div class="calendar-grid">${['一','二','三','四','五','六','日'].map(w=>`<span class="calendar-week">${w}</span>`).join('')}${cells.join('')}</div>`);}
+function paintCalendar(){
+  const {month,value,target}=calendarState;
+  const first=`${month}-01`;
+  const offset=(new Date(`${first}T12:00:00Z`).getUTCDay()+6)%7;
+  const editingRange=target==='start'||target==='end';
+  let day=addDays(first,-offset);
+  const cells=[];
+  for(let i=0;i<42;i++){
+    const selected=editingRange?day===rangeDraft.start||day===rangeDraft.end:day===value;
+    const insideRange=editingRange&&day>rangeDraft.start&&day<rangeDraft.end;
+    const classes=['calendar-day',selected?'selected':'',insideRange?'in-range':'',day===model.today?'today':'',day.slice(0,7)!==month?'outside':''].filter(Boolean).join(' ');
+    cells.push(`<button type="button" class="${classes}" data-action="calendar-day" data-day="${day}" data-focus="calendar-${day}" ${day>model.today?'disabled':''} aria-label="${day}" aria-pressed="${selected}">${Number(day.slice(8))}</button>`);
+    day=addDays(day,1);
+  }
+  markup('#calendar',`<div class="calendar-header">
+    ${arrow('month-prev','上个月','left','data-focus="calendar-prev"')}
+    <strong>${month.slice(0,4)}年 ${Number(month.slice(5))}月</strong>
+    ${arrow('month-next','下个月','chevron',`data-focus="calendar-next" ${month>=model.today.slice(0,7)?'disabled':''}`)}
+  </div><div class="calendar-grid">${['一','二','三','四','五','六','日'].map(w=>`<span class="calendar-week">${w}</span>`).join('')}${cells.join('')}</div>`);
+}
+function chooseCalendarDay(day){
+  const {target}=calendarState;
+  if(target==='start'||target==='end'){
+    rangeDraft[target]=day;
+    rangeDraft.range='custom';
+    calendarState={target:'end',value:rangeDraft.end,month:day.slice(0,7)};
+    paintRangeEditor();
+    return;
+  }
+  dialog.close();
+  if(target==='day')selectDay(day);
+  else{
+    model[target]=day;
+    $(target==='exportStart'?'#export-start':'#export-end').innerHTML=icon('calendar')+day;
+  }
+}
 function helpDialog(kind){const content=kind==='privacy'?'<p>数据只保存在本机。保存具体按键标识、编码、按下/松开、鼠标按钮和滚轮幅度。不将按键转换成输入文字，也不读取剪贴板、截图、窗口标题或鼠标坐标。但按键序列可能反映敏感输入，包括密码，无法自动识别并排除密码输入框。</p><p>暂停期间停止保存键鼠事件，但保留暂停状态观测。关闭网页不会停止后台采集。</p>':'<p>后台程序自动记录当前 Windows 会话的活动。短暂离开仍计时，超过离开阈值后会回扣整段空闲时间。锁屏、暂停、采集中断不计为专注。</p><p>分析页热力图和每日柱状图用于原地筛选当天，不跳转页面；“今天”页切换日期后，可以展开时间片段查看详情。</p><p>采集断开时，请在项目目录运行 Start.ps1，再点击重试连接。关闭网页不停止采集；停止后台程序请运行 Stop.ps1。</p>';openDialog(kind==='privacy'?'数据与隐私':'使用帮助',`<div class="dialog-description">${content}</div>`, `<div class="dialog-actions">${button('close-dialog','知道了','','')}</div>`);}
 async function toggle(){if(actionBusy||!model.connected)return;actionBusy=true;paintStatus();try{const paused=model.status.settings.paused;model.status=await request(paused?'/api/resume':'/api/pause',{method:'POST',body:'{}'});notify(paused?'已继续记录':'已暂停记录');await loadData();}catch(exc){notify('操作失败：'+exc.message,true);await refreshStatus();}finally{actionBusy=false;paintStatus();}}
 async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify('导出范围须为 1–366 天，结束日期不能晚于今天。',true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await fetch(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('服务未能生成导出文件');const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('CSV 已生成并开始下载');}catch(exc){notify('导出失败：'+exc.message,true);}finally{control.disabled=false;}}
-document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){const v=el.dataset.value;if(v==='custom')openRange();else{if(el.closest('dialog'))dialog.close();const end=model.view==='overview'?model.selectedDay:model.today;applyRange(v,v==='year'?`${end.slice(0,4)}-01-01`:addDays(end,1-Number(v)),end);}}else if(action==='activity-metric'){model.activityMetric=el.dataset.value;activityIndex=null;$$('[data-action="activity-metric"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintActivity();void loadData();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='quotes'){prefs.quotes=!prefs.quotes;el.setAttribute('aria-checked',String(prefs.quotes));storePrefs();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){const {target}=calendarState;dialog.close();if(target==='day')selectDay(el.dataset.day);else{model[target]=el.dataset.day;const selector=target==='exportStart'?'#export-start':'#export-end';$(selector).innerHTML=icon('calendar')+el.dataset.day;}}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='more-events'||action==='reload-events'){void loadEvents(action==='reload-events');}});
+document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='activity-metric'){model.activityMetric=el.dataset.value;activityIndex=null;$$('[data-action="activity-metric"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintActivity();void loadData();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='quotes'){prefs.quotes=!prefs.quotes;el.setAttribute('aria-checked',String(prefs.quotes));storePrefs();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='more-events'||action==='reload-events'){void loadEvents(action==='reload-events');}});
 document.addEventListener('input',event=>{const input=event.target;if(input.id==='record-search'||input.id==='event-search'){const kind=input.id.split('-')[0];model[kind+'Query']=input.value;if(kind==='record')paintRecordTable();else paintEvents();return;}if(input.matches('[data-sync]')){$('#'+input.dataset.sync).value=input.value;}else if(['idle_minutes','daily_goal_minutes'].includes(input.id)){$(`[data-sync="${input.id}"]`).value=input.value;}if(input.closest('#settings-form')){input.closest('#settings-form').dataset.dirty='true';$('#settings-feedback').textContent='有未保存的更改';$('#settings-feedback').classList.remove('error');}});
-document.addEventListener('submit',async event=>{event.preventDefault();if(event.target.id==='range-form'){const start=$('#range-start').value.trim(),end=$('#range-end').value.trim();if(!validDate(start)||!validDate(end)||start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){$('#range-error').textContent='请输入有效日期，范围 1–366 天，且不晚于今天。';return;}dialog.close();applyRange('custom',start,end);}else if(event.target.id==='settings-form'){const idle=Number($('#idle_minutes').value),goal=Number($('#daily_goal_minutes').value);const feedback=$('#settings-feedback');if(!Number.isInteger(idle)||idle<1||idle>60||!Number.isInteger(goal)||goal<15||goal>1440){feedback.textContent='离开阈值须为 1–60，目标为 15–1440 分钟。';notify('请检查设置数值。',true);return;}const save=$('#save-settings');save.disabled=true;try{const settings=await request('/api/settings',{method:'POST',body:JSON.stringify({idle_minutes:idle,daily_goal_minutes:goal})});if(model.status)model.status.settings=settings;feedback.textContent='设置已保存';delete event.target.dataset.dirty;event.target.dataset.initialized='true';notify('设置已保存，将用于后续记录');}catch(exc){feedback.textContent='保存失败，输入已保留。';notify(exc.message,true);}finally{save.disabled=false;}}});
+document.addEventListener('submit',async event=>{event.preventDefault();if(event.target.id==='range-form'){const {range,start,end}=rangeDraft;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){$('#range-error').textContent='范围须为 1–366 天，结束日期须在开始日期当天或之后，且不晚于今天。';return;}dialog.close();applyRange(range,start,end);}else if(event.target.id==='settings-form'){const idle=Number($('#idle_minutes').value),goal=Number($('#daily_goal_minutes').value);const feedback=$('#settings-feedback');if(!Number.isInteger(idle)||idle<1||idle>60||!Number.isInteger(goal)||goal<15||goal>1440){feedback.textContent='离开阈值须为 1–60，目标为 15–1440 分钟。';notify('请检查设置数值。',true);return;}const save=$('#save-settings');save.disabled=true;try{const settings=await request('/api/settings',{method:'POST',body:JSON.stringify({idle_minutes:idle,daily_goal_minutes:goal})});if(model.status)model.status.settings=settings;feedback.textContent='设置已保存';delete event.target.dataset.dirty;event.target.dataset.initialized='true';notify('设置已保存，将用于后续记录');}catch(exc){feedback.textContent='保存失败，输入已保留。';notify(exc.message,true);}finally{save.disabled=false;}}});
 let tipTarget=null;
 function showTip(target){
   const text=target?.dataset.tip,title=target?.dataset.chartTitle;if(!text&&!title)return;
