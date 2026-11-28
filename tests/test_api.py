@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 from focus.server import Server
 from focus.events import InputEvent
-from focus.codex import CodexObserver
 from focus.tracker import Tracker, midnight
 
 
@@ -45,28 +44,6 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/settings", {"idle_minutes": 7})[0], 200)
         self.assertEqual(self.tracker.settings["idle_minutes"], 7)
         self.assertEqual(self.request("POST", "/api/settings", {"idle_minutes": -1})[0], 400)
-
-    def test_codex_read_only_api_and_bounded_detail(self):
-        folder=Path(self.temp.name)/'sessions';folder.mkdir()
-        events=[{'type':'session_meta','payload':{'id':'http-thread','cwd':'/http','source':'cli'}},
-                {'type':'response_item','payload':{'type':'message','role':'user','content':[{'text':'<script>unsafe</script>'}]}},
-                {'type':'response_item','payload':{'type':'function_call_output','output':'x'*40000}}]
-        (folder/'test.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in events),encoding='utf-8')
-        observer=CodexObserver(Path(self.temp.name)/'codex.sqlite3',{'sources':[{'id':'test','label':'test','path':str(folder)}]})
-        self.server.observer=observer;observer.collect()
-        self.assertEqual(self.request('GET','/api/codex/status')[0],200)
-        thread=json.loads(self.request('GET','/api/codex/threads')[1])['items'][0]['id']
-        messages=json.loads(self.request('GET',f'/api/codex/events?thread={thread}')[1])['items']
-        self.assertEqual(len(messages),1)
-        self.assertEqual(messages[0]['preview'],'<script>unsafe</script>')
-        raw=json.loads(self.request('GET',f'/api/codex/events?thread={thread}&mode=raw')[1])['items']
-        self.assertEqual(len(raw),3)
-        detail=json.loads(self.request('GET',f'/api/codex/event?id={raw[-1]["id"]}&kind=text')[1])
-        self.assertEqual(len(detail['content']),16000)
-        self.assertEqual(detail['next_offset'],16000)
-        self.assertEqual(self.request('POST','/api/codex/resume',{})[0],404)
-        self.assertEqual(self.request('GET',f'/api/codex/events?thread={thread}&types=bad')[0],400)
-        self.assertEqual(self.request('GET','/api/codex/status',headers={'Origin':'https://example.org'})[0],403)
 
     def test_web_assets_and_daily_input_counts(self):
         status, body, headers = self.request("GET", "/")

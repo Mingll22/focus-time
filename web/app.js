@@ -46,7 +46,7 @@ const help = text => `<button type="button" class="help" aria-label="${escapeHTM
 const button = (action,text,symbol='',type='soft',extra='') => `<button type="button" class="button ${type}" data-action="${action}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 const arrow = (action,label,symbol='chevron',extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" ${extra}>${icon(symbol)}</button>`;
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
-const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['codex','file','会话'],['settings','settings','设置']];
+const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['settings','settings','设置']];
 $('#navigation').innerHTML=navItems.map(([id,symbol,label])=>`<a class="nav-link" href="#${id}" data-route="${id}" aria-label="${label}">${icon(symbol)}<span>${label}</span></a>`).join('');
 
 const model={today:isoToday(),view:'overview',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:false,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,events:[],eventCursor:null,eventLoading:false,eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,updated:null,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
@@ -89,7 +89,7 @@ function behaviorLayout(){return `<div class="page-heading"><div><h1>输入活�
   <div class="privacy-inline">${icon('shield')}<span>按键序列可能包含敏感输入，仅保存在本机。</span>${button('privacy','了解详情','','quiet')}</div>
   <section class="panel behavior-summary">${panelHead('活动汇总',help('输入次数不代表生产力；软件注入事件可能包含在其中。'))}<div id="input-counts"></div></section>
   <section class="panel behavior-summary">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span>${button('more-events','加载更多','','soft')}</div></section>`;}
-function renderShell(){hideTip();const main=$('#main');main.dataset.view=model.view;main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout,codex:()=>CodexPanel.layout()}[model.view])();$$('.nav-link').forEach(el=>{const selected=el.dataset.route===model.view;el.classList.toggle('active',selected);if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});applyPrefs();paint();}
+function renderShell(){hideTip();const main=$('#main');main.dataset.view=model.view;main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();$$('.nav-link').forEach(el=>{const selected=el.dataset.route===model.view;el.classList.toggle('active',selected);if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});applyPrefs();paint();}
 const collectorUnavailable=()=>!model.connected||!model.status||['offline','unknown'].includes(model.status.state);
 function syncSettingsForm(){const form=$('#settings-form');if(!form||!model.status||form.dataset.initialized||form.dataset.dirty)return;for(const key of ['idle_minutes','daily_goal_minutes']){$('#'+key).value=model.status.settings[key];$(`[data-sync="${key}"]`).value=model.status.settings[key];}form.dataset.initialized='true';}
 function paintStatus(){syncSettingsForm();const s=model.status,disconnected=!model.connected||!s||s.state==='offline'||s.state==='unknown';const paused=!!s?.settings.paused;let title=disconnected?'采集已断开':paused?'已暂停':s.state==='away'?'已离开':s.state==='locked'?'已锁屏':'正在记录';const bar=$('#statusbar');bar.className=`statusbar${disconnected?' disconnected':paused?' paused':''}`;markup('#global-state',disconnected?icon('alert')+title:paused?icon('pause')+title:dot(s.state)+title);$('#global-note').textContent=disconnected?'无法获取最新数据，历史报表可能不完整。':paused?'记录已暂停，点击继续记录可恢复':model.view==='overview'&&model.todayReport?`今日已记录 ${fmt(model.todayReport.total_seconds)}`:'数据保存在本机';const action=$('#global-action');action.innerHTML=icon(disconnected?'refresh':paused?'play':'pause')+(disconnected?'重试连接':paused?'继续记录':'暂停记录');action.dataset.action=disconnected?'retry':'toggle';action.disabled=actionBusy;action.className=`button ${paused||disconnected?'':'soft'}`;if($('#settings-status-text')){$('#settings-status-text').textContent=title==='正在记录'?'正在记录专注时间':title;$('#settings-current-text').innerHTML=`当前：${escapeHTML(disconnected?'采集不可用':labels[s.state])}<br>${s?.state_since?`开始于 ${timeText(s.state_since)}`:'等待采集连接'}`;$('#app-version').textContent=s?.version||'—';}
@@ -364,7 +364,6 @@ async function loadData({refresh=false,force=false}={}){
 }
 async function refreshStatus(){try{const s=await request('/api/status');if(s.app!=='focus-time')throw new Error('服务标识不匹配');model.status=s;model.connected=true;}catch{model.connected=false;}paintStatus();if($('#statistics-note'))$('#statistics-note').textContent=collectorUnavailable()?'当前为历史数据，重新连接后将更新。':model.reportError?'部分报表未更新，当前显示上次获取的数据。':'';}
 async function route(){
-  CodexPanel.stop();
   if(dialog.open)dialog.close();hideTip();
   if(location.hash==='#main'){$('#main').focus();return;}
   window.scrollTo(0,0);
@@ -384,7 +383,6 @@ async function route(){
   }
   model.selectedSegment=null;model.events=[];model.eventCursor=null;model.day=null;model.dayReport=null;
   renderShell();await loadData();
-  if(model.view==='codex')await CodexPanel.start();
   if(model.view==='behavior')await loadEvents(true);
 }
 function selectDay(day){
@@ -505,7 +503,7 @@ document.addEventListener('keydown',e=>{
   if(el&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();const bars=$$('[role="button"]',el.closest('svg')),index=bars.indexOf(el);bars[Math.max(0,Math.min(bars.length-1,index+(e.key==='ArrowRight'?1:-1)))].focus();}
 });
 async function statusLoop(){clearTimeout(statusTimer);if(document.hidden)return;await refreshStatus();statusTimer=setTimeout(statusLoop,2500);}
-async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}if(model.view!=='codex')renderShell();}if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
+async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();}if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
 document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clearTimeout(reportTimer);if(document.hidden){cancelDataRequests();}else{void statusLoop();void reportLoop();}});
 addEventListener('hashchange',()=>void route());
 void route();void statusLoop();reportTimer=setTimeout(reportLoop,15000);

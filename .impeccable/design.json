@@ -590,7 +590,7 @@
       "kind": "nav",
       "refersTo": "navigation",
       "description": "顶部页头材质与横向选中态；窄窗口在顶部换行，预览省略 sticky 定位。",
-      "html": "<nav class=\"ds-nav\" aria-label=\"主导航\"><a class=\"ds-nav-link ds-current\" href=\"#overview\" aria-current=\"page\">今天</a><a class=\"ds-nav-link\" href=\"#records\">记录</a><a class=\"ds-nav-link\" href=\"#analysis\">分析</a></nav>",
+      "html": "<nav class=\"ds-nav\" aria-label=\"主导航\"><a class=\"ds-nav-link ds-current\" href=\"#overview\" aria-current=\"page\">今天</a><a class=\"ds-nav-link\" href=\"#analysis\">分析</a><a class=\"ds-nav-link\" href=\"#behavior\">活动</a><a class=\"ds-nav-link\" href=\"#settings\">设置</a></nav>",
       "css": ".ds-nav{display:inline-flex;gap:4px;padding:12px 20px;border:1px solid var(--glass-edge,#ffffffeb);background:var(--glass,#ffffffc9);border-radius:20px;box-shadow:var(--elevation,0 10px 35px #243b2e12);backdrop-filter:blur(24px) saturate(1.5);font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"Microsoft YaHei UI\",sans-serif;}.ds-nav-link{padding:10px 14px;border-radius:12px;font-size:13px;color:var(--muted,#647069);text-decoration:none;transition:color .18s,background .18s}.ds-nav-link:hover{background:var(--muted-bg,#f1f4f1);color:var(--ink,#202924)}.ds-nav-link.ds-current{color:var(--blue,#267157);background:var(--blue-soft,#e9f2ed);font-weight:650}.ds-nav-link:focus-visible{outline:3px solid var(--blue,#267157);outline-offset:4px}@media(prefers-reduced-transparency:reduce){.ds-nav{background:var(--panel,#fff);backdrop-filter:none}}@supports not (backdrop-filter:blur(1px)){.ds-nav{background:var(--panel,#fff)}}@media(prefers-reduced-motion:reduce){.ds-nav-link{transition:none}}"
     },
     {

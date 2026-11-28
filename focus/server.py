@@ -15,7 +15,6 @@ from urllib.parse import parse_qs, urlparse
 from .events import InputEvents
 from .native import WindowsActivity
 from .tracker import Tracker, TZ, midnight, parse_range
-from .codex import CodexObserver, DEFAULT_TYPES, load_config
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -95,9 +94,8 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, tracker, collector=None, observer=None):
+    def __init__(self, address, tracker, collector=None):
         self.tracker, self.collector = tracker, collector
-        self.observer = observer
         super().__init__(address, Handler)
 
 
@@ -144,28 +142,7 @@ class Handler(BaseHTTPRequestHandler):
             today = datetime.now(TZ).date().isoformat()
             start, end = query.get("start", [today])[0], query.get("end", [today])[0]
             tracker = self.server.tracker
-            if path.path.startswith('/api/codex/'):
-                observer = self.server.observer
-                if observer is None:
-                    self.json({'error': '会话观察器未启用，请重启新版服务'}, 503)
-                    return
-                get = lambda key, default='': query.get(key, [default])[0]
-                if path.path == '/api/codex/status':
-                    self.json(observer.status())
-                elif path.path == '/api/codex/threads':
-                    self.json(observer.threads(get('source'), get('project'), get('before')))
-                elif path.path == '/api/codex/events':
-                    mode = get('mode', 'timeline')
-                    if mode not in ('timeline', 'raw'):
-                        raise ValueError('mode 须为 timeline 或 raw')
-                    types = get('types', ','.join(DEFAULT_TYPES))
-                    self.json(observer.events(int(get('thread')), None if types == 'all' else types.split(','),
-                                              mode == 'raw', get('cursor') or None, int(get('after', '0'))))
-                elif path.path == '/api/codex/event':
-                    self.json(observer.detail(int(get('id')), get('kind', 'raw'), int(get('offset', '0'))))
-                else:
-                    self.json({'error': '未找到'}, 404)
-            elif path.path == "/api/activity":
+            if path.path == "/api/activity":
                 self.json(tracker.activity(start, end))
             elif path.path == "/api/status":
                 self.json(tracker.status(time.time()))
@@ -207,7 +184,7 @@ class Handler(BaseHTTPRequestHandler):
                         f"SELECT * FROM {table} WHERE id{comparison}? AND {field}>=? AND {field}<? ORDER BY id {order} LIMIT 501",
                         (after, midnight(first), midnight(last + timedelta(days=1))))]
                 self.json({"items": rows[:500], "next_after": rows[499]["id"] if len(rows) > 500 else None})
-            elif path.path in ("/", "/index.html", "/app.js", "/codex.js", "/codex.css", "/styles.css", "/favicon.svg"):
+            elif path.path in ("/", "/index.html", "/app.js", "/styles.css", "/favicon.svg"):
                 file = ROOT / "web" / ("index.html" if path.path == "/" else path.path[1:])
                 if not file.exists():
                     self.json({"message": "采集与统计服务已启动", "status": "/api/status", "report": "/api/report"})
@@ -262,20 +239,16 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data", type=Path, default=ROOT / "data" / "focus.sqlite3")
     parser.add_argument("--open", action="store_true")
-    parser.add_argument('--codex-config', type=Path, help='只读会话日志数据源 JSON 配置')
-    parser.add_argument('--no-focus-collector', action='store_true', help='仅供独立观察/验证，不启动另一份键鼠采集器')
+    parser.add_argument("--no-focus-collector", action="store_true", help="为独立预览关闭专注采集")
     args = parser.parse_args()
     args.data.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(filename=args.data.parent / "service.log", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
     tracker = Tracker(args.data)
-    config_path = args.codex_config or (args.data.parent / 'codex-sources.json' if (args.data.parent / 'codex-sources.json').exists() else None)
-    observer = CodexObserver(args.data.parent / 'codex.sqlite3', load_config(config_path))
-    server = Server(("127.0.0.1", args.port), tracker, observer=observer)
+    server = Server(("127.0.0.1", args.port), tracker)
     collector = None if args.no_focus_collector else Collector(tracker)
     server.collector = collector
     try:
-        observer.start()
         if collector:
             collector.start()
         logging.info("工作专注时间启动 http://127.0.0.1:%s", args.port)
@@ -285,7 +258,6 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        observer.stop()
         if collector and collector.thread.is_alive():
             collector.stop()
         elif collector:
