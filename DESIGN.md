@@ -11,6 +11,7 @@ colors:
   blue-soft: "#e9f2ed"
   green: "#216e52"
   green-soft: "#edf5f0"
+  ring-track: "#dae7dd"
   orange: "#a96528"
   red: "#bc4053"
   input: "#fff"
@@ -28,6 +29,7 @@ colors:
   dark-blue-soft: "#304c3b"
   dark-green: "#8dcca7"
   dark-green-soft: "#2a4234"
+  dark-ring-track: "#3a5141"
   dark-orange: "#d6b58b"
   dark-red: "#eda1aa"
   dark-input: "#222d27"
@@ -38,8 +40,8 @@ colors:
 typography:
   display:
     fontFamily: "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif"
-    fontSize: "46px"
-    fontWeight: 550
+    fontSize: "36px"
+    fontWeight: 600
     letterSpacing: "-.03em"
   headline:
     fontFamily: "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei UI\", sans-serif"
@@ -66,7 +68,6 @@ rounded:
   toolbar: "14px"
   panel: "16px"
   dialog: "20px"
-  focus-stage: "24px"
   floating-nav: "20px"
 spacing:
   "4": "4px"
@@ -108,7 +109,7 @@ components:
   navigation:
     backgroundColor: "{colors.glass}"
     rounded: "{rounded.floating-nav}"
-    padding: "12px 20px"
+    padding: "8px 16px"
   chip-selected:
     backgroundColor: "{colors.panel}"
     textColor: "{colors.blue}"
@@ -117,9 +118,9 @@ components:
   panel:
     backgroundColor: "{colors.panel}"
     rounded: "{rounded.panel}"
-    padding: "25px 28px"
+    padding: "20px 24px"
   progress-ring:
-    width: "248px"
+    width: "194px"
 ---
 
 # Design System: 工作专注时间
@@ -149,17 +150,17 @@ components:
 
 ## Typography
 
-全站使用 frontmatter 的系统字体栈，无网络字体。Windows 优先使用 Segoe UI 与 Microsoft YaHei UI 的可用字形。今日总时长采用 display；页面标题采用 headline；区块标题采用 title；正文采用 body；辅助说明通常为 label。时长、计时器、表格数字使用 `tabular-nums`，单位降级为较小字号。
+全站使用 frontmatter 的系统字体栈，无网络字体。Windows 优先使用 Segoe UI 与 Microsoft YaHei UI 的可用字形。今日总时长采用 display；通用页面标题采用 headline，每日概览卡内使用 21px 标题；区块标题采用 title；正文采用 body；辅助说明通常为 label。时长、计时器、表格数字使用 `tabular-nums`，单位降级为较小字号。
 
-当前片段计时器为 43px、400 字重，与今日总时长区分。窄屏已有字号收缩，不能把桌面 display 无条件套用到所有断点。
+当前片段计时器为 38px、400 字重，与今日总时长区分。窄屏已有字号收缩，不能把桌面 display 无条件套用到所有断点。
 
 ## Layout
 
-桌面页头最大宽度 1248px，在顶部吸附，品牌、主导航和状态并排。主工作区最大宽度 1160px，左右内边距 40px，底部保留 40px。主要区块以 20px 间距组织；面板内边距见 token。代码中间距并非统一倍数制，提取的 scale 仅是重复使用的值。
+桌面悬浮页头与内容面板同宽，最大可见宽度 1120px。主工作区左右各保留 24px，小屏收为 12px。
 
-当前首页顺序为页面标题与日期切换、今日进度环与当前片段、当天四时段节奏、当日时间轴与可展开的记录详情。统计摘要（跨日范围）与片段说明默认折叠；年度图合并在分析页顶部摘要中，输入事件位于活动页。此顺序描述当前页面，不要求所有新页面复制首页构图。
+首页将标题和日期切换放进每日概览卡。工作区宽度允许时，进度与当前片段在左，当天节奏在右，时间轴与详情入口占满下一行。历史日期先展示当日指标，再展示节奏和记录。节奏的跨日统计摘要及时间片段按需展开；输入活动页从所选范围的活动汇总开始。
 
-1100px 以下页头换为两行，导航始终在顶部；内容断点为 1000px、700px、440px：分析与设置逐步改单列，统计指标收为两列；最窄断点才将进度环和当前片段上下排列。年度图与事件表允许局部横向滚动。窄屏导航保持横向文字与图标，360px 以下隐藏导航图标以保留全部文字入口。筛选工具栏吸顶位置避让顶部页头。
+视口宽度低于 1000px 时，首页卡片按阅读顺序堆叠，分析图区和设置分组也逐步改为单列。850px 及以下，品牌与采集控件在第一行，导航在第二行。小屏保留并排的进度环和计时信息，动作放在其下。年度图与事件表允许局部横向滚动。筛选工具栏吸顶位置避让顶部页头。
 
 ## Elevation & Depth
 
