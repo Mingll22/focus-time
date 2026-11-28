@@ -45,7 +45,7 @@ const tip = text => `data-tip="${escapeHTML(text)}"`;
 const button = (action,text,symbol='',type='soft',extra='') => `<button type="button" class="button ${type}" data-action="${action}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 const arrow = (action,label,symbol='chevron',extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" ${extra}>${icon(symbol)}</button>`;
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
-const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['settings','settings','设置']];
+const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['draft','file','草稿'],['settings','settings','设置']];
 $('#navigation').innerHTML=navItems.map(([id,symbol,label])=>`<a class="nav-link" href="#${id}" data-route="${id}" aria-label="${label}">${icon(symbol)}<span>${label}</span></a>`).join('');
 
 const model={today:isoToday(),view:'overview',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,inputSummary:null,events:[],eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,updated:null,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
@@ -53,7 +53,7 @@ let loadGeneration=0,statusGeneration=0,notifyTimer,statusTimer,reportTimer,acti
 const renderedMarkup = new WeakMap();
 function markup(selector,html){const el=$(selector);if(!el||renderedMarkup.get(el)===html)return;renderedMarkup.set(el,html);const active=document.activeElement;const key=el.contains(active)?active.dataset.focus:null;el.innerHTML=html;if(key){const target=$$('[data-focus]',el).find(n=>n.dataset.focus===key);target?.focus({preventScroll:true});}}
 function notify(message,error=false){clearTimeout(notifyTimer);const el=$('#notification');el.textContent=message;el.className=`notification${error?' error':''}`;el.hidden=false;notifyTimer=setTimeout(()=>el.hidden=true,error?8000:3500);}
-async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await fetch(path,{...options,signal:controller.signal,headers:{...options.headers,...(options.body?{'Content-Type':'application/json'}:{})}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.error||`请求失败 (${res.status})`);}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
+async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await fetch(path,{...options,signal:controller.signal,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.error||`请求失败 (${res.status})`);}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
 const reportURL=(a,b)=>`/api/report?start=${a}&end=${b}`;
 function comparison(field){if(!model.summary||!model.prior)return '';const before=model.prior[field],now=model.summary[field];if(!model.prior.days.some(d=>d.observed_seconds>0))return '<span>上期无记录</span>';if(field==='active_days'){const change=now-before;return `<span class="comparison ${change<0?'negative':''}">${change>0?'+':''}${change} 天</span><span>较上期</span>`;}if(!before)return '<span>上期无专注</span>';const pct=Math.round((now-before)/before*100);return `<span class="comparison ${pct<0?'negative':''}">${pct>0?'↑ +':pct<0?'↓ ':''}${pct}%</span><span>较上期</span>`;}
 function pageHeading(title,controls=''){
@@ -200,13 +200,49 @@ function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
 function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
   <section class="panel behavior-summary">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
+let draftNodes;
+function draftLayout(){return `
+  ${pageHeading('草稿')}
+  <section class="panel draft-panel" aria-label="图文草稿">
+    <div class="draft-toolbar">
+      <span class="subtle" id="draft-save-state" role="status">正在读取草稿…</span>
+      <button type="button" class="button quiet" id="draft-retry" hidden>重试</button>
+      <div class="draft-actions">
+        <details class="filter-menu draft-recent" id="draft-recent">
+          <summary class="button quiet">最近截图 ${icon('chevron')}</summary>
+          <div class="draft-recent-list" id="draft-recent-list" aria-live="polite"></div>
+        </details>
+        ${button('draft-file-select','导入图片','file','soft','id="draft-file-select" disabled')}
+        <input type="file" id="draft-files" accept="image/png,image/jpeg,image/gif,image/bmp,.bmp" multiple hidden disabled>
+      </div>
+    </div>
+    <div id="draft-editor" class="draft-editor" contenteditable="false" tabindex="0"
+      role="textbox" aria-label="图文草稿" aria-multiline="true" aria-disabled="true"
+      aria-describedby="draft-hint" data-placeholder="写备注，或粘贴截图和图片路径"></div>
+    <div class="draft-foot">
+      <small id="draft-hint">点选图片后可单独复制</small>
+      <kbd id="draft-shortcut" hidden></kbd>
+    </div>
+  </section>`;}
+
 function renderShell(){
   hideTip();
   const main=$('#main');
   const dateAction=document.activeElement.closest('.records-picker button')?.dataset.action;
   const rangeValue=document.activeElement.closest('[data-action=range]')?.dataset.value;
+  if(model.view==='draft'){
+    if(!draftNodes){
+      main.innerHTML=draftLayout();
+      draftNodes=[...main.childNodes];
+      mountDraft($('.draft-panel'),{request,notify,escapeHTML});
+    }else if(main.dataset.view!=='draft'){
+      main.replaceChildren(...draftNodes);
+    }
+  }else{
+    main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
+  }
   main.dataset.view=model.view;
-  main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
+  $('#updated-at').hidden=model.view==='draft';
   $$('.nav-link').forEach(el=>{
     const selected=el.dataset.route===model.view;
     el.classList.toggle('active',selected);
@@ -750,7 +786,7 @@ function chooseCalendarDay(day){
     $(target==='exportStart'?'#export-start':'#export-end').innerHTML=icon('calendar')+day;
   }
 }
-function helpDialog(kind){const content=kind==='privacy'?'<p>数据只保存在本机。保存具体按键标识、编码、按下/松开、鼠标按钮和滚轮幅度。不将按键转换成输入文字，也不读取剪贴板、截图、窗口标题或鼠标坐标。但按键序列可能反映敏感输入，包括密码，无法自动识别并排除密码输入框。</p><p>暂停期间停止保存键鼠事件，但保留暂停状态观测。关闭网页不会停止后台采集。</p>':'<p>后台程序自动记录当前 Windows 会话的活动。短暂离开仍计时，超过离开阈值后会回扣整段空闲时间。锁屏、暂停、采集中断不计为专注。</p><p>分析页热力图和每日柱状图用于原地筛选当天，不跳转页面；“今天”页切换日期后，可以展开时间片段查看详情。</p><p>采集断开时，请在项目目录运行 Start.ps1，再点击重试连接。关闭网页不停止采集；停止后台程序请运行 Stop.ps1。</p>';openDialog(kind==='privacy'?'数据与隐私':'使用帮助',`<div class="dialog-description">${content}</div>`, `<div class="dialog-actions">${button('close-dialog','知道了','','')}</div>`);}
+function helpDialog(kind){const content=kind==='privacy'?'<p>数据只保存在本机。保存具体按键标识、编码、按下/松开、鼠标按钮和滚轮幅度。计时采集不将按键转换成输入文字，也不读取剪贴板、截图、窗口标题或鼠标坐标。但按键序列可能反映敏感输入，包括密码，无法自动识别并排除密码输入框。</p><p>暂停期间停止保存键鼠事件，但保留暂停状态观测。关闭网页不会停止后台采集。</p>':'<p>后台程序自动记录当前 Windows 会话的活动。短暂离开仍计时，超过离开阈值后会回扣整段空闲时间。锁屏、暂停、采集中断不计为专注。</p><p>分析页热力图和每日柱状图用于原地筛选当天，不跳转页面；“今天”页切换日期后，可以展开时间片段查看详情。</p><p>采集断开时，请在项目目录运行 Start.ps1，再点击重试连接。关闭网页不停止采集；停止后台程序请运行 Stop.ps1。</p>';openDialog(kind==='privacy'?'数据与隐私':'使用帮助',`<div class="dialog-description">${content}</div>`, `<div class="dialog-actions">${button('close-dialog','知道了','','')}</div>`);}
 async function toggle(){
   if(actionBusy||!model.connected)return;
   actionBusy=true;statusGeneration++;paintStatus();
