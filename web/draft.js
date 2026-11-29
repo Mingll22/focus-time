@@ -20,12 +20,15 @@ const screenshotDay = new Intl.DateTimeFormat('en-CA', {
   timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
 });
 
-function screenshotDateHeading(date, today, yesterday) {
+function screenshotDateLabel(date, today) {
   const [year, month, day] = date.split('-');
+  return (year === today.slice(0, 4) ? '' : year + '年') + Number(month) + '月' + Number(day) + '日';
+}
+
+function screenshotDateHeading(date, today, yesterday) {
   const relative = date === today ? '今天' : date === yesterday ? '昨天' : '';
-  const label = (year === today.slice(0, 4) ? '' : year + '年') + Number(month) + '月' + Number(day) + '日';
   return (relative ? '<span>' + relative + '</span>' : '') +
-    `<time datetime="${date}">${label}</time>`;
+    `<time datetime="${date}">${screenshotDateLabel(date, today)}</time>`;
 }
 
 function mergeScreenshotPage(records, page, {more, retainOlder}) {
@@ -40,7 +43,7 @@ function mergeScreenshotPage(records, page, {more, retainOlder}) {
   return items;
 }
 
-function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) {
+function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText, icon, confirmAction}) {
   const newNode = 'new';
   const blank = {note:'', url:null};
   const elements = new Map([...root.querySelectorAll('[id^=screenshot-]')].map(element => [element.id, element]));
@@ -50,6 +53,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
   const note = get('note');
   const preview = get('preview');
   const previewIssue = get('preview-issue');
+  const previewLoading = get('preview-loading');
   const edits = new Map();
   const picked = new Set();
   const saving = new Map();
@@ -75,9 +79,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
     method:'POST', body:JSON.stringify(body),
   });
   const dayName = item => screenshotDay.format(item.created_at * 1000);
-  const labelTime = item => dayName(item) + ' · ' + timeText(item.created_at);
+  const labelTime = item => screenshotDateLabel(dayName(item), screenshotDay.format()) + ' · ' + timeText(item.created_at);
   const ordered = () => [...records.values()].sort((a,b) => b.created_at-a.created_at);
-  const viewer = mountScreenshotViewer(get('viewer'), {onSave: async (item, png) => {
+  const viewer = mountScreenshotViewer(get('viewer'), {confirmAction, onSave: async (item, png) => {
     const params = new URLSearchParams({
       id:item.id, v:new URL(item.url, location.origin).searchParams.get('v') || '0',
     });
@@ -97,7 +101,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
     native = status;
     const hint = get('shortcut'), state = get('native-status');
     hint.hidden = !native.hotkey_registered;
-    hint.textContent = native.hotkey || '';
+    hint.innerHTML = (native.hotkey || '').split('+').map(key => `<kbd>${escapeHTML(key)}</kbd>`).join('');
+    hint.setAttribute('aria-label', 'Windows 截图快捷键 ' + (native.hotkey || ''));
     hint.title = 'Windows 截图快捷键';
     state.hidden = !native.error;
     state.textContent = native.error || '';
@@ -109,10 +114,16 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
     const isNew = active === newNode;
     get('composer-row').classList.toggle('active', isNew);
     get('create').setAttribute('aria-current', isNew);
-    const showBatch = selecting || picked.size > 0;
-    get('select').setAttribute('aria-pressed', selecting);
-    get('picked').hidden = !showBatch;
-    get('copy-batch').hidden = get('export').hidden = !showBatch;
+    selecting = selecting && records.size > 0;
+    list.classList.toggle('is-selecting', selecting);
+    const select = get('select');
+    select.hidden = !records.size;
+    select.setAttribute('aria-pressed', selecting);
+    select.setAttribute('aria-label', selecting ? '退出批量选择' : '批量选择');
+    select.querySelector('span').textContent = selecting ? '完成' : '选择';
+    get('history-title').hidden = selecting;
+    get('picked').hidden = !selecting;
+    get('copy-batch').hidden = get('export').hidden = !selecting;
     get('picked').textContent = '已选 ' + picked.size + ' 条';
     get('copy-batch').disabled = !picked.size || !native.available || selectionBusy;
     get('export').disabled = !picked.size || selectionBusy;
@@ -121,7 +132,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
     get('delete').disabled = !item || deleting != null || selectionBusy || importBusy;
     for (const id of ['expand', 'annotate', 'preview-open']) {
       get(id).hidden = !item?.url;
-      get(id).disabled = deleting === active;
+      get(id).disabled = deleting === active || !previewIssue.hidden || id === 'preview-open' && preview.hidden;
     }
     get('attach').hidden = !isNew && (!item || Boolean(item.url));
     get('attach').disabled = importBusy || deleting === active;
@@ -141,18 +152,18 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
       const currentDay = dayName(item);
       if (currentDay !== date) {
         if (date) markup += '</ul></section>';
-        const heading = currentDay === today ? '' : `<h2>${screenshotDateHeading(currentDay, today, yesterday)}</h2>`;
+        const heading = currentDay === today ? '' :
+          `<h3 class="screenshot-day-heading">${screenshotDateHeading(currentDay, today, yesterday)}</h3>`;
         markup += `<section class="screenshot-day">${heading}<ul>`;
         date = currentDay;
       }
       const id = escapeHTML(item.id);
       const time = escapeHTML(timeText(item.created_at));
-      const summary = item.note.split(/\r?\n/).find(line => line.trim())?.trim() || '';
+      const summary = item.note.trim();
       const thumb = item.url
-        ? `<span class="screenshot-thumbnail"><img src="${escapeHTML(item.url)}" alt="" loading="lazy"></span>
-          ${summary ? `<span class="screenshot-caption">${escapeHTML(summary)}</span>` : ''}`
-        : `<span class="screenshot-text-preview">${escapeHTML(item.note)}</span>`;
-      markup += `<li class="screenshot-row${item.url?'':' is-text'}${item.id===active?' active':''}">
+        ? `<span class="screenshot-thumbnail"><img src="${escapeHTML(item.url)}" alt="" loading="lazy"></span>`
+        : `<span class="screenshot-thumbnail is-text">${icon('file')}</span>`;
+      markup += `<li class="screenshot-row${item.id===active?' active':''}">
         <label class="screenshot-pick">
           <input type="checkbox" data-pick="${id}" data-focus="pick-${id}"
             aria-label="勾选 ${time} ${escapeHTML(summary.slice(0,70))}" ${picked.has(item.id)?'checked':''}>
@@ -161,6 +172,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
           aria-label="${item.url?'截图':'文字记录'} ${time} ${escapeHTML(summary.slice(0,70))}"
           ${item.id===active?'aria-current="true"':''}>
           ${thumb}
+          <span class="screenshot-caption${summary?'':' is-empty'}">${escapeHTML(summary || '无备注')}</span>
         </button>
       </li>`;
     }
@@ -181,27 +193,28 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
 
     if (preview.getAttribute('src') !== item.url) {
       preview.hidden = previewIssue.hidden = true;
+      previewLoading.hidden = !item.url;
       if (item.url) preview.src = item.url;
       else preview.removeAttribute('src');
     }
+    const isNew = active === newNode;
+    get('detail-title').textContent = isNew ? '新建记录' : item.url ? '截图' : '文字记录';
     const timestamp = get('detail-time');
-    if (active === newNode) {
-      timestamp.removeAttribute('datetime');
-      timestamp.textContent = '新建';
-    } else {
+    timestamp.hidden = isNew;
+    if (!isNew) {
       timestamp.dateTime = new Date(item.created_at * 1000).toISOString();
       timestamp.textContent = labelTime(item);
     }
     const value = edits.get(active) ?? item.note;
     if (note.value !== value) note.value = value;
-    note.placeholder = item.url ? '添加备注…' : '写下想法…';
+    note.placeholder = isNew ? '输入文字，或粘贴图片…' : '添加备注…';
     note.disabled = deleting === active;
     const state = get('note-status');
     const failed = noteErrors.has(active);
     state.classList.toggle('error', failed);
     state.textContent = failed ? '保存失败，重新编辑可重试' :
       saving.has(active) || active === newNode && composer.pending ? '正在保存…' :
-      item.note.trim() && !edits.has(active) ? '已保存' : '';
+      edits.has(active) ? '待保存' : item.note.trim() ? '已保存' : '';
   }
 
   function paint() {
@@ -294,7 +307,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
     if (pendingPage) return pendingPage;
     if (more && nextBefore == null) return Promise.resolve();
     const listState = get('list-state');
-    if (!records.size) listState.textContent = '正在读取记录…';
+    if (!records.size) {
+      if (!listState.classList.contains('error')) listState.textContent = '正在读取记录…';
+    }
     const url = '/api/draft/timeline' + (more ? '?before=' + encodeURIComponent(nextBefore) : '');
     const requestedMutation = mutation;
     pendingPage = request(url).then(data => {
@@ -308,9 +323,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
       archive.hidden = !data.legacy_text_url;
       if (data.legacy_text_url) archive.href = data.legacy_text_url;
       showNative(data.native);
-      listState.textContent = '';
+      listState.classList.remove('error');
+      listState.textContent = records.size ? '' : '暂无记录';
     }).catch(error => {
-      listState.textContent = '记录读取失败。' + error.message;
+      const message = '记录读取失败。' + error.message;
+      if (listState.textContent !== message) notify(message, true);
+      listState.classList.add('error');
+      listState.textContent = message;
     }).finally(() => {
       pendingPage = null;
       paint();
@@ -435,7 +454,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
   get('create').closest('.screenshot-history').addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const keys = ['ArrowUp', 'ArrowDown', 'Home', 'End'];
-    const row = event.target.closest('.screenshot-record');
+    const row = event.target.closest('.screenshot-record, #screenshot-create');
     if (!row || !keys.includes(event.key)) return;
     const ids = [newNode, ...ordered().map(item => item.id)];
     const index = ids.indexOf(row.dataset.node ?? newNode);
@@ -490,7 +509,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
     const id = active;
     if (get('delete').disabled) return;
     const message = records.get(id).url ? '删除这条记录？本机图片文件也会移除。' : '删除这条记录？';
-    if (!window.confirm(message)) return;
+    if (!await confirmAction('删除记录', message, '删除')) return;
     deleting = id;
     paint();
     try {
@@ -510,14 +529,21 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
     } finally {
       deleting = null;
       paint();
-      if (!records.size && nextBefore != null) void loadPage(true);
+      if (!records.size) {
+        if (nextBefore != null) void loadPage(true);
+        else if (!get('list-state').classList.contains('error')) get('list-state').textContent = '暂无记录';
+      }
+      (get('delete').hidden ? get('create') : get('delete')).focus({preventScroll:true});
     }
   });
 
   get('copy').addEventListener('click', () => void runSelection([active], 'copy'));
   get('select').addEventListener('click', () => {
     selecting = !selecting;
-    list.classList.toggle('is-selecting', selecting);
+    if (!selecting) {
+      picked.clear();
+      paintList();
+    }
     paintActions();
   });
   get('copy-batch').addEventListener('click', () => void runSelection([...picked], 'copy'));
@@ -530,8 +556,16 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
   }
   get('refresh').addEventListener('click', () => void loadPage());
   get('more').addEventListener('click', () => void loadPage(true));
-  preview.addEventListener('load', () => { preview.hidden = false; });
-  preview.addEventListener('error', () => { previewIssue.hidden = !preview.hasAttribute('src'); });
+  preview.addEventListener('load', () => {
+    preview.hidden = false;
+    previewLoading.hidden = true;
+    paintActions();
+  });
+  preview.addEventListener('error', () => {
+    previewLoading.hidden = true;
+    previewIssue.hidden = !preview.hasAttribute('src');
+    paintActions();
+  });
   get('attach').addEventListener('click', () => {
     attachment = active === newNode ? composer : active;
     get('files').click();
