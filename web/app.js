@@ -13,6 +13,8 @@ const paths = {
   calendar:'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 18h2',
   keyboard:'M2 6h20v13H2zM5 10h1M9 10h1M13 10h1M17 10h1M5 13h1M9 13h1M13 13h1M17 13h1M7 16h10',
   wheel:'M7 9a5 5 0 0 1 10 0v7a5 5 0 0 1-10 0zM12 7v5', fire:'M12 2c2 7 8 8 8 14a8 8 0 0 1-16 0c0-4 3-6 4-8 0 4 2 5 3 4 2-3 1-6 1-10z',
+  camera:'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  copy:'M8 7h12v13H8zM16 7V4H4v12h4', trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
   download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5', save:'M4 3h14l3 3v15H3V3zM7 3v6h9V3M7 21v-8h10v8',
   check:'m5 12 5 5L20 7', refresh:'M20 7a9 9 0 1 0 1 9M20 3v5h-5', close:'m6 6 12 12M18 6 6 18',
   alert:'m12 3 10 18H2zM12 9v5M12 17v1', target:'M21 12a9 9 0 1 1-9-9M16 12a4 4 0 1 1-4-4M12 12l9-9M16 3h5v5',
@@ -45,7 +47,7 @@ const tip = text => `data-tip="${escapeHTML(text)}"`;
 const button = (action,text,symbol='',type='soft',extra='') => `<button type="button" class="button ${type}" data-action="${action}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 const arrow = (action,label,symbol='chevron',extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" ${extra}>${icon(symbol)}</button>`;
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
-const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['draft','file','草稿'],['settings','settings','设置']];
+const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['draft','camera','截图'],['settings','settings','设置']];
 $('#navigation').innerHTML=navItems.map(([id,symbol,label])=>`<a class="nav-link" href="#${id}" data-route="${id}" aria-label="${label}">${icon(symbol)}<span>${label}</span></a>`).join('');
 
 const model={today:isoToday(),view:'overview',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,inputSummary:null,events:[],eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,updated:null,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
@@ -216,30 +218,52 @@ function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
 function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
   <section class="panel behavior-summary">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
-let draftNodes, updateDraftNative;
-function draftLayout(){return `
-  ${pageHeading('草稿')}
-  <section class="panel draft-panel" aria-label="图文草稿">
-    <div class="draft-toolbar">
-      <span class="subtle" id="draft-save-state" role="status">正在读取草稿…</span>
-      <button type="button" class="button quiet" id="draft-retry" hidden>重试</button>
-      <div class="draft-actions">
-        <details class="filter-menu draft-recent" id="draft-recent">
-          <summary class="button quiet">最近截图 ${icon('chevron')}</summary>
-          <div class="draft-recent-list" id="draft-recent-list" aria-live="polite"></div>
-        </details>
-        ${button('draft-file-select','导入图片','file','soft','id="draft-file-select" disabled')}
-        <input type="file" id="draft-files" accept="image/png,image/jpeg,image/gif,image/bmp,.bmp" multiple hidden disabled>
+let screenshotNodes, screenshotTimeline;
+function screenshotLayout(){return `
+  ${pageHeading('截图时间轴',`<div class="screenshot-actions">
+    <kbd id="screenshot-shortcut" hidden></kbd>
+    <span id="screenshot-native-status" class="subtle" hidden></span>
+    ${arrow('screenshot-refresh','刷新时间轴','refresh','id="screenshot-refresh"')}
+    ${button('screenshot-import','导入图片','file','soft','id="screenshot-import"')}
+    <input type="file" id="screenshot-files" accept="image/png,image/jpeg,image/gif,image/bmp,.bmp" multiple hidden>
+  </div>`)}
+  <div class="screenshot-workspace">
+    <section class="panel screenshot-history" aria-label="截图记录">
+      <div class="screenshot-batch">
+        <span class="subtle" id="screenshot-picked" aria-live="polite"></span>
+        <div class="screenshot-actions">
+          ${button('screenshot-copy-batch','复制所选','copy','quiet','id="screenshot-copy-batch" disabled')}
+          ${button('screenshot-export','导出','download','outline','id="screenshot-export" disabled')}
+        </div>
       </div>
-    </div>
-    <div id="draft-editor" class="draft-editor" contenteditable="false" tabindex="0"
-      role="textbox" aria-label="图文草稿" aria-multiline="true" aria-disabled="true"
-      aria-describedby="draft-hint" data-placeholder="写备注，或粘贴截图和图片路径"></div>
-    <div class="draft-foot">
-      <small id="draft-hint">点选图片后可单独复制</small>
-      <kbd id="draft-shortcut" hidden></kbd>
-    </div>
-  </section>`;}
+      <div id="screenshot-list-state" class="stale-note" role="status"></div>
+      <div id="screenshot-list" class="screenshot-list"></div>
+      <div class="screenshot-history-foot">
+        ${button('screenshot-more','加载更早截图','clock','quiet','id="screenshot-more" hidden')}
+        <a id="screenshot-legacy" class="link-button" download hidden>下载旧草稿文字</a>
+      </div>
+    </section>
+    <section class="panel screenshot-detail" id="screenshot-detail" aria-label="截图详情">
+      <div id="screenshot-detail-empty">${emptyState('选择一张截图','','camera')}</div>
+      <div id="screenshot-detail-content" hidden>
+        ${panelHead('<time id="screenshot-detail-time"></time>',`<div class="screenshot-actions">
+          ${button('screenshot-copy','复制图文','copy','soft','id="screenshot-copy" disabled')}
+          ${arrow('screenshot-delete','删除截图及备注','trash','id="screenshot-delete"')}
+        </div>`)}
+        <a class="screenshot-preview" id="screenshot-original" target="_blank" rel="noopener" aria-label="在新标签页查看原图">
+          <img id="screenshot-preview" alt="">
+        </a>
+        <form id="screenshot-note-form">
+          <label for="screenshot-note"><strong>备注</strong></label>
+          <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加这张截图的备注"></textarea>
+          <div class="screenshot-note-actions">
+            <span id="screenshot-note-status" class="subtle" role="status"></span>
+            <button type="submit" class="button" id="screenshot-save" disabled>${icon('save')}保存备注</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </div>`;}
 
 function renderShell(){
   hideTip();
@@ -247,17 +271,18 @@ function renderShell(){
   const dateAction=document.activeElement.closest('.records-picker button')?.dataset.action;
   const rangeValue=document.activeElement.closest('[data-action=range]')?.dataset.value;
   if(model.view==='draft'){
-    if(!draftNodes){
-      main.innerHTML=draftLayout();
-      draftNodes=[...main.childNodes];
-      updateDraftNative=mountDraft($('.draft-panel'),{request,notify,escapeHTML});
+    if(!screenshotNodes){
+      main.innerHTML=screenshotLayout();
+      screenshotNodes=[...main.childNodes];
+      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,emptyState,timeText});
     }else if(main.dataset.view!=='draft'){
-      main.replaceChildren(...draftNodes);
+      main.replaceChildren(...screenshotNodes);
+      void screenshotTimeline.refresh();
     }
   }else{
     main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
     if(model.view==='settings'){
-      mountHotkeySettings($('#hotkey-form'),{request,onUpdate:status=>updateDraftNative?.(status)});
+      mountHotkeySettings($('#hotkey-form'),{request,onUpdate:status=>screenshotTimeline?.showNative(status)});
     }
   }
   main.dataset.view=model.view;
@@ -848,7 +873,7 @@ document.addEventListener('keydown',e=>{
   if(el&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();const bars=$$('[role="button"]',el.closest('svg')),index=bars.indexOf(el);bars[Math.max(0,Math.min(bars.length-1,index+(e.key==='ArrowRight'?1:-1)))].focus();}
 });
 async function statusLoop(){clearTimeout(statusTimer);if(document.hidden)return;if(!actionBusy)await refreshStatus();statusTimer=setTimeout(statusLoop,2500);}
-async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();if(model.view==='behavior'&&model.range!=='custom')void loadEvents(true);}if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
+async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();if(model.view==='behavior'&&model.range!=='custom')void loadEvents(true);}if(model.view==='draft')await screenshotTimeline?.refresh();else if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
 document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clearTimeout(reportTimer);if(document.hidden){cancelDataRequests();}else{void statusLoop();void reportLoop();}});
 addEventListener('hashchange',()=>void route());
 void route();void statusLoop();reportTimer=setTimeout(reportLoop,15000);

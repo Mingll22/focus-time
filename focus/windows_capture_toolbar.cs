@@ -1,0 +1,309 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+namespace FocusTimeDraft
+{
+    internal enum CaptureIcon { Brush, Rectangle, Ellipse, Arrow, Text, Swatch, Undo, Note, Pin, Cancel, Confirm }
+
+    internal class CapturePanel : Panel
+    {
+        public static readonly Color Ink = Color.FromArgb(32, 41, 36);
+        public static readonly Color Accent = Color.FromArgb(38, 113, 87);
+        private static readonly Color Outline = Color.FromArgb(204, 218, 209);
+        private const int Radius = 11;
+
+        public CapturePanel()
+        {
+            BackColor = Color.FromArgb(250, 252, 250);
+            ForeColor = Ink;
+            Cursor = Cursors.Default;
+            TabStop = false;
+            DoubleBuffered = true;
+        }
+
+        protected override void OnSizeChanged(EventArgs args)
+        {
+            base.OnSizeChanged(args);
+            if (Width < 2 * Radius || Height < 2 * Radius)
+                return;
+            using (GraphicsPath path = RoundedRectangle(ClientRectangle, Radius))
+                Region = new Region(path);
+        }
+
+        protected override void OnPaint(PaintEventArgs args)
+        {
+            base.OnPaint(args);
+            args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var border = new Pen(Outline))
+            using (GraphicsPath path = RoundedRectangle(new Rectangle(0, 0, Width - 1, Height - 1), Radius))
+                args.Graphics.DrawPath(border, path);
+        }
+
+        internal static GraphicsPath RoundedRectangle(Rectangle rect, int radius)
+        {
+            var path = new GraphicsPath();
+            int diameter = radius * 2;
+            path.AddArc(rect.Left, rect.Top, diameter, diameter, 180, 90);
+            path.AddArc(rect.Right - diameter, rect.Top, diameter, diameter, 270, 90);
+            path.AddArc(rect.Right - diameter, rect.Bottom - diameter, diameter, diameter, 0, 90);
+            path.AddArc(rect.Left, rect.Bottom - diameter, diameter, diameter, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    internal sealed class CaptureToolbar : CapturePanel
+    {
+        private const int PaddingX = 5;
+        private readonly List<int> separators = new List<int>();
+        private readonly ToolTip help = new ToolTip
+        {
+            InitialDelay = 550, ReshowDelay = 550, AutoPopDelay = 2400, ShowAlways = true,
+        };
+        private readonly Timer focusDelay = new Timer { Interval = 550 };
+        private IconButton helpTarget;
+        private int nextX = PaddingX;
+
+        public CaptureToolbar()
+        {
+            AccessibleName = "截图工具栏";
+            Height = 42;
+            Visible = false;
+            focusDelay.Tick += (sender, args) =>
+            {
+                focusDelay.Stop();
+                if (helpTarget != null && helpTarget.Focused && helpTarget.Visible)
+                    help.Show(helpTarget.AccessibleName, helpTarget, 0, helpTarget.Height + 3, 2400);
+            };
+        }
+
+        public IconButton AddButton(CaptureIcon icon, string label, Action action, Color swatch = default(Color))
+        {
+            var button = new IconButton(icon, label, swatch)
+            {
+                Location = new Point(nextX, 5),
+                TabIndex = Controls.Count,
+                BackColor = BackColor,
+            };
+            button.Click += (sender, args) => action();
+            button.GotFocus += (sender, args) =>
+            {
+                if (button.ClientRectangle.Contains(button.PointToClient(Cursor.Position)))
+                    return;
+                helpTarget = button;
+                focusDelay.Start();
+            };
+            button.LostFocus += (sender, args) =>
+            {
+                if (helpTarget == button)
+                {
+                    focusDelay.Stop();
+                    help.Hide(button);
+                    helpTarget = null;
+                }
+            };
+            Controls.Add(button);
+            help.SetToolTip(button, label);
+            nextX += button.Width;
+            Width = nextX + PaddingX;
+            return button;
+        }
+
+        public void AddSeparator()
+        {
+            separators.Add(nextX + 4);
+            nextX += 9;
+        }
+
+        protected override void OnPaint(PaintEventArgs args)
+        {
+            base.OnPaint(args);
+            using (var divider = new Pen(Color.FromArgb(222, 231, 224)))
+                foreach (int x in separators)
+                    args.Graphics.DrawLine(divider, x, 11, x, 31);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                focusDelay.Dispose();
+                help.Dispose();
+            }
+        }
+
+        internal sealed class IconButton : Button
+        {
+            private static readonly Color SelectedColor = Color.FromArgb(228, 242, 233);
+            private static readonly Color HoverColor = Color.FromArgb(236, 243, 238);
+            private static readonly Color PressedColor = Color.FromArgb(218, 234, 224);
+            private static readonly Color CancelColor = Color.FromArgb(163, 59, 78);
+            private readonly CaptureIcon icon;
+            private readonly Color swatch;
+            private bool hovered;
+            private bool pressed;
+            private bool active;
+
+            public IconButton(CaptureIcon icon, string label, Color swatch)
+            {
+                this.icon = icon;
+                this.swatch = swatch;
+                AccessibleName = label;
+                Size = new Size(icon == CaptureIcon.Swatch ? 22 : 32, 32);
+                FlatStyle = FlatStyle.Flat;
+                TabStop = true;
+                UseVisualStyleBackColor = false;
+                Cursor = Cursors.Hand;
+            }
+
+            public void SetActive(bool value)
+            {
+                if (value == active)
+                    return;
+                active = value;
+                AccessibleDescription = value ? "已选中" : null;
+                Invalidate();
+            }
+
+            protected override void OnMouseEnter(EventArgs args)
+            {
+                base.OnMouseEnter(args);
+                hovered = true;
+                Invalidate();
+            }
+
+            protected override void OnMouseLeave(EventArgs args)
+            {
+                base.OnMouseLeave(args);
+                hovered = false;
+                Invalidate();
+            }
+
+            protected override void OnMouseDown(MouseEventArgs args)
+            {
+                base.OnMouseDown(args);
+                if (args.Button == MouseButtons.Left)
+                {
+                    pressed = true;
+                    Invalidate();
+                }
+            }
+
+            protected override void OnMouseCaptureChanged(EventArgs args)
+            {
+                base.OnMouseCaptureChanged(args);
+                if (!Capture)
+                {
+                    pressed = false;
+                    Invalidate();
+                }
+            }
+
+            protected override void OnPaint(PaintEventArgs args)
+            {
+                Graphics graphics = args.Graphics;
+                graphics.Clear(BackColor);
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                bool primary = icon == CaptureIcon.Confirm;
+                Color foreground = primary ? Color.White : icon == CaptureIcon.Cancel ? CancelColor : active ? Accent : Ink;
+                if (!Enabled)
+                    foreground = Color.FromArgb(169, 180, 173);
+
+                Color fill = BackColor;
+                if (primary)
+                    fill = hovered || pressed ? Color.FromArgb(28, 91, 68) : Accent;
+                else if (pressed && hovered)
+                    fill = PressedColor;
+                else if (active)
+                    fill = SelectedColor;
+                else if (hovered)
+                    fill = HoverColor;
+
+                using (GraphicsPath body = RoundedRectangle(new Rectangle(1, 1, Width - 3, Height - 3), 7))
+                {
+                    if (fill != BackColor)
+                    {
+                        using (var background = new SolidBrush(fill))
+                            graphics.FillPath(background, body);
+                    }
+                    if (Focused && ShowFocusCues)
+                    {
+                        using (var focus = new Pen(primary ? Color.White : Accent) { DashStyle = DashStyle.Dot })
+                            graphics.DrawPath(focus, body);
+                    }
+                }
+
+                graphics.TranslateTransform((Width - 16) / 2, (Height - 16) / 2);
+                using (var pen = new Pen(foreground, primary ? 2f : 1.65f)
+                {
+                    StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round,
+                })
+                    DrawIcon(graphics, pen);
+            }
+
+            private void DrawIcon(Graphics graphics, Pen pen)
+            {
+                switch (icon)
+                {
+                    case CaptureIcon.Brush:
+                        graphics.DrawLines(pen, new[] { new Point(2, 14), new Point(3, 10), new Point(11, 2),
+                            new Point(14, 5), new Point(6, 13), new Point(2, 14) });
+                        graphics.DrawLine(pen, 9, 4, 12, 7);
+                        break;
+                    case CaptureIcon.Rectangle:
+                        graphics.DrawRectangle(pen, 1.5f, 3, 13, 10);
+                        break;
+                    case CaptureIcon.Ellipse:
+                        graphics.DrawEllipse(pen, 1.5f, 3, 13, 10);
+                        break;
+                    case CaptureIcon.Arrow:
+                        graphics.DrawLine(pen, 2, 14, 14, 2);
+                        graphics.DrawLines(pen, new[] { new Point(8, 2), new Point(14, 2), new Point(14, 8) });
+                        break;
+                    case CaptureIcon.Text:
+                        graphics.DrawLine(pen, 2, 3, 14, 3);
+                        graphics.DrawLine(pen, 8, 3, 8, 14);
+                        break;
+                    case CaptureIcon.Swatch:
+                        using (var brush = new SolidBrush(swatch))
+                            graphics.FillEllipse(brush, 3, 3, 10, 10);
+                        using (var rim = new Pen(Color.FromArgb(161, 174, 166)))
+                            graphics.DrawEllipse(rim, 3, 3, 10, 10);
+                        if (active)
+                            graphics.DrawEllipse(pen, 0.5f, 0.5f, 15, 15);
+                        break;
+                    case CaptureIcon.Undo:
+                        graphics.DrawLines(pen, new[] { new Point(5, 3), new Point(1, 7), new Point(5, 11) });
+                        graphics.DrawBezier(pen, 2, 7, 7, 7, 14, 5, 14, 12.5f);
+                        break;
+                    case CaptureIcon.Note:
+                        graphics.DrawLines(pen, new[] { new Point(4, 12), new Point(1, 12), new Point(1, 2),
+                            new Point(15, 2), new Point(15, 12), new Point(8, 12), new Point(4, 15), new Point(4, 12) });
+                        graphics.DrawLine(pen, 4, 6, 12, 6);
+                        graphics.DrawLine(pen, 4, 9, 9, 9);
+                        break;
+                    case CaptureIcon.Pin:
+                        graphics.TranslateTransform(8, 8);
+                        graphics.RotateTransform(38f);
+                        graphics.TranslateTransform(-8, -8);
+                        graphics.DrawLines(pen, new[] { new Point(4, 2), new Point(12, 2), new Point(10, 4),
+                            new Point(10, 7), new Point(12, 9), new Point(12, 10), new Point(4, 10),
+                            new Point(4, 9), new Point(6, 7), new Point(6, 4), new Point(4, 2) });
+                        graphics.DrawLine(pen, 8, 10, 8, 15);
+                        break;
+                    case CaptureIcon.Cancel:
+                        graphics.DrawLine(pen, 3, 3, 13, 13);
+                        graphics.DrawLine(pen, 13, 3, 3, 13);
+                        break;
+                    case CaptureIcon.Confirm:
+                        graphics.DrawLines(pen, new[] { new Point(2, 8), new Point(6, 12), new Point(14, 4) });
+                        break;
+                }
+            }
+        }
+    }
+}
