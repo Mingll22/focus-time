@@ -59,7 +59,7 @@ function drawScreenshotMark(context, mark) {
   context.stroke();
 }
 
-function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
+function mountScreenshotViewer(dialog, {onSave}) {
   const icon = name => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${screenshotGlyphs[name]}"/></svg>`;
   const control = (action, title, body, attrs = '', kind = '') =>
     `<button type="button" class="icon-button ${kind}" data-viewer="${action}" aria-label="${title}" title="${title}" ${attrs}>${body}</button>`;
@@ -255,9 +255,8 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
     finishText(event.key === 'Enter');
   });
 
-  async function close() {
-    if (busy) return;
-    if (hasChanges() && !await confirmAction('放弃涂鸦', '本次标注尚未保存。', '放弃')) return;
+  function close() {
+    if (busy || (hasChanges() && !window.confirm('放弃这次涂鸦？'))) return;
     dialog.close();
   }
   function undo() {

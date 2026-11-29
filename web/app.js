@@ -227,31 +227,37 @@ const screenshotButton = (id,label,symbol,attrs='') =>
   arrow('screenshot-'+id,label,symbol,`id="screenshot-${id}" ${tip(label)} ${attrs}`);
 function screenshotLayout(){return `
   ${pageHeading('截图时间轴',`<div class="screenshot-actions">
-    <span id="screenshot-shortcut" class="screenshot-shortcut" role="group" hidden></span>
+    <kbd id="screenshot-shortcut" hidden></kbd>
     <span id="screenshot-native-status" class="subtle" hidden></span>
     ${screenshotButton('refresh','刷新时间轴','refresh')}
   </div>`)}
   <div class="panel screenshot-workspace">
     <section class="screenshot-history" aria-label="截图记录">
       <div class="screenshot-bar">
-        <h2 id="screenshot-history-title">记录</h2>
-        <span id="screenshot-picked" aria-live="polite" hidden></span>
+        <div class="screenshot-actions">
+          ${button('screenshot-select','<span>选择</span>','select','quiet',
+            'id="screenshot-select" aria-label="批量选择" aria-pressed="false" aria-controls="screenshot-list"')}
+          <span class="subtle" id="screenshot-picked" aria-live="polite" hidden></span>
+        </div>
         <div class="screenshot-actions">
           ${screenshotButton('copy-batch','复制所选','copy','disabled hidden')}
           ${screenshotButton('export','导出所选','download','disabled hidden')}
-          ${button('screenshot-select','<span>选择</span>','select','quiet',
-            'id="screenshot-select" aria-label="批量选择" aria-pressed="false" aria-controls="screenshot-list" hidden')}
         </div>
       </div>
-      <div class="screenshot-composer">
-        <h3 id="screenshot-current-day" class="screenshot-day-heading"></h3>
-        <div class="screenshot-row" id="screenshot-composer-row">
-          ${button('screenshot-create','新建记录','plus','soft','id="screenshot-create"')}
-        </div>
-      </div>
+      <section class="screenshot-day screenshot-composer">
+        <h2 id="screenshot-current-day"></h2>
+        <ul>
+          <li class="screenshot-row" id="screenshot-composer-row">
+            <button type="button" id="screenshot-create" class="screenshot-record">
+              ${icon('plus')}
+              <strong>新建</strong>
+            </button>
+          </li>
+        </ul>
+      </section>
       <div id="screenshot-scroll" class="screenshot-scroll">
+        <div id="screenshot-list-state" class="stale-note" role="status"></div>
         <div id="screenshot-list" class="screenshot-list"></div>
-        <p id="screenshot-list-state" class="screenshot-list-state" role="status"></p>
         <div class="screenshot-history-foot">
           ${button('screenshot-more','加载更早记录','clock','quiet','id="screenshot-more" hidden')}
           <a id="screenshot-legacy" class="link-button" download hidden>下载旧草稿文字</a>
@@ -261,28 +267,25 @@ function screenshotLayout(){return `
     <section class="screenshot-detail" id="screenshot-detail" aria-label="截图详情">
       <div id="screenshot-detail-content" class="screenshot-detail-content" hidden>
         <div class="screenshot-bar">
-          <h2><span id="screenshot-detail-title"></span><time id="screenshot-detail-time" hidden></time></h2>
+          <h2><time id="screenshot-detail-time"></time></h2>
           <div class="screenshot-actions">
-            ${screenshotButton('expand','放大截图','expand','aria-haspopup="dialog"')}
-            ${screenshotButton('annotate','涂鸦','pencil','aria-haspopup="dialog"')}
             ${screenshotButton('copy','复制图文','copy','disabled')}
             ${screenshotButton('delete','删除记录','trash')}
+            ${screenshotButton('expand','放大截图','expand','aria-haspopup="dialog"')}
+            ${screenshotButton('annotate','涂鸦','pencil','aria-haspopup="dialog"')}
           </div>
         </div>
         <div class="screenshot-scroll screenshot-detail-scroll">
           <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
             <img id="screenshot-preview" alt="截图" hidden>
-            <span id="screenshot-preview-loading" class="subtle">正在读取图片…</span>
             <span id="screenshot-preview-issue" class="subtle" hidden>图片无法读取</span>
           </button>
           <div class="screenshot-note-field">
-            <div class="screenshot-note-heading">
-              <label for="screenshot-note">备注</label>
-              <span id="screenshot-note-status" class="subtle" role="status"></span>
-            </div>
-            <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加备注…"></textarea>
+            <label class="screenshot-note-label" for="screenshot-note">备注</label>
+            <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加备注"></textarea>
             <div class="screenshot-note-footer">
               ${button('screenshot-attach','添加图片','image','quiet','id="screenshot-attach" hidden')}
+              <span id="screenshot-note-status" class="subtle" role="status"></span>
             </div>
           </div>
         </div>
@@ -301,7 +304,7 @@ function renderShell(){
     if(!screenshotNodes){
       main.innerHTML=screenshotLayout();
       screenshotNodes=[...main.childNodes];
-      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,timeText,icon,confirmAction});
+      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,timeText});
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...screenshotNodes);
       void screenshotTimeline.refresh();
@@ -744,15 +747,6 @@ function openSegment(){
 document.addEventListener('click',event=>{if(!event.target.closest('.filter-menu'))$$('.filter-menu[open]').forEach(el=>el.open=false);});
 const dialog=$('#dialog');
 function openDialog(title,content,actions=''){dialogReturn=document.activeElement;dialogReturnKey=dialogReturn?.dataset.focus;dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2>${arrow('close-dialog','关闭','close')}</div>${content}${actions}`;if(!dialog.open)dialog.showModal();}
-function confirmAction(title,message,action){
-  openDialog(title,`<p class="dialog-description">${escapeHTML(message)}</p>`,
-    `<form class="dialog-actions" method="dialog">
-      <button type="submit" class="button quiet" value="cancel" autofocus>取消</button>
-      <button type="submit" class="button danger" value="confirm">${escapeHTML(action)}</button>
-    </form>`);
-  dialog.returnValue='';
-  return new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'),{once:true}));
-}
 dialog.addEventListener('close',()=>{
   if(dialog.open)return;
   rangeDraft=null;
@@ -880,7 +874,7 @@ async function toggle(){
 async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify('导出范围须为 1–366 天，结束日期不能晚于今天。',true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await fetch(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('服务未能生成导出文件');const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('CSV 已生成并开始下载');}catch(exc){notify('导出失败：'+exc.message,true);}finally{control.disabled=false;}}
 document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind,changed=model[kind+'Filter']!==el.dataset.value;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else if(changed)void loadEvents(true);}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='activity-metric'){model.activityMetric=el.dataset.value;activityIndex=null;$$('[data-action="activity-metric"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintActivity();void loadData();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='quotes'){prefs.quotes=!prefs.quotes;el.setAttribute('aria-checked',String(prefs.quotes));storePrefs();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='reload-events'){void loadEvents();}});
 document.addEventListener('input',event=>{const input=event.target;if(input.id==='record-search'||input.id==='event-search'){const kind=input.id.split('-')[0];model[kind+'Query']=input.value;if(kind==='record')paintRecordTable();else paintEvents();return;}if(input.matches('[data-sync]')){$('#'+input.dataset.sync).value=input.value;}else if(['idle_minutes','daily_goal_minutes'].includes(input.id)){$(`[data-sync="${input.id}"]`).value=input.value;}if(input.closest('#settings-form')){input.closest('#settings-form').dataset.dirty='true';$('#settings-feedback').textContent='有未保存的更改';$('#settings-feedback').classList.remove('error');}});
-document.addEventListener('submit',async event=>{if(event.target.method==='dialog')return;event.preventDefault();if(event.target.id==='range-form'){const {range,start,end}=rangeDraft;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){$('#range-error').textContent='范围须为 1–366 天，结束日期须在开始日期当天或之后，且不晚于今天。';return;}dialog.close();applyRange(range,start,end);}else if(event.target.id==='settings-form'){const idle=Number($('#idle_minutes').value),goal=Number($('#daily_goal_minutes').value);const feedback=$('#settings-feedback');if(!Number.isInteger(idle)||idle<1||idle>60||!Number.isInteger(goal)||goal<15||goal>1440){feedback.textContent='离开阈值须为 1–60，目标为 15–1440 分钟。';notify('请检查设置数值。',true);return;}const save=$('#save-settings');save.disabled=true;try{const settings=await request('/api/settings',{method:'POST',body:JSON.stringify({idle_minutes:idle,daily_goal_minutes:goal})});if(model.status)model.status.settings=settings;feedback.textContent='设置已保存';delete event.target.dataset.dirty;event.target.dataset.initialized='true';notify('设置已保存，将用于后续记录');}catch(exc){feedback.textContent='保存失败，输入已保留。';notify(exc.message,true);}finally{save.disabled=false;}}});
+document.addEventListener('submit',async event=>{event.preventDefault();if(event.target.id==='range-form'){const {range,start,end}=rangeDraft;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){$('#range-error').textContent='范围须为 1–366 天，结束日期须在开始日期当天或之后，且不晚于今天。';return;}dialog.close();applyRange(range,start,end);}else if(event.target.id==='settings-form'){const idle=Number($('#idle_minutes').value),goal=Number($('#daily_goal_minutes').value);const feedback=$('#settings-feedback');if(!Number.isInteger(idle)||idle<1||idle>60||!Number.isInteger(goal)||goal<15||goal>1440){feedback.textContent='离开阈值须为 1–60，目标为 15–1440 分钟。';notify('请检查设置数值。',true);return;}const save=$('#save-settings');save.disabled=true;try{const settings=await request('/api/settings',{method:'POST',body:JSON.stringify({idle_minutes:idle,daily_goal_minutes:goal})});if(model.status)model.status.settings=settings;feedback.textContent='设置已保存';delete event.target.dataset.dirty;event.target.dataset.initialized='true';notify('设置已保存，将用于后续记录');}catch(exc){feedback.textContent='保存失败，输入已保留。';notify(exc.message,true);}finally{save.disabled=false;}}});
 let tipTarget=null;
 function showTip(target){
   const text=target?.dataset.tip,title=target?.dataset.chartTitle;if(!text&&!title)return;
