@@ -15,6 +15,7 @@ from urllib.parse import quote
 from focus.drafts import MAX_IMAGE_BYTES, Drafts, _wsl_call
 from focus.server import Server
 from focus.tracker import Tracker
+from focus.windows_draft import parse_hotkey
 
 
 def png(width=1, height=1, pixel=b"\xff\0\0"):
@@ -165,6 +166,38 @@ class DraftApiTests(unittest.TestCase):
             managed.unlink()
             managed.symlink_to(target)
             self.assertEqual(self.request("GET", image["url"])[0], 404)
+
+    def test_hotkey_endpoint_reports_native_state_and_rejects_cross_site_changes(self):
+        path = "/api/draft/hotkey"
+        self.assertFalse(json.loads(self.request("GET", path)[1])["hotkey_configurable"])
+        self.assertEqual(self.request("POST", path, {"hotkey": "Ctrl+Alt+F8"})[0], 503)
+
+        native = self.server.native_drafts = Mock()
+        state = {"available": True, "hotkey_configurable": True, "hotkey_registered": True,
+                 "hotkey": "Ctrl+Alt+Shift+S"}
+        native.status.side_effect = state.copy
+
+        def configure(value):
+            hotkey, _, _ = parse_hotkey(value)
+            if hotkey == "Ctrl+Alt+F10":
+                raise RuntimeError("组合键已被占用")
+            state["hotkey"] = hotkey
+
+        native.configure_hotkey.side_effect = configure
+        self.assertEqual(self.request("POST", path, {"hotkey": "Ctrl+Alt+F8"},
+                                      {"Sec-Fetch-Site": "cross-site"})[0], 403)
+        native.configure_hotkey.assert_not_called()
+        self.assertEqual(self.request("POST", path, {"hotkey": "Ctrl+F12"})[0], 400)
+        self.assertEqual(json.loads(self.request("POST", path, {"hotkey": "alt+Ctrl+f8"})[1]), state)
+        self.assertEqual(self.request("POST", path, {"hotkey": "Ctrl+Alt+F10"})[0], 503)
+        self.assertEqual(json.loads(self.request("GET", path)[1])["hotkey"], "Ctrl+Alt+F8")
+
+    def test_screenshot_hotkey_normalization_and_validation(self):
+        self.assertEqual(parse_hotkey(" shift + ALT + Ctrl + f24 "), ("Ctrl+Alt+Shift+F24", 7, 0x87))
+        self.assertEqual(parse_hotkey("Alt+9"), ("Alt+9", 1, 0x39))
+        for value in ("", None, "Shift+S", "Alt+Alt+A", "Win+R", "Ctrl++", "Ctrl+F12", "Alt+F25", "Alt+ß"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse_hotkey(value)
 
     def test_upload_reuses_managed_file_only_with_matching_name_and_bytes(self):
         screenshot = self.drafts.add_screenshot(png())

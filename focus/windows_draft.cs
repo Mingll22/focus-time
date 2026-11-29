@@ -16,19 +16,26 @@ namespace FocusTimeDraft
 {
     public sealed class DesktopHost : Form
     {
-        private const int HotkeyId = 1;
         private const int WmHotkey = 0x0312;
-        private const uint ControlAltShiftNoRepeat = 0x4007;
+        private const uint NoRepeat = 0x4000;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         private readonly StreamWriter output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false))
         {
             AutoFlush = true
         };
-        private bool hotkeyRegistered;
+        private readonly string hotkeyPath;
+        private int activeHotkeyId;
+        private string activeHotkey;
         private bool capturePending;
         private SelectionOverlay overlay;
 
-        public static void Run(bool registerHotkey)
+        private DesktopHost(string hotkeyPath)
+        {
+            this.hotkeyPath = hotkeyPath;
+        }
+
+        public static void Run(bool registerHotkey, string hotkey, uint modifiers, uint virtualKey,
+            string hotkeyPath)
         {
             try
             {
@@ -41,32 +48,80 @@ namespace FocusTimeDraft
             }
 
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-            using (var host = new DesktopHost())
+            using (var host = new DesktopHost(hotkeyPath))
             {
-                host.Start(registerHotkey);
+                host.Start(registerHotkey, hotkey, modifiers, virtualKey);
                 Application.Run();
-                if (host.hotkeyRegistered)
-                    UnregisterHotKey(host.Handle, HotkeyId);
+                if (host.activeHotkeyId != 0)
+                    UnregisterHotKey(host.Handle, host.activeHotkeyId);
                 host.output.Dispose();
             }
         }
 
-        private void Start(bool registerHotkey)
+        private void Start(bool registerHotkey, string hotkey, uint modifiers, uint virtualKey)
         {
-            IntPtr owner = Handle;
+            // Create the hidden window handle on the STA before receiving commands.
+            CreateHandle();
             string error = null;
             if (registerHotkey)
             {
-                hotkeyRegistered = RegisterHotKey(owner, HotkeyId, ControlAltShiftNoRepeat, (uint)Keys.S);
-                if (!hotkeyRegistered)
+                try
                 {
-                    var reason = new Win32Exception(Marshal.GetLastWin32Error()).Message;
-                    error = "截图快捷键 Ctrl+Alt+Shift+S 注册失败。" + reason;
+                    ActivateHotkey(hotkey, modifiers, virtualKey, false);
+                }
+                catch (Win32Exception failure)
+                {
+                    error = failure.Message;
                     BeginInvoke(new MethodInvoker(() => ShowWarning(error)));
                 }
             }
-            Send(new { type = "ready", hotkey_registered = hotkeyRegistered, error = error });
+            Send(new { type = "ready", hotkey_registered = activeHotkeyId != 0, error = error });
             new Thread(ReadCommands) { IsBackground = true, Name = "Focus Time commands" }.Start();
+        }
+
+        private void ActivateHotkey(string hotkey, uint modifiers, uint virtualKey, bool persist)
+        {
+            if (hotkey == activeHotkey)
+                return;
+            int nextId = activeHotkeyId == 1 ? 2 : 1;
+            if (!RegisterHotKey(Handle, nextId, NoRepeat | modifiers, virtualKey))
+            {
+                int code = Marshal.GetLastWin32Error();
+                string reason = code == 1409 ? "组合键已被占用" : new Win32Exception(code).Message;
+                throw new Win32Exception(code, "截图快捷键 " + hotkey + " 无法注册。" + reason);
+            }
+            try
+            {
+                if (persist)
+                    SaveHotkey(hotkey);
+            }
+            catch
+            {
+                UnregisterHotKey(Handle, nextId);
+                throw;
+            }
+            if (activeHotkeyId != 0)
+                UnregisterHotKey(Handle, activeHotkeyId);
+            activeHotkeyId = nextId;
+            activeHotkey = hotkey;
+        }
+
+        private void SaveHotkey(string hotkey)
+        {
+            string temporary = Path.Combine(Path.GetDirectoryName(hotkeyPath), Path.GetRandomFileName());
+            try
+            {
+                File.WriteAllText(temporary, hotkey, new UTF8Encoding(false));
+                if (File.Exists(hotkeyPath))
+                    File.Replace(temporary, hotkeyPath, null);
+                else
+                    File.Move(temporary, hotkeyPath);
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                    File.Delete(temporary);
+            }
         }
 
         private void ReadCommands()
@@ -122,6 +177,21 @@ namespace FocusTimeDraft
                 }
                 Send(new { type = "copy_result", request_id = command.RequestId, error = error });
             }
+            else if (command.Kind == "hotkey")
+            {
+                string error = null;
+                try
+                {
+                    if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= command.DeadlineMs)
+                        throw new TimeoutException("快捷键设置操作超时");
+                    ActivateHotkey(command.Hotkey, command.Modifiers, command.VirtualKey, true);
+                }
+                catch (Exception failure)
+                {
+                    error = failure is Win32Exception ? failure.Message : "快捷键设置失败。" + failure.Message;
+                }
+                Send(new { type = "hotkey_result", request_id = command.RequestId, hotkey = activeHotkey, error = error });
+            }
             else if (command.Kind == "finish_capture")
             {
                 capturePending = false;
@@ -145,7 +215,7 @@ namespace FocusTimeDraft
 
         protected override void WndProc(ref Message message)
         {
-            if (message.Msg == WmHotkey && message.WParam.ToInt32() == HotkeyId && !capturePending)
+            if (message.Msg == WmHotkey && activeHotkeyId != 0 && message.WParam.ToInt32() == activeHotkeyId && !capturePending)
                 CaptureSelection();
             base.WndProc(ref message);
         }
@@ -213,6 +283,9 @@ namespace FocusTimeDraft
         public string Kind { get; set; }
         public int RequestId { get; set; }
         public long DeadlineMs { get; set; }
+        public string Hotkey { get; set; }
+        public uint Modifiers { get; set; }
+        public uint VirtualKey { get; set; }
         public DraftBlock[] Blocks { get; set; }
         public DraftImage Image { get; set; }
         public string Error { get; set; }

@@ -171,6 +171,7 @@ class Handler(BaseHTTPRequestHandler):
                 status.pop("error", None)
             return status
         return {"available": False, "hotkey": HOTKEY_TEXT, "hotkey_registered": False,
+                "hotkey_configurable": False,
                 "error": "Windows 桌面剪贴板不可用"}
 
     def get_draft(self, path):
@@ -179,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/draft":
             self.json({**drafts.read(), "native": self.native_status()})
+        elif path == "/api/draft/hotkey":
+            self.json(self.native_status())
         elif path == "/api/draft/screenshots":
             self.json({"items": drafts.latest_screenshots()})
         elif path.startswith("/api/draft/images/"):
@@ -291,11 +294,22 @@ class Handler(BaseHTTPRequestHandler):
             message = "仅接受 JSON 或支持的图片类型" if path == "/api/draft/import" else "仅接受 application/json"
             self.json({"error": message}, 415)
             return
-        body = self.read_json(MAX_DRAFT_BYTES)
+        body = self.read_json(4096 if path == "/api/draft/hotkey" else MAX_DRAFT_BYTES)
         if path == "/api/draft/import":
             self.json(drafts.import_path(body.get("path")))
         elif path == "/api/draft":
             self.json({"revision": drafts.save(body.get("revision"), body.get("blocks"))})
+        elif path == "/api/draft/hotkey":
+            native = self.native_status()
+            if not native["hotkey_configurable"]:
+                self.json({"error": native.get("error") or "当前服务未启用截图快捷键设置"}, 503)
+                return
+            try:
+                self.server.native_drafts.configure_hotkey(body.get("hotkey"))
+            except RuntimeError as exc:
+                self.json({"error": str(exc)}, 503)
+            else:
+                self.json(self.native_status())
         elif path == "/api/draft/copy":
             native = self.native_status()
             if not native["available"]:
@@ -373,8 +387,11 @@ def main():
             logging.exception("草稿存储初始化失败")
             server.draft_error = "草稿存储无法打开，请查看本机服务日志"
         if os.name == "nt" and server.drafts:
-            server.native_drafts = WindowsDrafts(server.drafts.add_screenshot,
-                                                register_hotkey=not args.no_screenshot_hotkey)
+            server.native_drafts = WindowsDrafts(
+                server.drafts.add_screenshot,
+                hotkey_path=server.drafts.database.with_name("screenshot-hotkey.txt"),
+                register_hotkey=not args.no_screenshot_hotkey,
+            )
             cleanup.callback(server.native_drafts.close)
             server.native_drafts.start()
         try:

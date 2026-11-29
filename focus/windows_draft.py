@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -13,6 +14,22 @@ import time
 
 
 HOTKEY_TEXT = "Ctrl+Alt+Shift+S"
+_HOTKEY_MODIFIERS = {"Ctrl": 0x02, "Alt": 0x01, "Shift": 0x04}
+
+
+def parse_hotkey(value):
+    if not isinstance(value, str) or len(value) > 48:
+        raise ValueError("请输入截图快捷键，例如 Ctrl+Alt+S")
+    *modifiers, key = [part.strip().title() for part in value.split("+")]
+    if (not {"Ctrl", "Alt"}.intersection(modifiers) or len(set(modifiers)) != len(modifiers)
+            or any(part not in _HOTKEY_MODIFIERS for part in modifiers)):
+        raise ValueError("请使用 Ctrl 或 Alt，可搭配 Shift，每个修饰键只写一次")
+    if not re.fullmatch(r"[A-Z0-9]|F(?:[1-9]|1[0-9]|2[0-4])", key) or key == "F12":
+        raise ValueError("主键须为 A–Z、0–9 或 F1–F24（F12 为系统保留键）")
+    ordered = [part for part in _HOTKEY_MODIFIERS if part in modifiers]
+    vk = ord(key) if len(key) == 1 else 0x6F + int(key[1:])
+    return "+".join([*ordered, key]), sum(_HOTKEY_MODIFIERS[part] for part in ordered), vk
+
 
 _DESKTOP_COMMAND = """
 $ErrorActionPreference = 'Stop'
@@ -21,7 +38,11 @@ try {
         'System.dll', 'System.Core.dll', 'System.Drawing.dll',
         'System.Windows.Forms.dll', 'System.Web.Extensions.dll'
     )
-    [FocusTimeDraft.DesktopHost]::Run($env:FOCUS_TIME_DRAFT_HOTKEY -eq '1')
+    [FocusTimeDraft.DesktopHost]::Run(
+        $env:FOCUS_TIME_DRAFT_HOTKEY -eq '1', $env:FOCUS_TIME_HOTKEY_TEXT,
+        [uint32]$env:FOCUS_TIME_HOTKEY_MODIFIERS, [uint32]$env:FOCUS_TIME_HOTKEY_KEY,
+        $env:FOCUS_TIME_HOTKEY_PATH
+    )
 } catch {
     [Console]::Error.WriteLine($_.Exception.ToString())
     exit 1
@@ -30,9 +51,11 @@ try {
 
 
 class WindowsDrafts:
-    def __init__(self, add_screenshot, *, register_hotkey=True):
+    def __init__(self, add_screenshot, *, hotkey_path=None, register_hotkey=True):
         self.add_screenshot = add_screenshot
         self.register_hotkey = register_hotkey
+        self.hotkey_path = hotkey_path
+        self._hotkey = HOTKEY_TEXT
         self._state_lock = threading.Lock()
         self._write_lock = threading.Lock()
         self._ready = threading.Event()
@@ -43,7 +66,7 @@ class WindowsDrafts:
         self._hotkey_registered = False
         self._error = "Windows 截图组件尚未启动"
         self._next_request = 0
-        self._copy_request = None
+        self._pending_request = None
 
     def start(self):
         with self._state_lock:
@@ -52,6 +75,14 @@ class WindowsDrafts:
             if sys.platform != "win32":
                 self._error = "系统截图与剪贴板桥接需要 Windows 登录会话"
                 return
+            if self.hotkey_path is not None:
+                try:
+                    self._hotkey = parse_hotkey(self.hotkey_path.read_text(encoding="utf-8").strip())[0]
+                except FileNotFoundError:
+                    pass
+                except (ValueError, OSError):
+                    logging.exception("读取截图快捷键失败，使用默认组合键")
+            hotkey, modifiers, key = parse_hotkey(self._hotkey)
             powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
             try:
                 self._process = subprocess.Popen(
@@ -59,7 +90,11 @@ class WindowsDrafts:
                      "-Command", _DESKTOP_COMMAND],
                     env={**os.environ,
                          "FOCUS_TIME_DRAFT_SOURCE": str(Path(__file__).with_suffix(".cs").resolve()),
-                         "FOCUS_TIME_DRAFT_HOTKEY": "1" if self.register_hotkey else "0"},
+                         "FOCUS_TIME_DRAFT_HOTKEY": "1" if self.register_hotkey else "0",
+                         "FOCUS_TIME_HOTKEY_TEXT": hotkey,
+                         "FOCUS_TIME_HOTKEY_MODIFIERS": str(modifiers),
+                         "FOCUS_TIME_HOTKEY_KEY": str(key),
+                         "FOCUS_TIME_HOTKEY_PATH": str(self.hotkey_path or "")},
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW,
                 )
@@ -76,7 +111,8 @@ class WindowsDrafts:
         with self._state_lock:
             return {
                 "available": self._available,
-                "hotkey": HOTKEY_TEXT,
+                "hotkey": self._hotkey,
+                "hotkey_configurable": self.register_hotkey and self.hotkey_path is not None and self._available,
                 "hotkey_registered": self._hotkey_registered,
                 "error": self._error,
             }
@@ -109,27 +145,37 @@ class WindowsDrafts:
             {"Text": block["text"]} if "text" in block else {"Image": self._native_image(block["image"])}
             for block in blocks
         ]
+        self._request("copy", Blocks=payload)
+
+    def configure_hotkey(self, value):
+        hotkey, modifiers, key = parse_hotkey(value)
+        self._request("hotkey", Hotkey=hotkey, Modifiers=modifiers, VirtualKey=key)
+        return self.status()
+
+    def _request(self, kind, **payload):
         with self._state_lock:
             if not self._available:
-                raise RuntimeError(self._error or "Windows 剪贴板组件正在启动")
-            if self._copy_request is not None:
-                raise RuntimeError("Windows 剪贴板正在处理上一项复制，请稍后重试")
+                raise RuntimeError(self._error or "Windows 截图组件正在启动")
+            if kind == "hotkey" and (not self.register_hotkey or self.hotkey_path is None):
+                raise RuntimeError("当前服务未启用截图快捷键设置")
+            if self._pending_request is not None:
+                raise RuntimeError("Windows 截图组件正在处理上一项操作，请稍后重试")
             self._next_request += 1
             request = self._next_request
             result = concurrent.futures.Future()
-            pending = self._copy_request = (request, result)
+            pending = self._pending_request = (request, result)
         try:
-            self._send({"Kind": "copy", "RequestId": request, "Blocks": payload,
+            self._send({"Kind": kind, "RequestId": request, **payload,
                         "DeadlineMs": int((time.time() + 6.5) * 1000)})
         except RuntimeError:
             with self._state_lock:
-                if self._copy_request is pending:
-                    self._copy_request = None
+                if self._pending_request is pending:
+                    self._pending_request = None
             raise
         try:
             result.result(timeout=7)
         except concurrent.futures.TimeoutError as exc:
-            raise RuntimeError("Windows 剪贴板操作超时，请稍后重试或分段复制") from exc
+            raise RuntimeError("Windows 截图组件操作超时，请稍后重试") from exc
 
     def _send(self, command):
         with self._write_lock:
@@ -175,14 +221,18 @@ class WindowsDrafts:
                     self._finish_screenshot(event)
                 elif kind == "capture_result" and event.get("error"):
                     logging.warning("%s", event["error"])
-                elif kind == "copy_result":
+                elif kind in ("copy_result", "hotkey_result"):
                     with self._state_lock:
-                        pending = self._copy_request
+                        pending = self._pending_request
                         if pending and pending[0] == event["request_id"]:
-                            self._copy_request = None
+                            self._pending_request = None
                             if event.get("error"):
                                 pending[1].set_exception(RuntimeError(event["error"]))
                             else:
+                                if kind == "hotkey_result":
+                                    self._hotkey = event["hotkey"]
+                                    self._hotkey_registered = True
+                                    self._error = None
                                 pending[1].set_result(None)
         except Exception:
             if not self._closing:
@@ -193,8 +243,8 @@ class WindowsDrafts:
                 self._available = self._hotkey_registered = False
                 self._error = ("Windows 截图组件已停止" if self._closing else
                                "Windows 截图组件异常退出，请查看本机服务日志")
-                pending = self._copy_request
-                self._copy_request = None
+                pending = self._pending_request
+                self._pending_request = None
                 if pending and not pending[1].done():
                     pending[1].set_exception(RuntimeError(self._error))
             self._ready.set()

@@ -407,6 +407,53 @@ function mountDraft(panel, {request, notify, escapeHTML}) {
     }
   });
   void load();
+  return showNative;
+}
+
+function mountHotkeySettings(form, {request, onUpdate}) {
+  const input = form.querySelector('#screenshot-hotkey');
+  const button = document.querySelector('[form="hotkey-form"]');
+  const current = form.querySelector('#hotkey-current');
+  const feedback = form.querySelector('#hotkey-feedback');
+
+  function showStatus(status) {
+    input.value = status.hotkey;
+    current.textContent = status.hotkey_registered
+      ? '当前生效 · ' + status.hotkey
+      : '当前未注册 · ' + status.hotkey;
+    input.disabled = button.disabled = !status.hotkey_configurable;
+    onUpdate(status);
+  }
+
+  function showFeedback(message, error = false) {
+    feedback.textContent = message;
+    feedback.classList.toggle('error', error);
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const hotkey = input.value;
+    input.disabled = button.disabled = true;
+    showFeedback('正在应用…');
+    try {
+      showStatus(await request('/api/draft/hotkey', {method:'POST', body:JSON.stringify({hotkey})}));
+      showFeedback('已保存并生效');
+    } catch (error) {
+      input.disabled = button.disabled = false;
+      showFeedback(error.message, true);
+      input.focus();
+    }
+  });
+
+  void request('/api/draft/hotkey').then(status => {
+    showStatus(status);
+    if (!status.hotkey_registered) {
+      showFeedback(status.error || '当前服务未启用截图快捷键', Boolean(status.error));
+    }
+  }).catch(error => {
+    current.textContent = '无法读取截图快捷键';
+    showFeedback(error.message, true);
+  });
 }
 
 if (typeof module !== 'undefined') module.exports = {draftPath, readDraftContent, draftPlainText};
