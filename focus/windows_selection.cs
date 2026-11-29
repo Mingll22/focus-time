@@ -1,0 +1,749 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace FocusTimeDraft
+{
+    internal sealed class SelectionOverlay : Form
+    {
+        private const int FramePadding = 10;
+        private const int HandleSize = 7;
+        private const int Gap = 8;
+        private static readonly Color Accent = Color.FromArgb(156, 218, 184);
+        private static readonly Color PanelColor = Color.FromArgb(241, 247, 244);
+        private static readonly Color PanelInk = Color.FromArgb(25, 58, 44);
+        private static readonly Color InkColor = Color.FromArgb(241, 81, 63);
+
+        [Flags]
+        private enum Edge { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8 }
+        private enum Gesture { None, Select, Move, Resize, Ink }
+        private enum Tool { Selection, Ink, Text }
+
+        private readonly Rectangle desktop;
+        private readonly Rectangle screenArea;
+        private readonly Bitmap snapshot;
+        private readonly PreviewSurface clearSurface;
+        private readonly PreviewSurface shadedSurface;
+        private readonly Font badgeFont = new Font("Segoe UI", 9);
+        private readonly Font markFont = new Font("Microsoft YaHei UI", 13);
+        private readonly Pen framePen = new Pen(Accent, 2);
+        private readonly SolidBrush handleBrush = new SolidBrush(Accent);
+        private readonly SolidBrush badgeBrush = new SolidBrush(PanelInk);
+        private readonly Pen inkPen = new Pen(InkColor, 3.5f)
+        {
+            StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round,
+        };
+        private readonly FlowLayoutPanel toolbar;
+        private readonly Button inkButton;
+        private readonly Button textButton;
+        private readonly Button undoButton;
+        private readonly List<Annotation> annotations = new List<Annotation>();
+        private Rectangle gestureOrigin;
+        private Point start;
+        private Point last;
+        private Gesture gesture;
+        private Edge edges;
+        private Tool tool;
+        private bool moved;
+        private bool selected;
+        private bool doubleClick;
+        private Annotation stroke;
+        private TextBox textInput;
+        private Rectangle textBounds;
+
+        public Rectangle Selection { get; private set; }
+        public bool Pin { get; private set; }
+
+        public SelectionOverlay(Rectangle desktop, Bitmap snapshot)
+        {
+            this.desktop = desktop;
+            this.snapshot = snapshot;
+            screenArea = Screen.FromPoint(Cursor.Position).Bounds;
+            screenArea.Offset(-desktop.Left, -desktop.Top);
+            Selection = screenArea;
+            clearSurface = new PreviewSurface(snapshot);
+            try
+            {
+                using (var shaded = snapshot.Clone(new Rectangle(Point.Empty, snapshot.Size), PixelFormat.Format24bppRgb))
+                {
+                    using (Graphics graphics = Graphics.FromImage(shaded))
+                    using (var shade = new SolidBrush(Color.FromArgb(138, 18, 30, 25)))
+                        graphics.FillRectangle(shade, new Rectangle(Point.Empty, shaded.Size));
+                    shadedSurface = new PreviewSurface(shaded);
+                }
+            }
+            catch
+            {
+                clearSurface.Dispose();
+                throw;
+            }
+
+            Text = "Focus Time 截图";
+            AccessibleName = "截图选区";
+            StartPosition = FormStartPosition.Manual;
+            FormBorderStyle = FormBorderStyle.None;
+            AutoScaleMode = AutoScaleMode.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            Cursor = Cursors.Cross;
+            Bounds = desktop;
+            SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, true);
+
+            toolbar = new FlowLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false,
+                BackColor = PanelColor, ForeColor = PanelInk, Padding = new Padding(4), Visible = false,
+                Cursor = Cursors.Default, AccessibleName = "截图工具栏",
+            };
+            inkButton = AddButton("画笔", () => SelectTool(Tool.Ink));
+            textButton = AddButton("文字", () => SelectTool(Tool.Text));
+            undoButton = AddButton("撤销", Undo);
+            AddButton("置顶", () => Confirm(true));
+            AddButton("取消", () => DialogResult = DialogResult.Cancel, text: "× 取消");
+            AddButton("完成", () => Confirm(false), primary: true, text: "✓ 完成");
+            Controls.Add(toolbar);
+        }
+
+        private Button AddButton(string label, Action action, bool primary = false, string text = null)
+        {
+            var button = new Button
+            {
+                Text = text ?? label, AccessibleName = label, AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(5, 2, 5, 2),
+                Margin = new Padding(2), FlatStyle = FlatStyle.Flat,
+                BackColor = primary ? Color.FromArgb(33, 107, 80) : PanelColor,
+                ForeColor = primary ? Color.White : PanelInk,
+                UseVisualStyleBackColor = false,
+            };
+            button.FlatAppearance.BorderColor = Color.FromArgb(201, 219, 209);
+            button.Click += (sender, args) => action();
+            toolbar.Controls.Add(button);
+            return button;
+        }
+
+        protected override void OnShown(EventArgs args)
+        {
+            base.OnShown(args);
+            Activate();
+        }
+
+        protected override void OnPaint(PaintEventArgs args)
+        {
+            Graphics graphics = args.Graphics;
+            Rectangle clip = Rectangle.Intersect(args.ClipRectangle, ClientRectangle);
+            Rectangle clear = Rectangle.Intersect(clip, Selection);
+            // Copy cached pixels at native resolution before GDI+ draws the frame and annotations.
+            IntPtr target = graphics.GetHdc();
+            try
+            {
+                if (clear.Width == 0 || clear.Height == 0)
+                    shadedSurface.Copy(target, clip);
+                else
+                {
+                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clip.Top, clip.Right, clear.Top));
+                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clear.Bottom, clip.Right, clip.Bottom));
+                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clear.Top, clear.Left, clear.Bottom));
+                    shadedSurface.Copy(target, Rectangle.FromLTRB(clear.Right, clear.Top, clip.Right, clear.Bottom));
+                    clearSurface.Copy(target, clear);
+                }
+            }
+            finally
+            {
+                graphics.ReleaseHdc(target);
+            }
+
+            if (annotations.Count != 0 || stroke != null)
+            {
+                var state = graphics.Save();
+                graphics.SetClip(clear, CombineMode.Intersect);
+                PaintAnnotations(graphics);
+                graphics.Restore(state);
+            }
+            if (Selection.Width > 2 && Selection.Height > 2)
+                graphics.DrawRectangle(framePen, Selection.Left + 1, Selection.Top + 1,
+                    Selection.Width - 2, Selection.Height - 2);
+            if (selected && !moved)
+            {
+                foreach (Point anchor in HandleAnchors(Selection))
+                    graphics.FillRectangle(handleBrush, HandleRectangle(Selection, anchor));
+            }
+            if (selected || moved)
+            {
+                Rectangle badge = Badge(Selection);
+                graphics.FillRectangle(badgeBrush, badge);
+                TextRenderer.DrawText(graphics, Selection.Width + " × " + Selection.Height, badgeFont, badge,
+                    Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+        }
+
+        private void PaintAnnotations(Graphics graphics)
+        {
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            foreach (Annotation annotation in annotations)
+                annotation.Paint(graphics, inkPen, markFont);
+            if (stroke != null)
+                stroke.Paint(graphics, inkPen, markFont);
+        }
+
+        public Bitmap RenderSelection()
+        {
+            Bitmap image = snapshot.Clone(Selection, PixelFormat.Format24bppRgb);
+            try
+            {
+                using (Graphics graphics = Graphics.FromImage(image))
+                {
+                    graphics.TranslateTransform(-Selection.X, -Selection.Y);
+                    PaintAnnotations(graphics);
+                }
+                return image;
+            }
+            catch
+            {
+                image.Dispose();
+                throw;
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs args)
+        {
+            base.OnMouseDown(args);
+            if (args.Button != MouseButtons.Left)
+                return;
+            FinishText(true);
+            start = last = args.Location;
+            gestureOrigin = Selection;
+            edges = selected ? HitEdges(start) : Edge.None;
+            moved = false;
+            doubleClick = selected && tool == Tool.Selection && args.Clicks > 1 &&
+                edges == Edge.None && Selection.Contains(start);
+
+            if (edges != Edge.None)
+                gesture = Gesture.Resize;
+            else if (!selected || !Selection.Contains(start))
+                gesture = Gesture.Select;
+            else if (tool == Tool.Text)
+            {
+                StartText(start);
+                return;
+            }
+            else if (tool == Tool.Ink)
+            {
+                gesture = Gesture.Ink;
+                stroke = new Annotation(start);
+                Invalidate(stroke.Bounds);
+            }
+            else
+                gesture = Gesture.Move;
+            Capture = true;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs args)
+        {
+            base.OnMouseMove(args);
+            if (gesture == Gesture.None)
+                UpdateCursor(args.Location);
+            else
+                MovePointer(args.Location);
+        }
+
+        private void MovePointer(Point location)
+        {
+            if (gesture == Gesture.Ink)
+            {
+                Point end = Clamp(location, Selection);
+                if (end != last)
+                {
+                    stroke.Append(last, end);
+                    Rectangle segment = Rectangle.FromLTRB(Math.Min(last.X, end.X), Math.Min(last.Y, end.Y),
+                        Math.Max(last.X, end.X) + 1, Math.Max(last.Y, end.Y) + 1);
+                    segment.Inflate(4, 4);
+                    Invalidate(segment);
+                    last = end;
+                }
+                return;
+            }
+            if (!moved)
+            {
+                Size threshold = SystemInformation.DragSize;
+                if (Math.Abs(location.X - start.X) <= Math.Max(1, threshold.Width / 2) &&
+                    Math.Abs(location.Y - start.Y) <= Math.Max(1, threshold.Height / 2))
+                    return;
+                moved = true;
+                toolbar.Hide();
+                InvalidateFrame(Selection);
+            }
+
+            switch (gesture)
+            {
+                case Gesture.Select:
+                    Point end = Clamp(location, ClientRectangle);
+                    SetSelection(Rectangle.FromLTRB(Math.Min(start.X, end.X), Math.Min(start.Y, end.Y),
+                        Math.Max(Math.Min(start.X, end.X) + 1, Math.Max(start.X, end.X)),
+                        Math.Max(Math.Min(start.Y, end.Y) + 1, Math.Max(start.Y, end.Y))));
+                    break;
+                case Gesture.Move:
+                    var box = gestureOrigin;
+                    box.Location = new Point(
+                        Bound(box.X + location.X - start.X, 0, ClientSize.Width - box.Width),
+                        Bound(box.Y + location.Y - start.Y, 0, ClientSize.Height - box.Height));
+                    SetSelection(box);
+                    break;
+                case Gesture.Resize:
+                    SetSelection(ResizeSelection(location));
+                    break;
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs args)
+        {
+            base.OnMouseUp(args);
+            if (args.Button != MouseButtons.Left || gesture == Gesture.None)
+                return;
+            MovePointer(args.Location);
+            bool confirm = doubleClick && !moved;
+            if (stroke != null)
+            {
+                annotations.Add(stroke);
+                stroke = null;
+            }
+            gesture = Gesture.None;
+            moved = false;
+            selected = true;
+            Capture = false;
+            if (confirm)
+                Confirm(false);
+            else
+            {
+                InvalidateFrame(Selection);
+                ShowToolbar();
+                UpdateCursor(args.Location);
+            }
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs args)
+        {
+            base.OnMouseCaptureChanged(args);
+            if (Capture || gesture == Gesture.None)
+                return;
+            if (stroke != null)
+            {
+                Invalidate(stroke.Bounds);
+                stroke.Dispose();
+                stroke = null;
+            }
+            gesture = Gesture.None;
+            moved = false;
+            SetSelection(gestureOrigin);
+            InvalidateFrame(Selection);
+            if (selected)
+                ShowToolbar();
+        }
+
+        private Rectangle ResizeSelection(Point location)
+        {
+            Rectangle original = gestureOrigin;
+            int dx = location.X - start.X, dy = location.Y - start.Y;
+            int minWidth = Math.Min(original.Width, 2 * FramePadding);
+            int minHeight = Math.Min(original.Height, 2 * FramePadding);
+            return Rectangle.FromLTRB(
+                (edges & Edge.Left) != 0 ? Bound(original.Left + dx, 0, original.Right - minWidth) : original.Left,
+                (edges & Edge.Top) != 0 ? Bound(original.Top + dy, 0, original.Bottom - minHeight) : original.Top,
+                (edges & Edge.Right) != 0 ? Bound(original.Right + dx, original.Left + minWidth, ClientSize.Width) : original.Right,
+                (edges & Edge.Bottom) != 0 ? Bound(original.Bottom + dy, original.Top + minHeight, ClientSize.Height) : original.Bottom);
+        }
+
+        private Edge HitEdges(Point point)
+        {
+            if (!Rectangle.Inflate(Selection, FramePadding, FramePadding).Contains(point))
+                return Edge.None;
+            int left = Math.Abs(point.X - Selection.Left);
+            int right = Math.Abs(point.X - (Selection.Right - 1));
+            int top = Math.Abs(point.Y - Selection.Top);
+            int bottom = Math.Abs(point.Y - (Selection.Bottom - 1));
+            Edge horizontal = Math.Min(left, right) > FramePadding ? Edge.None : left <= right ? Edge.Left : Edge.Right;
+            Edge vertical = Math.Min(top, bottom) > FramePadding ? Edge.None : top <= bottom ? Edge.Top : Edge.Bottom;
+            return horizontal | vertical;
+        }
+
+        private void UpdateCursor(Point point)
+        {
+            Edge edge = selected ? HitEdges(point) : Edge.None;
+            switch (edge)
+            {
+                case Edge.Left: case Edge.Right:
+                    Cursor = Cursors.SizeWE; break;
+                case Edge.Top: case Edge.Bottom:
+                    Cursor = Cursors.SizeNS; break;
+                case Edge.Left | Edge.Top: case Edge.Right | Edge.Bottom:
+                    Cursor = Cursors.SizeNWSE; break;
+                case Edge.Right | Edge.Top: case Edge.Left | Edge.Bottom:
+                    Cursor = Cursors.SizeNESW; break;
+                default:
+                    Cursor = !selected || !Selection.Contains(point) || tool == Tool.Ink
+                        ? Cursors.Cross : tool == Tool.Text ? Cursors.IBeam : Cursors.SizeAll;
+                    break;
+            }
+        }
+
+        private void SetSelection(Rectangle next)
+        {
+            if (next == Selection)
+                return;
+            using (var dirty = new Region(Selection))
+            {
+                dirty.Xor(next);
+                AddFrame(dirty, Selection);
+                AddFrame(dirty, next);
+                Selection = next;
+                Invalidate(dirty);
+            }
+        }
+
+        private void InvalidateFrame(Rectangle selection)
+        {
+            using (var dirty = new Region(Rectangle.Empty))
+            {
+                AddFrame(dirty, selection);
+                Invalidate(dirty);
+            }
+        }
+
+        private void AddFrame(Region dirty, Rectangle area)
+        {
+            int padding = FramePadding;
+            dirty.Union(Rectangle.FromLTRB(area.Left - padding, area.Top - padding, area.Right + padding, area.Top + padding));
+            dirty.Union(Rectangle.FromLTRB(area.Left - padding, area.Bottom - padding, area.Right + padding, area.Bottom + padding));
+            dirty.Union(Rectangle.FromLTRB(area.Left - padding, area.Top, area.Left + padding, area.Bottom));
+            dirty.Union(Rectangle.FromLTRB(area.Right - padding, area.Top, area.Right + padding, area.Bottom));
+            dirty.Union(Badge(area));
+        }
+
+        private Rectangle Badge(Rectangle area)
+        {
+            const int width = 124, height = 24;
+            int left = Bound(area.Left, 0, ClientSize.Width - width);
+            int top = area.Top >= height + Gap ? area.Top - height - Gap : area.Top + Gap;
+            return new Rectangle(left, top, width, height);
+        }
+
+        private static IEnumerable<Point> HandleAnchors(Rectangle area)
+        {
+            int l = area.Left, r = area.Right - 1, t = area.Top, b = area.Bottom - 1;
+            int x = l + area.Width / 2, y = t + area.Height / 2;
+            return new[] { new Point(l,t), new Point(x,t), new Point(r,t), new Point(l,y),
+                new Point(r,y), new Point(l,b), new Point(x,b), new Point(r,b) };
+        }
+
+        private static Rectangle HandleRectangle(Rectangle selection, Point anchor)
+        {
+            int width = Math.Min(HandleSize, selection.Width);
+            int height = Math.Min(HandleSize, selection.Height);
+            return new Rectangle(
+                Bound(anchor.X - width / 2, selection.Left, selection.Right - width),
+                Bound(anchor.Y - height / 2, selection.Top, selection.Bottom - height),
+                width, height);
+        }
+
+        private void ShowToolbar()
+        {
+            Rectangle display = Screen.FromPoint(new Point(desktop.Left + Selection.Right - 1,
+                desktop.Top + Selection.Bottom - 1)).Bounds;
+            display.Offset(-desktop.Left, -desktop.Top);
+            toolbar.PerformLayout();
+            Size size = toolbar.GetPreferredSize(Size.Empty);
+            int x = Bound(Selection.Right - size.Width, display.Left + Gap, display.Right - size.Width - Gap);
+            int y = Selection.Bottom + Gap;
+            if (y + size.Height > display.Bottom - Gap)
+                y = Selection.Top - size.Height - Gap;
+            if (y < display.Top + Gap)
+                y = display.Bottom - size.Height - Gap;
+            toolbar.Location = new Point(x, y);
+            toolbar.Visible = true;
+            undoButton.Enabled = annotations.Count != 0;
+        }
+
+        private void SelectTool(Tool next)
+        {
+            FinishText(true);
+            tool = tool == next ? Tool.Selection : next;
+            inkButton.BackColor = tool == Tool.Ink ? Accent : PanelColor;
+            textButton.BackColor = tool == Tool.Text ? Accent : PanelColor;
+            UpdateCursor(PointToClient(Cursor.Position));
+        }
+
+        private void StartText(Point point)
+        {
+            int width = Math.Min(248, Selection.Width);
+            int x = Bound(point.X, Selection.Left, Selection.Right - width);
+            var input = new TextBox
+            {
+                Font = markFont, MaxLength = 160, Width = width, BackColor = PanelColor, ForeColor = PanelInk,
+                AccessibleName = "截图文字",
+            };
+            int y = Bound(point.Y, Selection.Top, Math.Max(Selection.Top, Selection.Bottom - input.PreferredHeight));
+            textBounds = Rectangle.FromLTRB(x, y, Selection.Right, Selection.Bottom);
+            input.Location = new Point(x, y);
+            textInput = input;
+            Controls.Add(input);
+            input.BringToFront();
+            input.Focus();
+        }
+
+        private void FinishText(bool keep)
+        {
+            if (textInput == null)
+                return;
+            TextBox input = textInput;
+            textInput = null;
+            string value = input.Text.Trim();
+            if (keep && value.Length != 0)
+            {
+                annotations.Add(new Annotation(value, textBounds));
+                Invalidate(textBounds);
+            }
+            Controls.Remove(input);
+            input.Dispose();
+            undoButton.Enabled = annotations.Count != 0;
+        }
+
+        private void Undo()
+        {
+            FinishText(true);
+            if (annotations.Count == 0)
+                return;
+            Annotation annotation = annotations[annotations.Count - 1];
+            annotations.RemoveAt(annotations.Count - 1);
+            Invalidate(annotation.Bounds);
+            annotation.Dispose();
+            undoButton.Enabled = annotations.Count != 0;
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+        {
+            if (keyData == Keys.Enter)
+            {
+                if (textInput != null)
+                    FinishText(true);
+                else
+                    Confirm(false);
+                return true;
+            }
+            if (keyData == Keys.Escape)
+            {
+                if (textInput != null)
+                    FinishText(false);
+                else
+                    DialogResult = DialogResult.Cancel;
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Z) && textInput == null)
+            {
+                Undo();
+                return true;
+            }
+            return base.ProcessCmdKey(ref message, keyData);
+        }
+
+        private void Confirm(bool pin)
+        {
+            if (!selected || gesture != Gesture.None)
+                return;
+            FinishText(true);
+            Pin = pin;
+            DialogResult = DialogResult.OK;
+        }
+
+        private static int Bound(int value, int min, int max)
+        {
+            return Math.Max(min, Math.Min(value, max));
+        }
+
+        private static Point Clamp(Point point, Rectangle area)
+        {
+            return new Point(Bound(point.X, area.Left, area.Right - 1),
+                Bound(point.Y, area.Top, area.Bottom - 1));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (stroke != null)
+                    stroke.Dispose();
+                foreach (Annotation annotation in annotations)
+                    annotation.Dispose();
+                clearSurface.Dispose();
+                shadedSurface.Dispose();
+                badgeFont.Dispose();
+                markFont.Dispose();
+                framePen.Dispose();
+                handleBrush.Dispose();
+                badgeBrush.Dispose();
+                inkPen.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private sealed class Annotation : IDisposable
+        {
+            private readonly GraphicsPath path;
+            private readonly Point point;
+            private readonly string text;
+            private readonly Rectangle textArea;
+
+            public Annotation(Point point)
+            {
+                this.point = point;
+                path = new GraphicsPath();
+            }
+
+            public Annotation(string text, Rectangle area)
+            {
+                this.text = text;
+                textArea = area;
+            }
+
+            public Rectangle Bounds
+            {
+                get
+                {
+                    if (text != null)
+                        return textArea;
+                    var area = path.PointCount == 0 ? new Rectangle(point, new Size(1, 1)) : Rectangle.Ceiling(path.GetBounds());
+                    area.Inflate(4, 4);
+                    return area;
+                }
+            }
+
+            public void Append(Point from, Point to)
+            {
+                path.AddLine(from, to);
+            }
+
+            public void Paint(Graphics graphics, Pen pen, Font font)
+            {
+                if (text != null)
+                {
+                    using (var background = new SolidBrush(Color.FromArgb(218, 25, 46, 37)))
+                    {
+                        SizeF size = graphics.MeasureString(text, font, textArea.Size);
+                        var label = new RectangleF(textArea.X, textArea.Y, Math.Min(textArea.Width, size.Width),
+                            Math.Min(textArea.Height, size.Height));
+                        graphics.FillRectangle(background, label);
+                        graphics.DrawString(text, font, Brushes.White, textArea);
+                    }
+                }
+                else if (path.PointCount == 0)
+                {
+                    using (var brush = new SolidBrush(pen.Color))
+                        graphics.FillEllipse(brush, point.X - 2, point.Y - 2, 4, 4);
+                }
+                else
+                    graphics.DrawPath(pen, path);
+            }
+
+            public void Dispose()
+            {
+                if (path != null)
+                    path.Dispose();
+            }
+        }
+    }
+
+    internal sealed class PreviewSurface : IDisposable
+    {
+        private readonly IntPtr context;
+        private readonly IntPtr bitmap;
+        private readonly IntPtr previous;
+
+        public PreviewSurface(Bitmap image)
+        {
+            context = CreateCompatibleDC(IntPtr.Zero);
+            if (context == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            try
+            {
+                bitmap = image.GetHbitmap();
+                previous = SelectObject(context, bitmap);
+                if (previous == IntPtr.Zero || previous == new IntPtr(-1))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            catch
+            {
+                if (bitmap != IntPtr.Zero)
+                    DeleteObject(bitmap);
+                DeleteDC(context);
+                throw;
+            }
+        }
+
+        public void Copy(IntPtr target, Rectangle bounds)
+        {
+            if (bounds.Width > 0 && bounds.Height > 0 &&
+                !BitBlt(target, bounds.X, bounds.Y, bounds.Width, bounds.Height,
+                    context, bounds.X, bounds.Y, 0x00CC0020)) // SRCCOPY
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        public void Dispose()
+        {
+            SelectObject(context, previous);
+            DeleteObject(bitmap);
+            DeleteDC(context);
+        }
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern IntPtr CreateCompatibleDC(IntPtr source);
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern IntPtr SelectObject(IntPtr context, IntPtr value);
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr value);
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteDC(IntPtr context);
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern bool BitBlt(IntPtr destination, int x, int y, int width, int height,
+            IntPtr source, int sourceX, int sourceY, uint rasterOperation);
+    }
+
+    internal sealed class PinnedScreenshot : Form
+    {
+        private readonly Bitmap image;
+
+        public PinnedScreenshot(Bitmap image, Point position)
+        {
+            this.image = image;
+            Rectangle area = Screen.FromPoint(position).WorkingArea;
+            Text = "Focus Time 置顶截图";
+            FormBorderStyle = FormBorderStyle.SizableToolWindow;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = true;
+            var scale = Math.Min(1.0, Math.Min((area.Width - 32.0) / image.Width, (area.Height - 64.0) / image.Height));
+            ClientSize = new Size(Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)));
+            Location = new Point(Math.Max(area.Left, Math.Min(position.X, area.Right - Width)),
+                Math.Max(area.Top, Math.Min(position.Y, area.Bottom - Height)));
+            Controls.Add(new PictureBox { Dock = DockStyle.Fill, Image = image, SizeMode = PictureBoxSizeMode.Zoom });
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+        {
+            if (keyData != Keys.Escape)
+                return base.ProcessCmdKey(ref message, keyData);
+            Close();
+            return true;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+                image.Dispose();
+        }
+    }
+}

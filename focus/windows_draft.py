@@ -34,7 +34,8 @@ def parse_hotkey(value):
 _DESKTOP_COMMAND = """
 $ErrorActionPreference = 'Stop'
 try {
-    Add-Type -LiteralPath $env:FOCUS_TIME_DRAFT_SOURCE -ReferencedAssemblies @(
+    $selectionSource = Join-Path (Split-Path -Parent $env:FOCUS_TIME_DRAFT_SOURCE) 'windows_selection.cs'
+    Add-Type -LiteralPath @($env:FOCUS_TIME_DRAFT_SOURCE, $selectionSource) -ReferencedAssemblies @(
         'System.dll', 'System.Core.dll', 'System.Drawing.dll',
         'System.Windows.Forms.dll', 'System.Web.Extensions.dll'
     )
