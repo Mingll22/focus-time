@@ -40,6 +40,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText, i
   const list = get('list');
   const scroll = get('scroll');
   const note = get('note');
+  const preview = get('preview');
+  const previewIssue = get('preview-issue');
   const edits = new Map();
   const picked = new Set();
   const saving = new Map();
@@ -168,13 +170,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText, i
     const item = active === newNode ? blank : records.get(active);
     get('detail-content').hidden = !item;
     if (!item) return;
+    get('detail').classList.toggle('is-writing', !item.url);
 
-    const shown = get('preview');
-    if (shown.getAttribute('src') !== item.url) {
-      if (item.url) shown.src = item.url;
-      else shown.removeAttribute('src');
+    if (preview.getAttribute('src') !== item.url) {
+      preview.hidden = previewIssue.hidden = true;
+      if (item.url) preview.src = item.url;
+      else preview.removeAttribute('src');
     }
-    shown.alt = '截图';
     const timestamp = get('detail-time');
     if (active === newNode) {
       timestamp.removeAttribute('datetime');
@@ -185,13 +187,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText, i
     }
     const value = edits.get(active) ?? item.note;
     if (note.value !== value) note.value = value;
-    note.placeholder = item.url ? '添加备注' : '记下想法';
+    note.placeholder = item.url ? '添加备注…' : '写下想法…';
     note.disabled = deleting === active;
     const state = get('note-status');
     const failed = noteErrors.has(active);
     state.classList.toggle('error', failed);
     state.textContent = failed ? '保存失败，重新编辑可重试' :
-      saving.has(active) || active === newNode && composer.pending ? '正在保存…' : '';
+      saving.has(active) || active === newNode && composer.pending ? '正在保存…' :
+      item.note.trim() && !edits.has(active) ? '已保存' : '';
   }
 
   function paint() {
@@ -407,19 +410,36 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText, i
     }
   }
 
-  get('create').addEventListener('click', () => {
-    active = newNode;
+  function selectRecord(id) {
+    active = id;
     paint();
     get('detail-content').querySelector('.screenshot-detail-scroll').scrollTop = 0;
+  }
+  get('create').addEventListener('click', () => {
+    selectRecord(newNode);
     note.focus({preventScroll:true});
   });
 
   list.addEventListener('click', event => {
     const row = event.target.closest('[data-node]');
     if (!row) return;
-    active = row.dataset.node;
-    paint();
-    get('detail-content').querySelector('.screenshot-detail-scroll').scrollTop = 0;
+    selectRecord(row.dataset.node);
+  });
+  get('create').closest('.screenshot-history').addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const keys = ['ArrowUp', 'ArrowDown', 'Home', 'End'];
+    const row = event.target.closest('.screenshot-record');
+    if (!row || !keys.includes(event.key)) return;
+    const ids = [newNode, ...ordered().map(item => item.id)];
+    const index = ids.indexOf(row.dataset.node ?? newNode);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 :
+      Math.max(0, Math.min(ids.length - 1, index + (event.key === 'ArrowUp' ? -1 : 1)));
+    event.preventDefault();
+    if (index === next) return;
+    const id = ids[next];
+    selectRecord(id);
+    const target = id === newNode ? get('create') : list.querySelector(`[data-node="${id}"]`);
+    target?.focus();
   });
   list.addEventListener('change', event => {
     const checkbox = event.target;
@@ -503,6 +523,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText, i
   }
   get('refresh').addEventListener('click', () => void loadPage());
   get('more').addEventListener('click', () => void loadPage(true));
+  preview.addEventListener('load', () => { preview.hidden = false; });
+  preview.addEventListener('error', () => { previewIssue.hidden = !preview.hasAttribute('src'); });
   get('attach').addEventListener('click', () => {
     attachment = active === newNode ? composer : active;
     get('files').click();

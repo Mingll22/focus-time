@@ -248,7 +248,7 @@ function screenshotLayout(){return `
         <ul>
           <li class="screenshot-row" id="screenshot-composer-row">
             <button type="button" id="screenshot-create" class="screenshot-record">
-              <span class="screenshot-text-thumb screenshot-create-thumb" aria-hidden="true">${icon('plus')}</span>
+              ${icon('plus')}
               <strong>新建</strong>
             </button>
           </li>
@@ -268,7 +268,6 @@ function screenshotLayout(){return `
         <div class="screenshot-bar">
           <h2><time id="screenshot-detail-time"></time></h2>
           <div class="screenshot-actions">
-            ${screenshotButton('attach','添加图片','image','hidden')}
             ${screenshotButton('copy','复制图文','copy','disabled')}
             ${screenshotButton('delete','删除记录','trash')}
             ${screenshotButton('expand','放大截图','expand','aria-haspopup="dialog"')}
@@ -277,14 +276,16 @@ function screenshotLayout(){return `
         </div>
         <div class="screenshot-scroll screenshot-detail-scroll">
           <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
-            <img id="screenshot-preview" alt="">
+            <img id="screenshot-preview" alt="截图" hidden>
+            <span id="screenshot-preview-issue" class="subtle" hidden>图片无法读取</span>
           </button>
           <div class="screenshot-note-field">
-            <div class="screenshot-note-label">
-              <label for="screenshot-note">备注</label>
+            <label class="screenshot-note-label" for="screenshot-note">备注</label>
+            <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加备注"></textarea>
+            <div class="screenshot-note-footer">
+              ${button('screenshot-attach','添加图片','image','quiet','id="screenshot-attach" hidden')}
               <span id="screenshot-note-status" class="subtle" role="status"></span>
             </div>
-            <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加备注"></textarea>
           </div>
         </div>
       </div>
