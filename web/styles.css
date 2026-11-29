@@ -286,3 +286,8 @@
 .draft-recent-list .button{width:100%;white-space:normal;justify-content:flex-start;text-align:left;overflow-wrap:anywhere}
 .draft-recent-list img{width:44px;height:32px;object-fit:contain;flex:none}
 @media(max-width:700px){.draft-editor{padding:12px}.draft-actions .button{padding-inline:9px}}
+
+.hotkey-input{width:min(100%,280px);height:40px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--input)}
+#hotkey-form .setting-row{border-top:0;padding-top:4px}
+#hotkey-feedback{display:block;min-height:1.6em;margin-top:4px}
+.save-feedback.error{color:var(--red)}

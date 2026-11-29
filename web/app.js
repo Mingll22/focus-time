@@ -158,6 +158,22 @@ function settingsLayout(){
           <p id="settings-feedback" class="save-feedback" aria-live="polite"></p>
         </form>
       </section>
+      <section class="panel">
+        ${panelHead('截图',`<button class="button" type="submit" form="hotkey-form" disabled>${icon('save')}保存快捷键</button>`)}
+        <form id="hotkey-form">
+          <div class="setting-row">
+            <div>
+              <h3><label for="screenshot-hotkey">截图快捷键</label></h3>
+              <p id="hotkey-current" class="section-description">正在读取快捷键…</p>
+            </div>
+            <div>
+              <input id="screenshot-hotkey" class="hotkey-input" maxlength="48" placeholder="Ctrl+Alt+S"
+                aria-describedby="hotkey-current hotkey-feedback" spellcheck="false" autocomplete="off" required disabled>
+            </div>
+          </div>
+          <p id="hotkey-feedback" class="save-feedback" role="status"></p>
+        </form>
+      </section>
       <section class="panel export-card">
         ${panelHead('数据导出',button('export','导出 CSV','download','soft'))}
         <div class="setting-row export-row">
@@ -200,7 +216,7 @@ function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
 function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
   <section class="panel behavior-summary">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
-let draftNodes;
+let draftNodes, updateDraftNative;
 function draftLayout(){return `
   ${pageHeading('草稿')}
   <section class="panel draft-panel" aria-label="图文草稿">
@@ -234,12 +250,15 @@ function renderShell(){
     if(!draftNodes){
       main.innerHTML=draftLayout();
       draftNodes=[...main.childNodes];
-      mountDraft($('.draft-panel'),{request,notify,escapeHTML});
+      updateDraftNative=mountDraft($('.draft-panel'),{request,notify,escapeHTML});
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...draftNodes);
     }
   }else{
     main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
+    if(model.view==='settings'){
+      mountHotkeySettings($('#hotkey-form'),{request,onUpdate:status=>updateDraftNative?.(status)});
+    }
   }
   main.dataset.view=model.view;
   $('#updated-at').hidden=model.view==='draft';

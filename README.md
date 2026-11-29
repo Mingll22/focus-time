@@ -52,7 +52,7 @@ python -m focus.server
 
 ## Windows 截图与图文草稿
 
-在运行 Focus Time 的 Windows 登录会话中按 `Ctrl+Alt+Shift+S`。拖动框选后按 Enter 或在选区内双击确认，按 Esc 取消。确认会保存 PNG 并复制到 Windows 剪贴板。截图不依赖网页打开。注册失败、保存失败或剪贴板失败时，Windows 会显示实际结果。
+在运行 Focus Time 的 Windows 登录会话中按截图快捷键，默认为 `Ctrl+Alt+Shift+S`。通过「设置 → 截图」可输入新的组合键并保存，成功后立即生效并在重启后恢复。支持 Ctrl 或 Alt，可搭配 Shift，主键可用字母、数字或 F1–F24（F12 为系统保留键）。如果组合键被占用，保存会提示失败并保留原快捷键。拖动框选后按 Enter 或在选区内双击确认，按 Esc 取消。确认会保存 PNG 并复制到 Windows 剪贴板。截图不依赖网页打开。注册失败、保存失败或剪贴板失败时，Windows 会显示实际结果。
 
 打开顶部「草稿」。可在任意光标位置写备注、粘贴截图或本地图片路径，也可点击「导入图片」选择一个或多个文件。路径支持 Windows 盘符路径、本地 `file:///` URI 和可从当前 WSL 访问的绝对路径。粘贴文字时，每行完整的图片路径会尝试导入，失败会保留原文并提示原因。最近的 24 张热键截图可从「最近截图」插入。支持 PNG、JPEG、GIF 和 BMP，单张上限 24 MiB。
 
@@ -60,7 +60,7 @@ python -m focus.server
 
 WSL Codex CLI 可将单独粘贴的可访问图片路径识别为附件。混合草稿一次粘贴到原版 CLI 时保留备注和路径，图片路径可分别粘贴为附件。Windows `file:///F:/…` 可用于导入，给 WSL CLI 的路径使用实际 WSL 挂载。仅 Linux 预览的网页复制可提供 HTML 和文本，原生热键与 Windows 图像、文件剪贴板由 Windows 服务提供。
 
-附件在写入草稿引用前已另存到项目本机数据目录。默认保存在 `data/focus.sqlite3.draft/images/`，图文顺序及图片元数据保存在同级 `draft.sqlite3`。指定 `--data` 时使用相应主数据库所在目录和完整文件名。原文件移动或删除后，草稿仍读取受管副本。移除草稿中的图片只移除引用，受管文件保留，以维持已复制的路径和最近截图的可用性。随本机备份一并保存该草稿目录。
+附件在写入草稿引用前已另存到项目本机数据目录。默认保存在 `data/focus.sqlite3.draft/images/`，图文顺序及图片元数据保存在同级 `draft.sqlite3`，截图快捷键偏好保存在 `screenshot-hotkey.txt`。指定 `--data` 时使用相应主数据库所在目录和完整文件名。原文件移动或删除后，草稿仍读取受管副本。移除草稿中的图片只移除引用，受管文件保留，以维持已复制的路径和最近截图的可用性。随本机备份一并保存该草稿目录。
 
 ## WSL 开发与 Windows 验收
 
@@ -164,6 +164,7 @@ python -m focus.manage replay --idle-minutes 10 --output .\data\replayed-10min.s
 | `GET /api/draft` / `POST /api/draft` | 读取图文顺序与原生状态，按修订号保存文本和附件引用 |
 | `POST /api/draft/import` | 接收 `{"path":"…"}` 或原始图片字节，可在查询中提供 `name` |
 | `GET /api/draft/images/<id>` / `GET /api/draft/screenshots` | 读取受管图片或最近的热键截图 |
+| `GET /api/draft/hotkey` / `POST /api/draft/hotkey` | 查询截图快捷键状态，或提交 `{"hotkey":"Ctrl+Alt+S"}` 即时重新注册 |
 | `POST /api/draft/copy` | 将有序的文本和附件写入当前 Windows 会话的剪贴板 |
 | `POST /api/stop` | `{}`；落盘后退出后台服务 |
 
