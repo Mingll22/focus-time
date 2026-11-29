@@ -149,7 +149,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
       const time = escapeHTML(timeText(item.created_at));
       const summary = item.note.split(/\r?\n/).find(line => line.trim())?.trim() || '';
       const thumb = item.url
-        ? `<img src="${escapeHTML(item.url)}" alt="" loading="lazy">`
+        ? `<span class="screenshot-thumbnail"><img src="${escapeHTML(item.url)}" alt="" loading="lazy"></span>
+          ${summary ? `<span class="screenshot-caption">${escapeHTML(summary)}</span>` : ''}`
         : `<span class="screenshot-text-preview">${escapeHTML(item.note)}</span>`;
       markup += `<li class="screenshot-row${item.url?'':' is-text'}${item.id===active?' active':''}">
         <label class="screenshot-pick">
@@ -157,11 +158,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) 
             aria-label="勾选 ${time} ${escapeHTML(summary.slice(0,70))}" ${picked.has(item.id)?'checked':''}>
         </label>
         <button type="button" class="screenshot-record" data-node="${id}" data-focus="node-${id}"
+          aria-label="${item.url?'截图':'文字记录'} ${time} ${escapeHTML(summary.slice(0,70))}"
           ${item.id===active?'aria-current="true"':''}>
-          <span class="screenshot-row-text">
-            <time datetime="${new Date(item.created_at*1000).toISOString()}">${time}</time>
-            ${item.url ? `<span>${escapeHTML(summary)}</span>` : ''}
-          </span>
           ${thumb}
         </button>
       </li>`;
