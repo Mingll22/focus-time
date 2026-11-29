@@ -1,12 +1,12 @@
 'use strict';
 
 const screenshotTools = [
-  ['brush', '画笔'], ['rectangle', '矩形'], ['ellipse', '椭圆'], ['arrow', '箭头'], ['text', '文字'],
+  ['brush', '画笔'], ['rectangle', '矩形'], ['ellipse', '椭圆'], ['line', '直线'], ['arrow', '箭头'], ['text', '文字'],
 ];
 const screenshotGlyphs = {
   brush:'M2 14 3 10 11 2 14 5 6 13ZM9 4l3 3',
   rectangle:'M1.5 3h13v10h-13z', ellipse:'M1.5 8a6.5 5 0 1 0 13 0 6.5 5 0 1 0-13 0',
-  arrow:'M2 14 14 2M8 2h6v6', text:'M2 3h12M8 3v11',
+  line:'M2 8h12', arrow:'M2 14 14 2M8 2h6v6', text:'M2 3h12M8 3v11',
   undo:'M5 3 1 7l4 4M2 7C7 7 14 5 14 12.5',
   close:'m2.5 2.5 11 11m0-11-11 11', save:'m2 8 4 4 8-8',
 };
@@ -15,6 +15,16 @@ const screenshotColors = [
   ['蓝色', '#357bdf'], ['白色', '#ffffff'], ['黑色', '#242a27'],
 ];
 const screenshotWeights = [['细', 2], ['中', 3.5], ['粗', 6]];
+const screenshotLineSnapRatio = 0.099;
+
+function snapScreenshotLine(start, end) {
+  const dx = Math.abs(end.x - start.x);
+  const dy = Math.abs(end.y - start.y);
+  // Snap within about 5.7 degrees of either axis.
+  if (dy <= dx * screenshotLineSnapRatio) return {x:end.x, y:start.y};
+  if (dx <= dy * screenshotLineSnapRatio) return {x:start.x, y:end.y};
+  return end;
+}
 
 function drawScreenshotMark(context, mark) {
   const [start, end] = mark.points;
@@ -59,14 +69,17 @@ function drawScreenshotMark(context, mark) {
   context.stroke();
 }
 
-function mountScreenshotViewer(dialog, {onSave}) {
+function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   const icon = name => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${screenshotGlyphs[name]}"/></svg>`;
   const control = (action, title, body, attrs = '', kind = '') =>
     `<button type="button" class="icon-button ${kind}" data-viewer="${action}" aria-label="${title}" title="${title}" ${attrs}>${body}</button>`;
   dialog.innerHTML = `
     <div class="screenshot-viewer-head">
       <span data-viewer="name"></span>
-      ${control('dismiss','关闭',icon('close'))}
+      <div class="screenshot-actions">
+        ${control('close','关闭',icon('close'))}
+        ${control('save','保存涂鸦',icon('save'),'disabled hidden','editor-confirm')}
+      </div>
     </div>
     <div class="screenshot-editor-stage">
       <div class="screenshot-image-stack">
@@ -82,9 +95,6 @@ function mountScreenshotViewer(dialog, {onSave}) {
           control(tool,title,icon(tool),'aria-pressed="false" aria-expanded="false" aria-controls="editor-options"')).join('')}
         <span class="editor-divider" aria-hidden="true"></span>
         ${control('undo','撤销标注',icon('undo'),'disabled')}
-        <span class="editor-divider" aria-hidden="true"></span>
-        ${control('close','取消涂鸦',icon('close'),'','editor-cancel')}
-        ${control('save','保存涂鸦',icon('save'),'disabled','editor-confirm')}
       </div>
       <div class="screenshot-editor-options-slot">
         <div class="screenshot-editor-options" id="editor-options" aria-label="标注颜色与粗细" role="group" hidden>
@@ -216,7 +226,8 @@ function mountScreenshotViewer(dialog, {onSave}) {
       const samples = event.getCoalescedEvents?.() || [];
       for (const sample of samples.length ? samples : [event]) stroke.points.push(point(sample));
     } else {
-      stroke.points[1] = point(event);
+      const end = point(event);
+      stroke.points[1] = stroke.tool === 'line' ? snapScreenshotLine(stroke.points[0], end) : end;
     }
     redraw();
   }
@@ -252,8 +263,9 @@ function mountScreenshotViewer(dialog, {onSave}) {
   });
 
   function close() {
-    if (busy || (hasChanges() && !window.confirm('放弃这次涂鸦？'))) return;
-    dialog.close();
+    if (busy) return;
+    if (hasChanges()) confirmAction('放弃这次涂鸦？', '放弃', () => dialog.close());
+    else dialog.close();
   }
   function undo() {
     if (busy) return;
@@ -294,7 +306,7 @@ function mountScreenshotViewer(dialog, {onSave}) {
     const action = event.target.closest('button[data-viewer]')?.dataset.viewer;
     if (!action || busy) return;
     if (action === 'save') void save();
-    else if (action === 'close' || action === 'dismiss') close();
+    else if (action === 'close') close();
     else if (action === 'undo') undo();
     else if (action.startsWith('color-')) color = action.slice(6);
     else if (action.startsWith('weight-')) weight = Number(action.slice(7));
@@ -334,9 +346,10 @@ function mountScreenshotViewer(dialog, {onSave}) {
     image.hidden = annotate && /\.gif$/i.test(record.path);
     base.hidden = !image.hidden;
     get('name').textContent = label;
-    get('dismiss').hidden = annotate;
+    get('save').hidden = !annotate;
     toolbar.hidden = canvas.hidden = !annotate;
-    input.hidden = options.hidden = true;
+    input.hidden = true;
+    options.hidden = !annotate;
     paintTools();
     dialog.setAttribute('aria-label', annotate ? '截图涂鸦' : '查看截图');
     dialog.showModal();
@@ -352,3 +365,5 @@ function mountScreenshotViewer(dialog, {onSave}) {
   }
   return {open, hasChanges};
 }
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {snapScreenshotLine};
