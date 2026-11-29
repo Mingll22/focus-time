@@ -34,8 +34,13 @@ def parse_hotkey(value):
 _DESKTOP_COMMAND = """
 $ErrorActionPreference = 'Stop'
 try {
-    $selectionSource = Join-Path (Split-Path -Parent $env:FOCUS_TIME_DRAFT_SOURCE) 'windows_selection.cs'
-    Add-Type -LiteralPath @($env:FOCUS_TIME_DRAFT_SOURCE, $selectionSource) -ReferencedAssemblies @(
+    $sourceDirectory = Split-Path -Parent $env:FOCUS_TIME_DRAFT_SOURCE
+    $sources = @(
+        $env:FOCUS_TIME_DRAFT_SOURCE
+        (Join-Path $sourceDirectory 'windows_selection.cs')
+        (Join-Path $sourceDirectory 'windows_capture_toolbar.cs')
+    )
+    Add-Type -LiteralPath $sources -ReferencedAssemblies @(
         'System.dll', 'System.Core.dll', 'System.Drawing.dll',
         'System.Windows.Forms.dll', 'System.Web.Extensions.dll'
     )
@@ -190,7 +195,8 @@ class WindowsDrafts:
 
     def _finish_screenshot(self, event):
         try:
-            image = self.add_screenshot(base64.b64decode(event["png"], validate=True))
+            png = base64.b64decode(event["png"], validate=True)
+            image = self.add_screenshot(png, note=event.get("note", ""))
         except Exception as exc:
             logging.exception("截图保存失败")
             reason = str(exc) if isinstance(exc, ValueError) else "请查看本机服务日志"

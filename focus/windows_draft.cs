@@ -247,7 +247,12 @@ namespace FocusTimeDraft
                     }
                     using (Bitmap cropped = selection.RenderSelection())
                     {
-                        Send(new { type = "screenshot", png = Convert.ToBase64String(DesktopImage.PngBytes(cropped)) });
+                        Send(new
+                        {
+                            type = "screenshot",
+                            png = Convert.ToBase64String(DesktopImage.PngBytes(cropped)),
+                            note = selection.Note,
+                        });
                         if (selection.Pin)
                         {
                             if (pinned != null)
