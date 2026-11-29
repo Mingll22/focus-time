@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .drafts import MAX_DRAFT_BYTES, MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftConflict, DraftImageMissing, Drafts
+from .drafts import MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing, Drafts
 from .events import InputEvents
 from .native import WindowsActivity
 from .tracker import Tracker, TZ
@@ -174,16 +174,20 @@ class Handler(BaseHTTPRequestHandler):
                 "hotkey_configurable": False,
                 "error": "Windows 桌面剪贴板不可用"}
 
-    def get_draft(self, path):
+    def get_draft(self, path, query):
         drafts = self.draft_store()
         if drafts is None:
             return
-        if path == "/api/draft":
-            self.json({**drafts.read(), "native": self.native_status()})
+        if path == "/api/draft/timeline":
+            params = parse_qs(query, keep_blank_values=True)
+            before = params.get("before", [None])[0]
+            limit = int(params.get("limit", ["30"])[0])
+            self.json({**drafts.timeline(before=before, limit=limit), "native": self.native_status()})
+        elif path == "/api/draft/timeline/legacy-text":
+            self.send_bytes(drafts.legacy_text().encode(), "text/plain; charset=utf-8",
+                            filename="focus-time-legacy-draft.txt", same_origin=True)
         elif path == "/api/draft/hotkey":
             self.json(self.native_status())
-        elif path == "/api/draft/screenshots":
-            self.json({"items": drafts.latest_screenshots()})
         elif path.startswith("/api/draft/images/"):
             data, mime = drafts.read_image(path.removeprefix("/api/draft/images/"))
             self.send_bytes(data, mime, same_origin=True)
@@ -196,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path = urlparse(self.path)
             if path.path == "/api/draft" or path.path.startswith("/api/draft/"):
-                self.get_draft(path.path)
+                self.get_draft(path.path, path.query)
                 return
             query = parse_qs(path.query)
             today = datetime.now(TZ).date().isoformat()
@@ -245,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(tracker.event_page(start, end, table, after, order))
                 else:
                     raise ValueError("view 须为 raw 或 activity")
-            elif path.path in ("/", "/index.html", "/app.js", "/draft.js", "/styles.css", "/favicon.svg"):
+            elif path.path in ("/", "/index.html", "/app.js", "/draft.js", "/screenshot_editor.js", "/styles.css", "/favicon.svg"):
                 file = ROOT / "web" / ("index.html" if path.path == "/" else path.path[1:])
                 if not file.exists():
                     self.json({"message": "采集与统计服务已启动", "status": "/api/status", "report": "/api/report"})
@@ -286,19 +290,37 @@ class Handler(BaseHTTPRequestHandler):
         drafts = self.draft_store()
         if drafts is None:
             return
+        params = parse_qs(query, keep_blank_values=True)
+        node_id = params.get("id", [None])[0]
+        if path == "/api/draft/timeline/image":
+            if content_type != "image/png":
+                self.json({"error": "仅接受 image/png"}, 415)
+                return
+            version = params.get("v", [None])[0]
+            self.json(drafts.replace_image(node_id, self.read_body(MAX_IMAGE_BYTES), expected_version=version))
+            return
         if path == "/api/draft/import" and content_type in UPLOAD_TYPES:
-            name = parse_qs(query).get("name", [""])[0]
-            self.json(drafts.import_bytes(self.read_body(MAX_IMAGE_BYTES), name, content_type))
+            name = params.get("name", [""])[0]
+            self.json(drafts.import_bytes(self.read_body(MAX_IMAGE_BYTES), name, content_type, node_id=node_id))
             return
         if content_type != "application/json":
             message = "仅接受 JSON 或支持的图片类型" if path == "/api/draft/import" else "仅接受 application/json"
             self.json({"error": message}, 415)
             return
-        body = self.read_json(4096 if path == "/api/draft/hotkey" else MAX_DRAFT_BYTES)
+        body_limits = {"/api/draft/hotkey": 4096, "/api/draft/import": 1024 * 1024}
+        body = self.read_json(body_limits.get(path, 32 * 1024))
         if path == "/api/draft/import":
-            self.json(drafts.import_path(body.get("path")))
-        elif path == "/api/draft":
-            self.json({"revision": drafts.save(body.get("revision"), body.get("blocks"))})
+            self.json(drafts.import_path(body.get("path"), node_id=node_id))
+        elif path == "/api/draft/timeline/create":
+            self.json(drafts.create_note(body.get("note", "")))
+        elif path == "/api/draft/timeline/note":
+            self.json(drafts.update_note(body.get("id"), body.get("note")))
+        elif path == "/api/draft/timeline/delete":
+            drafts.delete(body.get("id"))
+            self.json({"deleted": True})
+        elif path == "/api/draft/timeline/export":
+            self.send_bytes(drafts.export_html(body.get("ids")), "text/html; charset=utf-8",
+                            filename="focus-time-screenshots.html", same_origin=True)
         elif path == "/api/draft/hotkey":
             native = self.native_status()
             if not native["hotkey_configurable"]:
@@ -310,18 +332,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": str(exc)}, 503)
             else:
                 self.json(self.native_status())
-        elif path == "/api/draft/copy":
-            native = self.native_status()
-            if not native["available"]:
-                self.json({"error": native.get("error") or "Windows 桌面剪贴板暂不可用"}, 503)
-                return
-            blocks = drafts.resolve_copy(body.get("blocks"))
-            try:
-                self.server.native_drafts.copy(blocks)
-            except (OSError, RuntimeError) as exc:
-                self.json({"error": str(exc)}, 503)
-            else:
-                self.json({"copied": True})
+        elif path == "/api/draft/timeline/copy":
+            with drafts.resolve_copy(body.get("ids")) as blocks:
+                native = self.native_status()
+                if not native["available"]:
+                    self.json({"error": native.get("error") or "Windows 桌面剪贴板暂不可用"}, 503)
+                    return
+                try:
+                    self.server.native_drafts.copy(blocks)
+                except (OSError, RuntimeError) as exc:
+                    self.json({"error": str(exc)}, 503)
+                    return
+            self.json({"copied": True})
         else:
             self.json({"error": "未找到"}, 404)
 
@@ -352,8 +374,11 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
             else:
                 self.json({"error": "未找到"}, 404)
-        except DraftConflict as exc:
-            self.json({"error": str(exc), "revision": exc.revision}, 409)
+        except DraftDeleteError as exc:
+            logging.warning("删除截图失败", exc_info=True)
+            self.json({"error": str(exc)}, 409)
+        except DraftImageConflict as exc:
+            self.json({"error": str(exc)}, 409)
         except DraftImageMissing as exc:
             self.json({"error": str(exc)}, 404)
         except (ValueError, TypeError) as exc:
