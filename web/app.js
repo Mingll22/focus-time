@@ -276,14 +276,13 @@ function screenshotLayout(){return `
             ${screenshotButton('detach','移除待保存图片','close')}
           </div>
           <div class="screenshot-note-field">
-            <div class="screenshot-note-label">
-              <label for="screenshot-note">备注</label>
-              <div class="screenshot-actions screenshot-note-actions">
-                <span id="screenshot-note-status" class="subtle" role="status"></span>
-                ${button('screenshot-save-edit','保存修改','','soft','id="screenshot-save-edit" hidden disabled')}
-              </div>
+            <label for="screenshot-note" class="sr-only">备注</label>
+            <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加备注"
+              aria-describedby="screenshot-note-status"></textarea>
+            <div class="screenshot-actions screenshot-note-actions">
+              <span id="screenshot-note-status" class="subtle" role="status"></span>
+              ${button('screenshot-save-edit','保存修改','','soft','id="screenshot-save-edit" hidden disabled')}
             </div>
-            <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加备注"></textarea>
           </div>
         </div>
       </div>
