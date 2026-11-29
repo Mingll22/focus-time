@@ -57,7 +57,11 @@ namespace FocusTimeDraft
 
     internal sealed class CaptureToolbar : CapturePanel
     {
-        private const int PaddingX = 5;
+        private const int PaddingX = 6;
+        private const int PaddingY = 6;
+        private const int ButtonWidth = 42;
+        private const int ButtonHeight = 44;
+        private const int SeparatorWidth = 11;
         private readonly List<int> separators = new List<int>();
         private readonly ToolTip help = new ToolTip
         {
@@ -70,7 +74,7 @@ namespace FocusTimeDraft
         public CaptureToolbar()
         {
             AccessibleName = "截图工具栏";
-            Height = 42;
+            Height = ButtonHeight + 2 * PaddingY;
             Visible = false;
             focusDelay.Tick += (sender, args) =>
             {
@@ -84,7 +88,7 @@ namespace FocusTimeDraft
         {
             var button = new IconButton(icon, label, swatch)
             {
-                Location = new Point(nextX, 5),
+                Location = new Point(nextX, PaddingY),
                 TabIndex = Controls.Count,
                 BackColor = BackColor,
             };
@@ -114,8 +118,8 @@ namespace FocusTimeDraft
 
         public void AddSeparator()
         {
-            separators.Add(nextX + 4);
-            nextX += 9;
+            separators.Add(nextX + SeparatorWidth / 2);
+            nextX += SeparatorWidth;
         }
 
         protected override void OnPaint(PaintEventArgs args)
@@ -123,7 +127,7 @@ namespace FocusTimeDraft
             base.OnPaint(args);
             using (var divider = new Pen(Color.FromArgb(222, 231, 224)))
                 foreach (int x in separators)
-                    args.Graphics.DrawLine(divider, x, 11, x, 31);
+                    args.Graphics.DrawLine(divider, x, 14, x, Height - 14);
         }
 
         protected override void Dispose(bool disposing)
@@ -138,6 +142,9 @@ namespace FocusTimeDraft
 
         internal sealed class IconButton : Button
         {
+            private const int IconGridSize = 16;
+            private const int IconSize = 24;
+            private const int SwatchButtonWidth = 26;
             private static readonly Color SelectedColor = Color.FromArgb(228, 242, 233);
             private static readonly Color HoverColor = Color.FromArgb(236, 243, 238);
             private static readonly Color PressedColor = Color.FromArgb(218, 234, 224);
@@ -153,7 +160,7 @@ namespace FocusTimeDraft
                 this.icon = icon;
                 this.swatch = swatch;
                 AccessibleName = label;
-                Size = new Size(icon == CaptureIcon.Swatch ? 22 : 32, 32);
+                Size = new Size(icon == CaptureIcon.Swatch ? SwatchButtonWidth : ButtonWidth, ButtonHeight);
                 FlatStyle = FlatStyle.Flat;
                 TabStop = true;
                 UseVisualStyleBackColor = false;
@@ -223,7 +230,7 @@ namespace FocusTimeDraft
                 else if (hovered)
                     fill = HoverColor;
 
-                using (GraphicsPath body = RoundedRectangle(new Rectangle(1, 1, Width - 3, Height - 3), 7))
+                using (GraphicsPath body = RoundedRectangle(new Rectangle(1, 1, Width - 3, Height - 3), 8))
                 {
                     if (fill != BackColor)
                     {
@@ -237,8 +244,11 @@ namespace FocusTimeDraft
                     }
                 }
 
-                graphics.TranslateTransform((Width - 16) / 2, (Height - 16) / 2);
-                using (var pen = new Pen(foreground, primary ? 2f : 1.65f)
+                graphics.PixelOffsetMode = PixelOffsetMode.Half;
+                graphics.TranslateTransform((Width - IconSize) / 2f, (Height - IconSize) / 2f);
+                float iconScale = (float)IconSize / IconGridSize;
+                graphics.ScaleTransform(iconScale, iconScale);
+                using (var pen = new Pen(foreground, primary ? 2.2f : 1.85f)
                 {
                     StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round,
                 })
@@ -274,7 +284,7 @@ namespace FocusTimeDraft
                         using (var rim = new Pen(Color.FromArgb(161, 174, 166)))
                             graphics.DrawEllipse(rim, 3, 3, 10, 10);
                         if (active)
-                            graphics.DrawEllipse(pen, 0.5f, 0.5f, 15, 15);
+                            graphics.DrawEllipse(pen, 1, 1, 14, 14);
                         break;
                     case CaptureIcon.Undo:
                         graphics.DrawLines(pen, new[] { new Point(5, 3), new Point(1, 7), new Point(5, 11) });
@@ -296,8 +306,8 @@ namespace FocusTimeDraft
                         graphics.DrawLine(pen, 8, 10, 8, 15);
                         break;
                     case CaptureIcon.Cancel:
-                        graphics.DrawLine(pen, 3, 3, 13, 13);
-                        graphics.DrawLine(pen, 13, 3, 3, 13);
+                        graphics.DrawLine(pen, 2.5f, 2.5f, 13.5f, 13.5f);
+                        graphics.DrawLine(pen, 13.5f, 2.5f, 2.5f, 13.5f);
                         break;
                     case CaptureIcon.Confirm:
                         graphics.DrawLines(pen, new[] { new Point(2, 8), new Point(6, 12), new Point(14, 4) });
