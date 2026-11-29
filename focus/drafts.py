@@ -416,27 +416,30 @@ class Drafts:
         }
 
     def create_note(self, note):
-        node_id, created_at, note = uuid.uuid4().hex, time.time(), _note(note)
+        note = _note(note)
+        if not note.strip():
+            raise ValueError("请先输入备注或添加图片")
+        node_id, created_at = uuid.uuid4().hex, time.time()
         with closing(self._connect()) as db, db:
             db.execute("INSERT INTO timeline (id, created_at, note) VALUES (?, ?, ?)", (node_id, created_at, note))
             node = self._get_node(db, node_id)
         return self._metadata(node)
 
-    def _add_image(self, data, name, expected_mime=None, screenshot=False, reuse_upload=False, note="", node_id=None):
+    def _add_image(self, data, name, expected_mime=None, screenshot=False, reuse_upload=False, note=None, node_id=None):
         mime = _image_mime(data)
         if expected_mime and mime != expected_mime:
             raise ValueError("图片内容与声明格式不一致")
         name = re.split(r"[/\\]", name)[-1]
         name = "".join(char for char in name if ord(char) >= 32).strip()[:255]
         if node_id is not None:
-            return self._attach_image(_node_id(node_id), data, name or "图片" + IMAGE_TYPES[mime], mime)
+            return self._attach_image(_node_id(node_id), data, name or "图片" + IMAGE_TYPES[mime], mime, note)
         if reuse_upload:
             existing = self._matching_upload(name, mime, data)
             if existing is not None:
                 return self._metadata(existing)
         image = {
             "id": uuid.uuid4().hex, "name": name or "图片" + IMAGE_TYPES[mime],
-            "mime": mime, "created_at": time.time(), "note": note, "version": ORIGINAL_VERSION,
+            "mime": mime, "created_at": time.time(), "note": note or "", "version": ORIGINAL_VERSION,
         }
         file = self._image_file(image)
         temporary = file.with_suffix(".part")
@@ -455,7 +458,7 @@ class Drafts:
             raise
         return self._metadata(image)
 
-    def _attach_image(self, node_id, data, name, mime):
+    def _attach_image(self, node_id, data, name, mime, note):
         image = {"id": node_id, "mime": mime, "version": ORIGINAL_VERSION}
         with self._media_lock, closing(self._connect()) as db:
             self._retry_version_cleanup(db, node_id)
@@ -476,8 +479,9 @@ class Drafts:
                 _install_image(file, data)
                 with db:
                     updated = db.execute("""
-                        UPDATE timeline SET image_id = id WHERE id = ? AND deleting = 0 AND image_id IS NULL
-                    """, (node_id,))
+                        UPDATE timeline SET image_id = id, note = COALESCE(?, note)
+                        WHERE id = ? AND deleting = 0 AND image_id IS NULL
+                    """, (note, node_id))
                     if not updated.rowcount:
                         raise DraftImageConflict("记录已更新，请刷新后重试")
                     db.execute("DELETE FROM image_versions WHERE node_id = ? AND version = ? AND active = 0",
@@ -492,11 +496,12 @@ class Drafts:
         name = datetime.now().strftime("截图 %Y-%m-%d %H-%M-%S.png")
         return self._add_image(png_bytes, name, expected_mime="image/png", screenshot=True, note=_note(note))
 
-    def import_bytes(self, data, name, content_type, *, node_id=None):
-        return self._add_image(data, name, expected_mime=UPLOAD_TYPES[content_type], reuse_upload=True,
-                               node_id=node_id)
+    def import_bytes(self, data, name, content_type, *, node_id=None, note=None):
+        return self._add_image(data, name, expected_mime=UPLOAD_TYPES[content_type], reuse_upload=note is None,
+                               node_id=node_id, note=_note(note) if note is not None else None)
 
-    def import_path(self, value, *, node_id=None):
+    def import_path(self, value, *, node_id=None, note=None):
+        note = _note(note) if note is not None else None
         source = _source_path(value)
         if source.suffix.lower() not in IMAGE_SUFFIXES:
             raise ValueError("仅支持 PNG、JPEG、GIF 和 BMP 图片路径")
@@ -507,7 +512,7 @@ class Drafts:
             if not resolved.is_file():
                 raise ValueError("图片路径须指向文件")
             managed_name = MANAGED_STEM.fullmatch(resolved.stem)
-            if node_id is None and resolved.parent == self.images and managed_name:
+            if node_id is None and note is None and resolved.parent == self.images and managed_name:
                 with self._media_lock:
                     image = self._lookup_node(managed_name[1])
                     if image is not None and image["mime"] is not None and self._image_file(image) == resolved:
@@ -515,7 +520,7 @@ class Drafts:
             data = _read_local_image(resolved)
         except (OSError, RuntimeError) as exc:
             raise ValueError("找不到本机图片或无法读取") from exc
-        return self._add_image(data, source.name, node_id=node_id)
+        return self._add_image(data, source.name, node_id=node_id, note=note)
 
     def _unallocated_file(self, image):
         file = self._image_file(image)

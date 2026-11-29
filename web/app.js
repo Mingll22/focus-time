@@ -243,11 +243,6 @@ function screenshotLayout(){return `
           ${screenshotButton('export','导出所选','download','disabled hidden')}
         </div>
       </div>
-      <div class="screenshot-create-slot">
-        <button type="button" id="screenshot-create" class="screenshot-create">
-          <span class="screenshot-create-sign">${icon('plus')}</span><span>新建</span>
-        </button>
-      </div>
       <div id="screenshot-scroll" class="screenshot-scroll">
         <div id="screenshot-list-state" class="stale-note" role="status"></div>
         <div id="screenshot-list" class="screenshot-list"></div>
@@ -261,19 +256,25 @@ function screenshotLayout(){return `
       <div id="screenshot-detail-empty">${emptyState('选择一条记录','','camera')}</div>
       <div id="screenshot-detail-content" class="screenshot-detail-content" hidden>
         <div class="screenshot-bar">
-          <h2><time id="screenshot-detail-time"></time></h2>
+          <h2><time id="screenshot-detail-time"></time><span id="screenshot-detail-new" hidden>新建记录</span></h2>
           <div class="screenshot-actions">
             ${screenshotButton('attach','添加图片','image','hidden')}
             ${screenshotButton('copy','复制图文','copy','disabled')}
             ${screenshotButton('delete','删除记录','trash')}
-            ${screenshotButton('expand','放大截图','expand','aria-haspopup="dialog"')}
             ${screenshotButton('annotate','涂鸦','pencil','aria-haspopup="dialog"')}
+            ${screenshotButton('close','关闭详情','close')}
+            ${screenshotButton('save','保存记录','check','disabled')}
           </div>
         </div>
         <div class="screenshot-scroll screenshot-detail-scroll">
           <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
             <img id="screenshot-preview" alt="">
           </button>
+          <img id="screenshot-pending-preview" class="screenshot-preview" alt="待保存图片" hidden>
+          <div id="screenshot-attachment" class="screenshot-attachment" hidden>
+            <span id="screenshot-attachment-name"></span>
+            ${screenshotButton('detach','移除待保存图片','close')}
+          </div>
           <div class="screenshot-note-field">
             <div class="screenshot-note-label">
               <label for="screenshot-note">备注</label>
@@ -297,7 +298,7 @@ function renderShell(){
     if(!screenshotNodes){
       main.innerHTML=screenshotLayout();
       screenshotNodes=[...main.childNodes];
-      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,emptyState,timeText,icon});
+      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,emptyState,timeText,icon,confirmAction});
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...screenshotNodes);
       void screenshotTimeline.refresh();
@@ -740,6 +741,14 @@ function openSegment(){
 document.addEventListener('click',event=>{if(!event.target.closest('.filter-menu'))$$('.filter-menu[open]').forEach(el=>el.open=false);});
 const dialog=$('#dialog');
 function openDialog(title,content,actions=''){dialogReturn=document.activeElement;dialogReturnKey=dialogReturn?.dataset.focus;dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2>${arrow('close-dialog','关闭','close')}</div>${content}${actions}`;if(!dialog.open)dialog.showModal();}
+function confirmAction(title, message, label, onConfirm){
+  openDialog(title, message ? `<p class="dialog-description">${escapeHTML(message)}</p>` : '',
+    `<div class="dialog-actions">${button('close-dialog','取消','','quiet','autofocus')}${button('confirm-action',label)}</div>`);
+  $('[data-action="confirm-action"]',dialog).addEventListener('click',()=>{
+    dialog.close();
+    onConfirm();
+  });
+}
 dialog.addEventListener('close',()=>{
   if(dialog.open)return;
   rangeDraft=null;

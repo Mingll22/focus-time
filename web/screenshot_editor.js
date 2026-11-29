@@ -59,14 +59,17 @@ function drawScreenshotMark(context, mark) {
   context.stroke();
 }
 
-function mountScreenshotViewer(dialog, {onSave}) {
+function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   const icon = name => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${screenshotGlyphs[name]}"/></svg>`;
   const control = (action, title, body, attrs = '', kind = '') =>
     `<button type="button" class="icon-button ${kind}" data-viewer="${action}" aria-label="${title}" title="${title}" ${attrs}>${body}</button>`;
   dialog.innerHTML = `
     <div class="screenshot-viewer-head">
       <span data-viewer="name"></span>
-      ${control('dismiss','关闭',icon('close'))}
+      <div class="screenshot-actions">
+        ${control('close','关闭',icon('close'))}
+        ${control('save','保存涂鸦',icon('save'),'disabled hidden','editor-confirm')}
+      </div>
     </div>
     <div class="screenshot-editor-stage">
       <div class="screenshot-image-stack">
@@ -82,9 +85,6 @@ function mountScreenshotViewer(dialog, {onSave}) {
           control(tool,title,icon(tool),'aria-pressed="false" aria-expanded="false" aria-controls="editor-options"')).join('')}
         <span class="editor-divider" aria-hidden="true"></span>
         ${control('undo','撤销标注',icon('undo'),'disabled')}
-        <span class="editor-divider" aria-hidden="true"></span>
-        ${control('close','取消涂鸦',icon('close'),'','editor-cancel')}
-        ${control('save','保存涂鸦',icon('save'),'disabled','editor-confirm')}
       </div>
       <div class="screenshot-editor-options-slot">
         <div class="screenshot-editor-options" id="editor-options" aria-label="标注颜色与粗细" role="group" hidden>
@@ -252,8 +252,9 @@ function mountScreenshotViewer(dialog, {onSave}) {
   });
 
   function close() {
-    if (busy || (hasChanges() && !window.confirm('放弃这次涂鸦？'))) return;
-    dialog.close();
+    if (busy) return;
+    if (hasChanges()) confirmAction('放弃这次涂鸦？', '', '放弃', () => dialog.close());
+    else dialog.close();
   }
   function undo() {
     if (busy) return;
@@ -294,7 +295,7 @@ function mountScreenshotViewer(dialog, {onSave}) {
     const action = event.target.closest('button[data-viewer]')?.dataset.viewer;
     if (!action || busy) return;
     if (action === 'save') void save();
-    else if (action === 'close' || action === 'dismiss') close();
+    else if (action === 'close') close();
     else if (action === 'undo') undo();
     else if (action.startsWith('color-')) color = action.slice(6);
     else if (action.startsWith('weight-')) weight = Number(action.slice(7));
@@ -334,7 +335,7 @@ function mountScreenshotViewer(dialog, {onSave}) {
     image.hidden = annotate && /\.gif$/i.test(record.path);
     base.hidden = !image.hidden;
     get('name').textContent = label;
-    get('dismiss').hidden = annotate;
+    get('save').hidden = !annotate;
     toolbar.hidden = canvas.hidden = !annotate;
     input.hidden = options.hidden = true;
     paintTools();
