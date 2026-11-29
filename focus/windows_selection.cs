@@ -34,7 +34,7 @@ namespace FocusTimeDraft
         [Flags]
         private enum Edge { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8 }
         private enum Gesture { None, Select, Move, Resize, Annotate }
-        private enum Tool { Selection, Brush, Rectangle, Ellipse, Arrow, Text }
+        private enum Tool { Selection, Brush, Rectangle, Ellipse, Line, Arrow, Text }
         private enum ToolbarPanel { None, Annotation, Note }
 
         private readonly Rectangle desktop;
@@ -126,6 +126,7 @@ namespace FocusTimeDraft
             AddTool(Tool.Brush, CaptureIcon.Brush, "画笔");
             AddTool(Tool.Rectangle, CaptureIcon.Rectangle, "矩形");
             AddTool(Tool.Ellipse, CaptureIcon.Ellipse, "椭圆");
+            AddTool(Tool.Line, CaptureIcon.Line, "直线");
             AddTool(Tool.Arrow, CaptureIcon.Arrow, "箭头");
             AddTool(Tool.Text, CaptureIcon.Text, "文字");
             toolbar.AddSeparator();
@@ -765,6 +766,16 @@ namespace FocusTimeDraft
 
             public Rectangle MoveTo(Point point)
             {
+                if (tool == Tool.Line)
+                {
+                    int dx = Math.Abs(point.X - origin.X);
+                    int dy = Math.Abs(point.Y - origin.Y);
+                    // Snap within about eleven degrees of either axis.
+                    if (dy * 5 <= dx)
+                        point.Y = origin.Y;
+                    else if (dx * 5 <= dy)
+                        point.X = origin.X;
+                }
                 if (point == endpoint)
                     return Rectangle.Empty;
                 if (path != null)
@@ -812,6 +823,7 @@ namespace FocusTimeDraft
                         else
                             graphics.DrawEllipse(pen, shape);
                         break;
+                    case Tool.Line:
                     case Tool.Arrow:
                         if (HasContent)
                             graphics.DrawLine(pen, origin, endpoint);

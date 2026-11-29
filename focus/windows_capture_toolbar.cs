@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 namespace FocusTimeDraft
 {
-    internal enum CaptureIcon { Brush, Rectangle, Ellipse, Arrow, Text, Swatch, StrokeWidth, Undo, Note, Pin, Cancel, Confirm }
+    internal enum CaptureIcon { Brush, Rectangle, Ellipse, Line, Arrow, Text, Swatch, StrokeWidth, Undo, Note, Pin, Cancel, Confirm }
 
     internal class CapturePanel : Panel
     {
@@ -273,6 +273,9 @@ namespace FocusTimeDraft
                         break;
                     case CaptureIcon.Ellipse:
                         graphics.DrawEllipse(pen, 1.5f, 3, 13, 10);
+                        break;
+                    case CaptureIcon.Line:
+                        graphics.DrawLine(pen, 2, 8, 14, 8);
                         break;
                     case CaptureIcon.Arrow:
                         graphics.DrawLine(pen, 2, 14, 14, 2);

@@ -1,12 +1,12 @@
 'use strict';
 
 const screenshotTools = [
-  ['brush', '画笔'], ['rectangle', '矩形'], ['ellipse', '椭圆'], ['arrow', '箭头'], ['text', '文字'],
+  ['brush', '画笔'], ['rectangle', '矩形'], ['ellipse', '椭圆'], ['line', '直线'], ['arrow', '箭头'], ['text', '文字'],
 ];
 const screenshotGlyphs = {
   brush:'M2 14 3 10 11 2 14 5 6 13ZM9 4l3 3',
   rectangle:'M1.5 3h13v10h-13z', ellipse:'M1.5 8a6.5 5 0 1 0 13 0 6.5 5 0 1 0-13 0',
-  arrow:'M2 14 14 2M8 2h6v6', text:'M2 3h12M8 3v11',
+  line:'M2 8h12', arrow:'M2 14 14 2M8 2h6v6', text:'M2 3h12M8 3v11',
   undo:'M5 3 1 7l4 4M2 7C7 7 14 5 14 12.5',
   close:'m2.5 2.5 11 11m0-11-11 11', save:'m2 8 4 4 8-8',
 };
@@ -15,6 +15,15 @@ const screenshotColors = [
   ['蓝色', '#357bdf'], ['白色', '#ffffff'], ['黑色', '#242a27'],
 ];
 const screenshotWeights = [['细', 2], ['中', 3.5], ['粗', 6]];
+
+function snapScreenshotLine(start, end) {
+  const dx = Math.abs(end.x - start.x);
+  const dy = Math.abs(end.y - start.y);
+  // Snap within about eleven degrees of either axis.
+  if (dy <= dx / 5) return {x:end.x, y:start.y};
+  if (dx <= dy / 5) return {x:start.x, y:end.y};
+  return end;
+}
 
 function drawScreenshotMark(context, mark) {
   const [start, end] = mark.points;
@@ -216,7 +225,8 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
       const samples = event.getCoalescedEvents?.() || [];
       for (const sample of samples.length ? samples : [event]) stroke.points.push(point(sample));
     } else {
-      stroke.points[1] = point(event);
+      const end = point(event);
+      stroke.points[1] = stroke.tool === 'line' ? snapScreenshotLine(stroke.points[0], end) : end;
     }
     redraw();
   }
@@ -353,3 +363,5 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   }
   return {open, hasChanges};
 }
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {snapScreenshotLine};

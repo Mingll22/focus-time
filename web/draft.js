@@ -36,6 +36,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const elements = new Map([...root.querySelectorAll('[id^=screenshot-]')].map(element => [element.id, element]));
   const get = id => elements.get('screenshot-' + id);
   const list = get('list');
+  const detail = get('detail');
+  const detailScroll = detail.querySelector('.screenshot-detail-scroll');
+  const mobile = matchMedia('(max-width:760px)');
   const scroll = get('scroll');
   const note = get('note');
   const edits = new Map();
@@ -43,6 +46,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const newNode = 'new';
   let records = new Map();
   let active;
+  let sheetOpen = false;
   let nextBefore = null;
   let loadedExtra = false;
   let pendingPage;
@@ -107,7 +111,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('select').setAttribute('aria-pressed', selecting);
     get('picked').hidden = !showBatch;
     get('copy-batch').hidden = get('export').hidden = !showBatch;
-    get('picked').textContent = '已选 ' + picked.size + ' 条';
+    get('picked').textContent = picked.size + ' 条';
     get('copy-batch').disabled = !picked.size || !native.available || selectionBusy;
     get('export').disabled = !picked.size || selectionBusy;
     const isNew = active === newNode;
@@ -116,15 +120,19 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('copy').hidden = get('delete').hidden = !item;
     get('copy').disabled = !item || !(item.url || item.note.trim()) || !native.available || selectionBusy || writing;
     get('delete').disabled = !item || writing || selectionBusy || importBusy;
-    for (const id of ['annotate', 'preview-open']) {
+    for (const id of ['expand', 'annotate', 'preview-open']) {
       get(id).hidden = !item?.url;
       get(id).disabled = writing;
     }
     get('attach').hidden = !(item || isNew) || Boolean(item?.url || attachment);
     get('attach').disabled = writing || importBusy;
     get('detach').disabled = saving === active;
-    get('close').disabled = saving === active || deleting === active;
-    get('save').disabled = writing || importBusy || !canSave(active);
+    const dirty = canSave(active);
+    get('close').hidden = !isNew && !mobile.matches;
+    get('save').hidden = !isNew;
+    get('close').disabled = saving === active;
+    get('save-edit').hidden = !item || !dirty;
+    get('save-edit').disabled = get('save').disabled = writing || importBusy || !dirty;
     get('refresh').disabled = Boolean(pendingPage);
     get('more').hidden = nextBefore == null;
     get('more').disabled = Boolean(pendingPage);
@@ -132,10 +140,12 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function paintList() {
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+    const currentId = !selecting && (!mobile.matches || sheetOpen) ? active : null;
+    const creating = currentId === newNode;
     let date;
-    let markup = `<ul class="screenshot-new"><li class="screenshot-row is-new${active===newNode?' active':''}">
+    let markup = `<ul class="screenshot-new"><li class="screenshot-row is-new${creating?' active':''}">
       <button type="button" id="screenshot-create" class="screenshot-record" data-node="${newNode}" data-focus="node-new"
-        ${active===newNode?'aria-current="true"':''}>
+        ${selecting?'disabled':creating?'aria-current="true"':''}>
         <span class="screenshot-text-thumb" aria-hidden="true">${icon('plus')}</span>
         <span class="screenshot-row-text"><strong>新建记录</strong></span>
       </button>
@@ -154,7 +164,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         ? `<img src="${escapeHTML(item.url)}" alt="" loading="lazy">`
         : `<span class="screenshot-text-thumb" aria-hidden="true">${icon('file')}</span>`;
       const selected = selecting && picked.has(item.id);
-      const current = !selecting && item.id === active;
+      const current = item.id === currentId;
       const selectionState = selecting ? `aria-pressed="${selected}"` : current ? 'aria-current="true"' : '';
       markup += `<li class="screenshot-row${current?' active':''}${selected?' is-picked':''}">
         <button type="button" class="screenshot-record" data-node="${id}" data-focus="node-${id}" ${selectionState}>
@@ -220,6 +230,28 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintList();
     paintDetail();
     paintActions();
+    const open = mobile.matches && sheetOpen && (active === newNode || records.has(active));
+    detail.classList.toggle('is-sheet-open', open);
+    detail.inert = mobile.matches && !open;
+    get('history').inert = open;
+  }
+
+  function openRecord(id) {
+    active = id;
+    sheetOpen = mobile.matches;
+    paint();
+    detailScroll.scrollTop = 0;
+    if (sheetOpen) get('close').focus({preventScroll:true});
+    else if (id === newNode) note.focus({preventScroll:true});
+  }
+
+  function closeDetail() {
+    const id = active;
+    if (mobile.matches) sheetOpen = false;
+    else active = null;
+    paint();
+    const row = [...list.querySelectorAll('[data-node]')].find(button => button.dataset.node === id);
+    (row && !row.disabled ? row : get('select')).focus({preventScroll:true});
   }
 
   async function saveRecord() {
@@ -271,7 +303,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       records = mergeScreenshotPage(records, data, {more, retainOlder:loadedExtra});
       if (more || !loadedExtra || data.next_before == null) nextBefore = data.next_before;
       loadedExtra = (more || loadedExtra) && records.size > data.items.length;
-      if (active === undefined && records.size) active = records.keys().next().value;
+      if (active === undefined && records.size && !mobile.matches) active = records.keys().next().value;
       else if (typeof active === 'string' && active !== newNode && !records.has(active)) active = null;
       for (const id of picked) if (!records.has(id)) picked.delete(id);
       const archive = get('legacy');
@@ -360,8 +392,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       await pendingPage;
       await loadPage();
       const last = imported.at(-1);
-      if (records.has(last.id)) active = last.id;
-      paint();
+      if (records.has(last.id)) openRecord(last.id);
     }
     if (errors.length) notify('图片导入失败。' + errors.join('；'), true);
     else notify('已导入 ' + imported.length + ' 张图片');
@@ -393,7 +424,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const row = event.target.closest('[data-node]');
     if (!row) return;
     const id = row.dataset.node;
-    if (selecting && id !== newNode) {
+    if (selecting) {
+      if (id === newNode) return;
       if (picked.has(id)) picked.delete(id);
       else if (picked.size >= 256) {
         notify('单次最多勾选 256 条记录', true);
@@ -403,10 +435,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       paintActions();
       return;
     }
-    active = id;
-    paint();
-    get('detail-content').querySelector('.screenshot-detail-scroll').scrollTop = 0;
-    if (active === newNode) note.focus({preventScroll:true});
+    openRecord(id);
   });
 
   note.addEventListener('input', () => {
@@ -419,12 +448,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintActions();
   });
 
-  get('save').addEventListener('click', () => void saveRecord());
-  get('close').addEventListener('click', () => {
-    const id = active;
-    active = null;
+  for (const id of ['save', 'save-edit']) get(id).addEventListener('click', () => void saveRecord());
+  get('close').addEventListener('click', closeDetail);
+  detail.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && mobile.matches && sheetOpen && !get('close').disabled) closeDetail();
+  });
+  mobile.addEventListener('change', () => {
+    if (!mobile.matches && active === undefined && records.size) active = records.keys().next().value;
     paint();
-    [...list.querySelectorAll('[data-node]')].find(row => row.dataset.node === id)?.focus({preventScroll:true});
   });
 
   async function deleteRecord(id) {
@@ -464,7 +495,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   });
   get('copy-batch').addEventListener('click', () => void runSelection([...picked], 'copy'));
   get('export').addEventListener('click', () => void runSelection([...picked], 'export'));
-  for (const id of ['preview-open', 'annotate']) {
+  for (const id of ['expand', 'preview-open', 'annotate']) {
     get(id).addEventListener('click', () => {
       const item = records.get(active);
       if (item?.url) viewer.open(item, id === 'annotate', labelTime(item));
@@ -517,6 +548,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     event.returnValue = '';
   });
 
+  detail.inert = mobile.matches;
   void loadPage();
   return {refresh:loadPage, showNative};
 }
