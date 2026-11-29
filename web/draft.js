@@ -129,15 +129,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintActions();
   }
 
-  function canSave(id) {
-    const edit = edits.get(id);
-    if (!edit) return false;
-    return Boolean(edit.attachment || (id === newNode ? edit.note?.trim() : edit.note !== records.get(id)?.note));
+  function hasNewDraft() {
+    const edit = edits.get(newNode);
+    return Boolean(edit?.attachment || edit?.note?.trim());
   }
 
   function selectDefaultRecord() {
     if (active !== undefined || !draftReady || mobile.matches) return;
-    active = canSave(newNode) ? newNode : records.keys().next().value;
+    active = hasNewDraft() ? newNode : records.keys().next().value;
   }
 
   async function restoreNewDraft() {
@@ -172,7 +171,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       const database = await draftDatabase;
       while (draftNeedsWrite) {
         draftNeedsWrite = false;
-        if (canSave(newNode)) {
+        if (hasNewDraft()) {
           const {note, attachment} = edits.get(newNode);
           const revision = crypto.randomUUID();
           const draft = {
@@ -195,7 +194,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       }
     } catch (error) {
       draftError = '草稿无法保留。' + error.message;
-      if (!canSave(newNode) && draftRevision) notify('无法清除之前的草稿。' + error.message, true);
+      if (!hasNewDraft() && draftRevision) notify('无法清除之前的草稿。' + error.message, true);
     } finally {
       draftWrite = null;
       if (active === newNode) paintDetail();
@@ -203,8 +202,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function clearEdit(id) {
-    const preview = edits.get(id)?.attachment?.preview;
+    const edit = edits.get(id);
+    const preview = edit?.attachment?.preview;
     if (preview) URL.revokeObjectURL(preview);
+    clearTimeout(edit?.noteTimer);
     edits.delete(id);
     if (id === newNode) queueDraftWrite();
   }
@@ -239,13 +240,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('attach').hidden = !(item || isNew) || Boolean(item?.url || attachment);
     get('attach').disabled = writing || importBusy;
     get('detach').disabled = saving === active;
-    const dirty = canSave(active);
     get('back').hidden = !isNew || !mobile.matches;
     get('close').hidden = isNew || !mobile.matches;
     get('save').hidden = !isNew;
     get('back').disabled = get('close').disabled = saving === active;
-    get('save-edit').hidden = !item || !dirty;
-    get('save-edit').disabled = get('save').disabled = writing || importBusy || !dirty;
+    get('save').disabled = writing || importBusy || !isNew || !hasNewDraft();
+    get('save-attachment').hidden = !item || !attachment;
+    get('save-attachment').disabled = writing || importBusy || !attachment;
     get('more').hidden = nextBefore == null;
     get('more').disabled = Boolean(pendingPage);
   }
@@ -261,7 +262,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         ${selecting||!draftReady?'disabled':creating?'aria-current="true"':''}>
         <span class="screenshot-text-thumb" aria-hidden="true">${icon('plus')}</span>
         <span class="screenshot-row-text"><strong>新建记录</strong>
-          ${canSave(newNode)?'<span class="screenshot-summary">有草稿</span>':''}</span>
+          ${hasNewDraft()?'<span class="screenshot-summary">有草稿</span>':''}</span>
       </button>
     </li></ul>`;
     for (const item of ordered()) {
@@ -333,11 +334,12 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     note.disabled = deleting === active || saving === active;
 
     const state = get('note-status');
-    const dirty = canSave(active);
-    const error = edit?.error || (isNew && dirty ? draftError : '');
+    const error = edit?.noteError || edit?.error || (isNew && hasNewDraft() ? draftError : '');
     state.classList.toggle('error', Boolean(error));
-    const dirtyStatus = isNew ? (draftWrite ? '正在保留草稿…' : '草稿已保留') : '未保存';
-    state.textContent = error || (saving === active ? '正在保存…' : dirty ? dirtyStatus : '');
+    let status = '';
+    if (saving === active || (!isNew && edit?.note !== undefined)) status = '正在保存…';
+    else if (isNew && hasNewDraft()) status = draftWrite ? '正在保留草稿…' : '草稿已保留';
+    state.textContent = error || status;
     state.title = state.textContent;
   }
 
@@ -358,6 +360,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function openRecord(id) {
+    if (active !== id) void saveNote(active);
     active = id;
     sheetOpen = mobile.matches;
     paint();
@@ -368,6 +371,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function closeDetail() {
     const id = active;
+    void saveNote(id);
     detail.classList.remove('is-dropping');
     if (mobile.matches) sheetOpen = false;
     else active = null;
@@ -377,11 +381,11 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   async function saveRecord() {
-    if (get('save').disabled) return;
     const id = active;
+    const isNew = id === newNode;
+    if (get(isNew ? 'save' : 'save-attachment').disabled) return;
     const edit = edits.get(id);
     const {note:value, attachment} = edit;
-    const isNew = id === newNode;
     delete edit.error;
     saving = id;
     paint();
@@ -389,17 +393,23 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       let item;
       if (attachment) {
         const target = isNew ? null : id;
-        const text = isNew ? (value?.trim() ? value : '') : value;
+        const text = isNew ? (value?.trim() ? value : '') : undefined;
         item = attachment.file ? await uploadPicture(attachment.file, target, text) :
           await importPicturePath(attachment.path, target, text);
       } else {
-        item = isNew ? await post('create', {note:value}) : await post('note', {id, note:value});
+        item = await post('create', {note:value});
       }
-      mutation++;
-      records.set(item.id, item);
-      clearEdit(id);
-      if (active === id) active = item.id;
-      notify('记录已保存');
+      if (isNew) {
+        mutation++;
+        records.set(item.id, item);
+        clearEdit(id);
+        if (active === id) active = item.id;
+        notify('记录已保存');
+      } else {
+        setAttachment(id, undefined);
+        updateMedia(item);
+        notify('图片已保存');
+      }
     } catch (error) {
       edit.error = '保存失败。' + error.message;
       notify(edit.error, true);
@@ -409,6 +419,42 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       if (active === id || (isNew && !edits.has(id))) {
         // Save is disabled after a successful write. Keep keyboard focus in the detail.
         if (document.activeElement === document.body && list.isConnected) note.focus({preventScroll:true});
+      }
+    }
+  }
+
+  async function saveNote(id) {
+    if (id === newNode) return;
+    const edit = edits.get(id);
+    if (edit?.note === undefined || edit.composing) return;
+    clearTimeout(edit.noteTimer);
+    delete edit.noteTimer;
+    if (edit.noteWriting || deleting === id) return;
+
+    const value = edit.note;
+    edit.noteWriting = true;
+    delete edit.noteError;
+    if (active === id) paintDetail();
+    try {
+      const saved = await request('/api/draft/timeline/note', {
+        method:'POST', body:JSON.stringify({id, note:value}), keepalive:true,
+      });
+      mutation++;
+      const record = records.get(id);
+      if (record) records.set(id, {...record, note:saved.note});
+      if (edit.note === saved.note) delete edit.note;
+    } catch (error) {
+      if (edits.get(id) === edit && edit.note === value) {
+        edit.noteError = '备注保存失败。' + error.message;
+        if (active !== id) notify(edit.noteError, true);
+      }
+    } finally {
+      delete edit.noteWriting;
+      if (edits.get(id) === edit) {
+        if (edit.note === undefined && !edit.attachment) edits.delete(id);
+        paint();
+        // If another edit is waiting without a timer, the timer expired during the write.
+        if (edit.note !== undefined && edit.note !== value && !edit.noteTimer) void saveNote(id);
       }
     }
   }
@@ -524,12 +570,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function setAttachment(id, attachment) {
-    const previous = edits.get(id);
-    if (previous?.attachment?.preview) URL.revokeObjectURL(previous.attachment.preview);
-    edits.set(id, {note:previous?.note, attachment});
-    if (!attachment && previous?.note === undefined) edits.delete(id);
+    const edit = edits.get(id) ?? {};
+    if (edit.attachment?.preview) URL.revokeObjectURL(edit.attachment.preview);
+    edit.attachment = attachment;
+    delete edit.error;
+    if (attachment || edit.note !== undefined) edits.set(id, edit);
+    else edits.delete(id);
     if (id === newNode) queueDraftWrite();
-    paint();
   }
 
   function stagePicture(id, file, path) {
@@ -539,6 +586,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       const name = file?.name || path.split(/[\\/]/).at(-1).replace(/"$/, '');
       const preview = file ? URL.createObjectURL(file) : null;
       setAttachment(id, {file, path, name, preview});
+      paint();
     } catch (error) {
       notify('添加图片失败。' + error.message, true);
     }
@@ -562,21 +610,33 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     openRecord(id);
   });
 
-  note.addEventListener('input', () => {
+  function editNote(composing) {
     if (!active) return;
-    const value = note.value === (records.get(active)?.note ?? '') ? undefined : note.value;
-    const attachment = edits.get(active)?.attachment;
-    if (value === undefined && !attachment) edits.delete(active);
-    else edits.set(active, {note:value, attachment});
+    const id = active;
+    const edit = edits.get(id) ?? {};
+    const previous = records.get(id)?.note ?? '';
+    edit.note = note.value === previous && !edit.noteWriting && !edit.noteError ? undefined : note.value;
+    delete edit.noteError;
+    if (id === newNode) delete edit.error;
+    if (edit.note === undefined && !edit.attachment) edits.delete(id);
+    else edits.set(id, edit);
     if (active === newNode) {
       queueDraftWrite();
       paintList();
+    } else {
+      clearTimeout(edit.noteTimer);
+      delete edit.noteTimer;
+      edit.composing = composing;
+      if (edit.note !== undefined && !composing) edit.noteTimer = setTimeout(() => void saveNote(id), 400);
     }
     paintDetail();
     paintActions();
-  });
+  }
 
-  for (const id of ['save', 'save-edit']) get(id).addEventListener('click', () => void saveRecord());
+  note.addEventListener('input', event => editNote(event.isComposing));
+  note.addEventListener('compositionend', () => editNote(false));
+  note.addEventListener('blur', () => void saveNote(active));
+  for (const id of ['save', 'save-attachment']) get(id).addEventListener('click', () => void saveRecord());
   get('back').addEventListener('click', closeDetail);
   get('close').addEventListener('click', closeDetail);
   detail.addEventListener('keydown', event => {
@@ -605,6 +665,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     } finally {
       deleting = null;
       paint();
+      if (records.has(id)) void saveNote(id);
       if (!records.size && nextBefore != null) void loadPage(true);
     }
   }
@@ -647,6 +708,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   });
   get('detach').addEventListener('click', () => {
     setAttachment(active, undefined);
+    paint();
     get('attach').focus({preventScroll:true});
   });
 
@@ -698,10 +760,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     void refreshVisible();
   });
   window.addEventListener('blur', paintRefresh);
-  document.addEventListener('visibilitychange', paintRefresh);
+  document.addEventListener('visibilitychange', () => {
+    paintRefresh();
+    if (document.hidden) void saveNote(active);
+  });
   window.addEventListener('beforeunload', event => {
-    const dirtyExisting = [...edits.keys()].some(id => id !== newNode && canSave(id));
-    const dirtyDraft = draftWrite || saving === newNode || (draftError && canSave(newNode));
+    void saveNote(active);
+    const dirtyExisting = [...edits].some(([id, edit]) => id !== newNode && (edit.note !== undefined || edit.attachment));
+    const dirtyDraft = draftWrite || saving === newNode || (draftError && hasNewDraft());
     if (!dirtyExisting && !dirtyDraft && !viewer.hasChanges()) return;
     event.preventDefault();
     event.returnValue = '';

@@ -286,7 +286,7 @@ function screenshotLayout(){return `
               aria-describedby="screenshot-note-status"></textarea>
             <div class="screenshot-actions screenshot-note-actions">
               <span id="screenshot-note-status" class="subtle" role="status"></span>
-              ${button('screenshot-save-edit','保存修改','','soft','id="screenshot-save-edit" hidden disabled')}
+              ${button('screenshot-save-attachment','保存图片','','soft','id="screenshot-save-attachment" hidden disabled')}
             </div>
           </div>
         </div>
