@@ -91,7 +91,7 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return json.loads(body)
 
-    def new_note(self, note):
+    def new_note(self, note=""):
         status, body, _ = self.request("POST", "/api/draft/timeline/create", {"note": note})
         self.assertEqual(status, 200, body)
         return json.loads(body)
@@ -161,7 +161,7 @@ class DraftApiTests(unittest.TestCase):
         timestamp = 1700000000.125
         with patch("focus.drafts.time.time", return_value=timestamp):
             original = [self.drafts.add_screenshot(png()), self.new_note("文字记录"),
-                        self.drafts.add_screenshot(png()), self.new_note("另一条记录")]
+                        self.drafts.add_screenshot(png()), self.new_note()]
         original.sort(key=lambda item: item["id"], reverse=True)
         page = self.timeline("?limit=2")
         self.assertEqual(page["items"], original[:2])
@@ -205,16 +205,15 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(self.timeline()["items"][0]["note"], "")
 
     def test_create_edit_and_delete_pictureless_note(self):
-        for note in (None, "", " \t\n\u3000", "溢" * (MAX_NOTE_CHARS + 1)):
-            self.assertEqual(self.request("POST", "/api/draft/timeline/create", {"note": note})[0], 400)
-        self.assertEqual(self.timeline()["items"], [])
-        node = self.new_note("新想法")
+        node = self.new_note()
         self.assertEqual(node["name"], "文字记录")
         self.assertEqual({key: node[key] for key in ("url", "path", "windows_path", "note")},
-                         {"url": None, "path": None, "windows_path": None, "note": "新想法"})
+                         {"url": None, "path": None, "windows_path": None, "note": ""})
         self.assertEqual(self.timeline()["items"], [node])
         self.assertEqual(self.request("GET", f'/api/draft/images/{node["id"]}')[0], 404)
         self.assertEqual(self.replace_image(node, png())[0], 404)
+        for note in (None, "溢" * (MAX_NOTE_CHARS + 1)):
+            self.assertEqual(self.request("POST", "/api/draft/timeline/create", {"note": note})[0], 400)
         code, body, _ = self.request("POST", "/api/draft/timeline/note", {"id": node["id"], "note": "纯文本"})
         self.assertEqual((code, json.loads(body)), (200, {**node, "note": "纯文本"}))
         self.stop_server()
@@ -259,8 +258,7 @@ class DraftApiTests(unittest.TestCase):
 
     def test_pictureless_notes_copy_and_export_in_order_without_empty_clipboard_write(self):
         first = self.new_note("先 <内容>")
-        empty = self.new_note("稍后清空")
-        self.assertEqual(self.request("POST", "/api/draft/timeline/note", {"id": empty["id"], "note": "  "})[0], 200)
+        empty = self.new_note("  ")
         second = self.new_note("后文字")
         image = self.drafts.add_screenshot(png(), note="图片备注")
         copy_path = "/api/draft/timeline/copy"
@@ -290,25 +288,6 @@ class DraftApiTests(unittest.TestCase):
         self.assertLess(body.index("先 ".encode()), body.index(b"data:image/png"))
         self.assertLess(body.index(b"data:image/png"), body.index("后文字".encode()))
         self.assertEqual(self.request("POST", export_path, {"ids": [empty["id"]]})[0], 400)
-
-    def test_starting_with_a_managed_image_can_create_a_separate_record(self):
-        data = png()
-        original = self.drafts.add_screenshot(data, note="旧图备注")
-        managed = self.drafts.images / (original["id"] + ".png")
-        self.assertEqual(self.import_path(managed.as_uri()), original)
-        self.assertEqual(self.import_image(data, name=managed.name), original)
-        for body, headers, suffix in (
-            ({"path": managed.as_uri()}, None, ""),
-            (data, {"Content-Type": "image/png"}, "&name=" + quote(managed.name)),
-        ):
-            code, reply, _ = self.request("POST", "/api/draft/import?new=1" + suffix, body, headers)
-            self.assertEqual(code, 200, reply)
-            created = json.loads(reply)
-            self.assertNotEqual(created["id"], original["id"])
-            self.assertEqual(created["note"], "")
-            self.assertEqual(self.request("GET", created["url"])[:2], (200, data))
-        self.assertEqual(len(self.timeline()["items"]), 3)
-        self.assertIn(original, self.timeline()["items"])
 
     def test_attachment_disk_failure_and_interrupted_restart_keep_the_text_node(self):
         node = self.new_note("仍然存在")

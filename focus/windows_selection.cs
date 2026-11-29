@@ -16,7 +16,7 @@ namespace FocusTimeDraft
         private const int Gap = 8;
         private const float DefaultInkWidth = 3.5f;
         private static readonly Color Accent = Color.FromArgb(156, 218, 184);
-        private static readonly Color ShadeTint = Color.FromArgb(138, 18, 30, 25);
+        private static readonly Color PanelColor = Color.FromArgb(241, 247, 244);
         private static readonly Color PanelInk = Color.FromArgb(25, 58, 44);
         private static readonly Color DefaultInk = Color.FromArgb(235, 78, 69);
         private static readonly KeyValuePair<string, Color>[] InkColors =
@@ -79,7 +79,7 @@ namespace FocusTimeDraft
         private bool selected;
         private ToolbarPanel openPanel;
         private Annotation stroke;
-        private AnnotationTextBox textInput;
+        private TextBox textInput;
         private Rectangle textBounds;
 
         public Rectangle Selection { get; private set; }
@@ -97,7 +97,7 @@ namespace FocusTimeDraft
                 using (var shaded = snapshot.Clone(new Rectangle(Point.Empty, snapshot.Size), PixelFormat.Format24bppRgb))
                 {
                     using (Graphics graphics = Graphics.FromImage(shaded))
-                    using (var shade = new SolidBrush(ShadeTint))
+                    using (var shade = new SolidBrush(Color.FromArgb(138, 18, 30, 25)))
                         graphics.FillRectangle(shade, new Rectangle(Point.Empty, shaded.Size));
                     shadedSurface = new PreviewSurface(shaded);
                 }
@@ -122,7 +122,7 @@ namespace FocusTimeDraft
             using (var arrowhead = new AdjustableArrowCap(4, 5))
                 arrowPen.CustomEndCap = arrowhead;
 
-            toolbar = new CaptureToolbar(PaintPanelBackdrop, "截图工具栏", 44);
+            toolbar = new CaptureToolbar(PaintBackdrop, "截图工具栏", 44);
             AddTool(Tool.Brush, CaptureIcon.Brush, "画笔");
             AddTool(Tool.Rectangle, CaptureIcon.Rectangle, "矩形");
             AddTool(Tool.Ellipse, CaptureIcon.Ellipse, "椭圆");
@@ -138,7 +138,7 @@ namespace FocusTimeDraft
             confirmButton = toolbar.AddButton(CaptureIcon.Confirm, "完成", Confirm);
             Controls.Add(toolbar);
 
-            annotationPanel = new CaptureToolbar(PaintPanelBackdrop, "标注颜色和笔画粗细", 34);
+            annotationPanel = new CaptureToolbar(PaintBackdrop, "标注颜色和笔画粗细", 34);
             foreach (var entry in InkColors)
             {
                 Color color = entry.Value;
@@ -157,7 +157,7 @@ namespace FocusTimeDraft
             widthButtons[inkWidth].SetActive(true);
             Controls.Add(annotationPanel);
 
-            notePanel = new CapturePanel(PaintPanelBackdrop)
+            notePanel = new CapturePanel(PaintBackdrop)
             {
                 AccessibleName = "截图备注", Size = new Size(toolbar.Width, 117), Visible = false,
             };
@@ -188,36 +188,29 @@ namespace FocusTimeDraft
             Activate();
         }
 
-        protected override void WndProc(ref Message message)
-        {
-            const int WmCtlColorEdit = 0x0133;
-            if (message.Msg == WmCtlColorEdit && textInput != null && textInput.IsHandleCreated &&
-                message.LParam == textInput.Handle)
-            {
-                message.Result = textInput.PaintColors(message.WParam);
-                return;
-            }
-            base.WndProc(ref message);
-        }
-
         protected override void OnPaint(PaintEventArgs args)
         {
-            Graphics graphics = args.Graphics;
-            Rectangle clip = Rectangle.Intersect(args.ClipRectangle, ClientRectangle);
+            PaintBackdrop(args.Graphics, args.ClipRectangle, Point.Empty);
+        }
+
+        private void PaintBackdrop(Graphics graphics, Rectangle clip, Point origin)
+        {
+            clip.Offset(origin);
+            clip.Intersect(ClientRectangle);
             Rectangle clear = Rectangle.Intersect(clip, Selection);
             // Copy cached pixels at native resolution before GDI+ draws the frame and annotations.
             IntPtr target = graphics.GetHdc();
             try
             {
                 if (clear.Width == 0 || clear.Height == 0)
-                    shadedSurface.Copy(target, clip);
+                    shadedSurface.Copy(target, clip, origin);
                 else
                 {
-                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clip.Top, clip.Right, clear.Top));
-                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clear.Bottom, clip.Right, clip.Bottom));
-                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clear.Top, clear.Left, clear.Bottom));
-                    shadedSurface.Copy(target, Rectangle.FromLTRB(clear.Right, clear.Top, clip.Right, clear.Bottom));
-                    clearSurface.Copy(target, clear);
+                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clip.Top, clip.Right, clear.Top), origin);
+                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clear.Bottom, clip.Right, clip.Bottom), origin);
+                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clear.Top, clear.Left, clear.Bottom), origin);
+                    shadedSurface.Copy(target, Rectangle.FromLTRB(clear.Right, clear.Top, clip.Right, clear.Bottom), origin);
+                    clearSurface.Copy(target, clear, origin);
                 }
             }
             finally
@@ -225,40 +218,8 @@ namespace FocusTimeDraft
                 graphics.ReleaseHdc(target);
             }
 
-            PaintSelectionDetails(graphics, clip, clear);
-        }
-
-        private void PaintPanelBackdrop(Graphics graphics, Rectangle clip, Point origin)
-        {
-            // Keep the floating surface and its backing pixels in the same GDI+ paint pass.
-            Rectangle source = clip;
-            source.Offset(origin);
-            GraphicsState state = graphics.Save();
-            graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
-            graphics.PixelOffsetMode = PixelOffsetMode.Half;
-            graphics.DrawImage(snapshot, clip, source, GraphicsUnit.Pixel);
-            graphics.Restore(state);
-
-            Rectangle clear = Selection;
-            clear.Offset(-origin.X, -origin.Y);
-            if (!clear.Contains(clip))
-            {
-                using (var shaded = new Region(clip))
-                using (var shade = new SolidBrush(ShadeTint))
-                {
-                    shaded.Exclude(clear);
-                    graphics.FillRegion(shade, shaded);
-                }
-            }
-
-            state = graphics.Save();
+            GraphicsState geometry = graphics.Save();
             graphics.TranslateTransform(-origin.X, -origin.Y);
-            PaintSelectionDetails(graphics, source, Rectangle.Intersect(source, Selection));
-            graphics.Restore(state);
-        }
-
-        private void PaintSelectionDetails(Graphics graphics, Rectangle clip, Rectangle clear)
-        {
             if ((annotations.Count != 0 || stroke != null) && !clear.IsEmpty)
             {
                 var state = graphics.Save();
@@ -277,14 +238,12 @@ namespace FocusTimeDraft
             if (selected || moved)
             {
                 Rectangle badge = Badge(Selection);
-                if (badge.IntersectsWith(clip))
-                {
-                    graphics.FillRectangle(badgeBrush, badge);
-                    TextRenderer.DrawText(graphics, Selection.Width + " × " + Selection.Height, badgeFont, badge,
-                        Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-                        TextFormatFlags.PreserveGraphicsTranslateTransform);
-                }
+                graphics.FillRectangle(badgeBrush, badge);
+                TextRenderer.DrawText(graphics, Selection.Width + " × " + Selection.Height, badgeFont, badge,
+                    Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.PreserveGraphicsTranslateTransform);
             }
+            graphics.Restore(geometry);
         }
 
         private void PaintAnnotations(Graphics graphics)
@@ -638,28 +597,14 @@ namespace FocusTimeDraft
         {
             int width = Math.Min(248, Selection.Width);
             int x = Bound(point.X, Selection.Left, Selection.Right - width);
-            var input = new AnnotationTextBox
+            var input = new TextBox
             {
-                Font = markFont, MaxLength = 160, Width = width, ForeColor = inkColor,
-                BorderStyle = BorderStyle.None, AccessibleName = "截图文字",
+                Font = markFont, MaxLength = 160, Width = width, BackColor = PanelColor, ForeColor = PanelInk,
+                AccessibleName = "截图文字",
             };
             int y = Bound(point.Y, Selection.Top, Math.Max(Selection.Top, Selection.Bottom - input.PreferredHeight));
             textBounds = Rectangle.FromLTRB(x, y, Selection.Right, Selection.Bottom);
             input.Location = new Point(x, y);
-            try
-            {
-                using (var pixels = new Bitmap(input.Width, input.Height, PixelFormat.Format24bppRgb))
-                {
-                    using (Graphics graphics = Graphics.FromImage(pixels))
-                        PaintPanelBackdrop(graphics, new Rectangle(Point.Empty, pixels.Size), input.Location);
-                    input.SetBackdrop(pixels);
-                }
-            }
-            catch
-            {
-                input.Dispose();
-                throw;
-            }
             textInput = input;
             Controls.Add(input);
             input.BringToFront();
@@ -765,85 +710,6 @@ namespace FocusTimeDraft
                 noteLabelFont.Dispose();
             }
             base.Dispose(disposing);
-        }
-
-        private sealed class AnnotationTextBox : TextBox
-        {
-            private const int WmImeStartComposition = 0x010D;
-            private const int WmImeEndComposition = 0x010E;
-            private const int WmKillFocus = 0x0008;
-            private const int Transparent = 1;
-            private IntPtr backdrop;
-            private bool composing;
-
-            public void SetBackdrop(Bitmap pixels)
-            {
-                IntPtr bitmap = pixels.GetHbitmap();
-                try
-                {
-                    backdrop = CreatePatternBrush(bitmap);
-                    if (backdrop == IntPtr.Zero)
-                        throw new Win32Exception(Marshal.GetLastWin32Error());
-                }
-                finally
-                {
-                    DeleteObject(bitmap);
-                }
-            }
-
-            public IntPtr PaintColors(IntPtr graphics)
-            {
-                // The native EDIT repaints the captured pixels when text moves or is deleted.
-                SetTextColor(graphics, ColorTranslator.ToWin32(ForeColor));
-                SetBkMode(graphics, Transparent);
-                SetBrushOrgEx(graphics, 0, 0, IntPtr.Zero);
-                return backdrop;
-            }
-
-            private bool ImeOwns(Keys keyData)
-            {
-                return composing && (keyData == Keys.Enter || keyData == Keys.Escape);
-            }
-
-            protected override bool ProcessCmdKey(ref Message message, Keys keyData)
-            {
-                return !ImeOwns(keyData) && base.ProcessCmdKey(ref message, keyData);
-            }
-
-            protected override bool IsInputKey(Keys keyData)
-            {
-                return ImeOwns(keyData) || base.IsInputKey(keyData);
-            }
-
-            protected override void WndProc(ref Message message)
-            {
-                if (message.Msg == WmImeStartComposition)
-                    composing = true;
-                base.WndProc(ref message);
-                if (message.Msg == WmImeEndComposition || message.Msg == WmKillFocus)
-                    composing = false;
-            }
-
-            protected override void Dispose(bool disposing)
-            {
-                base.Dispose(disposing);
-                if (disposing && backdrop != IntPtr.Zero)
-                {
-                    DeleteObject(backdrop);
-                    backdrop = IntPtr.Zero;
-                }
-            }
-
-            [DllImport("gdi32.dll", SetLastError = true)]
-            private static extern IntPtr CreatePatternBrush(IntPtr bitmap);
-            [DllImport("gdi32.dll")]
-            private static extern bool DeleteObject(IntPtr handle);
-            [DllImport("gdi32.dll")]
-            private static extern int SetTextColor(IntPtr graphics, int color);
-            [DllImport("gdi32.dll")]
-            private static extern int SetBkMode(IntPtr graphics, int mode);
-            [DllImport("gdi32.dll")]
-            private static extern bool SetBrushOrgEx(IntPtr graphics, int x, int y, IntPtr previous);
         }
 
         private sealed class Annotation : IDisposable
@@ -1005,10 +871,10 @@ namespace FocusTimeDraft
             }
         }
 
-        public void Copy(IntPtr target, Rectangle bounds)
+        public void Copy(IntPtr target, Rectangle bounds, Point origin)
         {
             if (bounds.Width > 0 && bounds.Height > 0 &&
-                !BitBlt(target, bounds.X, bounds.Y, bounds.Width, bounds.Height,
+                !BitBlt(target, bounds.X - origin.X, bounds.Y - origin.Y, bounds.Width, bounds.Height,
                     context, bounds.X, bounds.Y, 0x00CC0020)) // SRCCOPY
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         }

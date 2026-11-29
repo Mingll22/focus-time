@@ -235,8 +235,7 @@ function screenshotLayout(){return `
     <section class="screenshot-history" aria-label="截图记录">
       <div class="screenshot-bar">
         <div class="screenshot-actions">
-          ${button('screenshot-select','<span>选择</span>','select','quiet',
-            'id="screenshot-select" aria-label="批量选择" aria-pressed="false" aria-controls="screenshot-list"')}
+          ${screenshotButton('select','批量选择','select','aria-pressed="false" aria-controls="screenshot-list"')}
           <span class="subtle" id="screenshot-picked" aria-live="polite" hidden></span>
         </div>
         <div class="screenshot-actions">
@@ -244,17 +243,11 @@ function screenshotLayout(){return `
           ${screenshotButton('export','导出所选','download','disabled hidden')}
         </div>
       </div>
-      <section class="screenshot-day screenshot-composer">
-        <h2 id="screenshot-current-day"></h2>
-        <ul>
-          <li class="screenshot-row" id="screenshot-composer-row">
-            <button type="button" id="screenshot-create" class="screenshot-record">
-              ${icon('plus')}
-              <strong>新建</strong>
-            </button>
-          </li>
-        </ul>
-      </section>
+      <div class="screenshot-create-slot">
+        <button type="button" id="screenshot-create" class="screenshot-create">
+          <span class="screenshot-create-sign">${icon('plus')}</span><span>新建</span>
+        </button>
+      </div>
       <div id="screenshot-scroll" class="screenshot-scroll">
         <div id="screenshot-list-state" class="stale-note" role="status"></div>
         <div id="screenshot-list" class="screenshot-list"></div>
@@ -265,10 +258,12 @@ function screenshotLayout(){return `
       </div>
     </section>
     <section class="screenshot-detail" id="screenshot-detail" aria-label="截图详情">
+      <div id="screenshot-detail-empty">${emptyState('选择一条记录','','camera')}</div>
       <div id="screenshot-detail-content" class="screenshot-detail-content" hidden>
         <div class="screenshot-bar">
           <h2><time id="screenshot-detail-time"></time></h2>
           <div class="screenshot-actions">
+            ${screenshotButton('attach','添加图片','image','hidden')}
             ${screenshotButton('copy','复制图文','copy','disabled')}
             ${screenshotButton('delete','删除记录','trash')}
             ${screenshotButton('expand','放大截图','expand','aria-haspopup="dialog"')}
@@ -277,16 +272,14 @@ function screenshotLayout(){return `
         </div>
         <div class="screenshot-scroll screenshot-detail-scroll">
           <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
-            <img id="screenshot-preview" alt="截图" hidden>
-            <span id="screenshot-preview-issue" class="subtle" hidden>图片无法读取</span>
+            <img id="screenshot-preview" alt="">
           </button>
           <div class="screenshot-note-field">
-            <label class="screenshot-note-label" for="screenshot-note">备注</label>
-            <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加备注"></textarea>
-            <div class="screenshot-note-footer">
-              ${button('screenshot-attach','添加图片','image','quiet','id="screenshot-attach" hidden')}
+            <div class="screenshot-note-label">
+              <label for="screenshot-note">备注</label>
               <span id="screenshot-note-status" class="subtle" role="status"></span>
             </div>
+            <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加备注"></textarea>
           </div>
         </div>
       </div>
@@ -304,7 +297,7 @@ function renderShell(){
     if(!screenshotNodes){
       main.innerHTML=screenshotLayout();
       screenshotNodes=[...main.childNodes];
-      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,timeText});
+      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,emptyState,timeText,icon});
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...screenshotNodes);
       void screenshotTimeline.refresh();
