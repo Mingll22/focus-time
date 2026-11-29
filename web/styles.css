@@ -428,7 +428,7 @@
 #screenshot-detach:hover:not(:disabled) {background:#fff0f2;color:#bc4053}
 :is(.screenshot-preview,.screenshot-attachment):not([hidden]) ~ .screenshot-note-field {margin-top:16px}
 .screenshot-note-actions {justify-content:flex-end;min-height:28px;margin-top:6px}
-#screenshot-save-edit {min-height:28px;padding:3px 9px;border-radius:7px;font-size:12px}
+#screenshot-save-attachment {min-height:28px;padding:3px 9px;border-radius:7px;font-size:12px}
 #screenshot-note {
   display:block;width:100%;min-height:104px;padding:10px 12px;resize:vertical;
   font:inherit;color:var(--ink);background:var(--input);
