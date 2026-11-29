@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {draftPath, mergeScreenshotPage} = require('../web/draft.js');
+const {snapScreenshotLine} = require('../web/screenshot_editor.js');
 
 test('recognizes whole local image paths with spaces and URI encoding', () => {
   const paths = [
@@ -33,4 +34,18 @@ test('refreshes recent nodes and retains older pages and their order', () => {
   assert.deepEqual([...older.keys()], ['d','b','c','e']);
   assert.deepEqual([...mergeScreenshotPage(older, {items:[node('d',110)], next_before:null},
     {more:false,retainOlder:true}).keys()], ['d']);
+});
+
+test('snaps near-axis lines in either direction and preserves diagonals', () => {
+  const start = {x:120, y:100};
+  const examples = [
+    [{x:220, y:109}, {x:220, y:100}],
+    [{x:20, y:91}, {x:20, y:100}],
+    [{x:129, y:200}, {x:120, y:200}],
+    [{x:111, y:0}, {x:120, y:0}],
+    [{x:220, y:110}, {x:220, y:110}],
+    [{x:130, y:200}, {x:130, y:200}],
+    [{x:160, y:60}, {x:160, y:60}],
+  ];
+  for (const [end, expected] of examples) assert.deepEqual(snapScreenshotLine(start, end), expected);
 });

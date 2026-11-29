@@ -13,7 +13,7 @@ from contextlib import ExitStack, closing
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .drafts import MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing, Drafts
 from .events import InputEvents
@@ -131,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'")
         if same_origin:
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         if filename:
@@ -301,7 +301,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/draft/import" and content_type in UPLOAD_TYPES:
             name = params.get("name", [""])[0]
-            self.json(drafts.import_bytes(self.read_body(MAX_IMAGE_BYTES), name, content_type, node_id=node_id))
+            note = self.headers.get("X-Focus-Note")
+            self.json(drafts.import_bytes(self.read_body(MAX_IMAGE_BYTES), name, content_type, node_id=node_id,
+                                          note=unquote(note, errors="strict") if note is not None else None))
             return
         if content_type != "application/json":
             message = "仅接受 JSON 或支持的图片类型" if path == "/api/draft/import" else "仅接受 application/json"
@@ -310,7 +312,7 @@ class Handler(BaseHTTPRequestHandler):
         body_limits = {"/api/draft/hotkey": 4096, "/api/draft/import": 1024 * 1024}
         body = self.read_json(body_limits.get(path, 32 * 1024))
         if path == "/api/draft/import":
-            self.json(drafts.import_path(body.get("path"), node_id=node_id))
+            self.json(drafts.import_path(body.get("path"), node_id=node_id, note=body.get("note")))
         elif path == "/api/draft/timeline/create":
             self.json(drafts.create_note(body.get("note", "")))
         elif path == "/api/draft/timeline/note":

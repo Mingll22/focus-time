@@ -91,7 +91,7 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return json.loads(body)
 
-    def new_note(self, note=""):
+    def new_note(self, note):
         status, body, _ = self.request("POST", "/api/draft/timeline/create", {"note": note})
         self.assertEqual(status, 200, body)
         return json.loads(body)
@@ -161,7 +161,7 @@ class DraftApiTests(unittest.TestCase):
         timestamp = 1700000000.125
         with patch("focus.drafts.time.time", return_value=timestamp):
             original = [self.drafts.add_screenshot(png()), self.new_note("文字记录"),
-                        self.drafts.add_screenshot(png()), self.new_note()]
+                        self.drafts.add_screenshot(png()), self.new_note("同一时间的第二条文字")]
         original.sort(key=lambda item: item["id"], reverse=True)
         page = self.timeline("?limit=2")
         self.assertEqual(page["items"], original[:2])
@@ -205,14 +205,14 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(self.timeline()["items"][0]["note"], "")
 
     def test_create_edit_and_delete_pictureless_note(self):
-        node = self.new_note()
+        node = self.new_note("原文字")
         self.assertEqual(node["name"], "文字记录")
         self.assertEqual({key: node[key] for key in ("url", "path", "windows_path", "note")},
-                         {"url": None, "path": None, "windows_path": None, "note": ""})
+                         {"url": None, "path": None, "windows_path": None, "note": "原文字"})
         self.assertEqual(self.timeline()["items"], [node])
         self.assertEqual(self.request("GET", f'/api/draft/images/{node["id"]}')[0], 404)
         self.assertEqual(self.replace_image(node, png())[0], 404)
-        for note in (None, "溢" * (MAX_NOTE_CHARS + 1)):
+        for note in ("", "  \n\t", None, "溢" * (MAX_NOTE_CHARS + 1)):
             self.assertEqual(self.request("POST", "/api/draft/timeline/create", {"note": note})[0], 400)
         code, body, _ = self.request("POST", "/api/draft/timeline/note", {"id": node["id"], "note": "纯文本"})
         self.assertEqual((code, json.loads(body)), (200, {**node, "note": "纯文本"}))
@@ -256,9 +256,38 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/draft/timeline/delete", {"id": from_path["id"]})[0], 200)
         self.assertEqual(original.read_bytes(), GIF)
 
+    def test_save_attachment_and_note_together(self):
+        upload = "/api/draft/import?name=example.png"
+        image = self.import_image(png(), name="example.png")
+        note = "图文备注 + %\n第二行"
+        headers = {"Content-Type": "image/png", "X-Focus-Note": quote(note)}
+        code, body, _ = self.request("POST", upload, png(), headers)
+        self.assertEqual(code, 200, body)
+        saved = json.loads(body)
+        self.assertNotEqual(saved["id"], image["id"])
+        self.assertEqual(saved["note"], note)
+        self.assertEqual(self.request("GET", saved["url"])[:2], (200, png()))
+
+        code, body, _ = self.request("POST", "/api/draft/import", {"path": saved["windows_path"] or saved["path"], "note": ""})
+        self.assertEqual(code, 200, body)
+        picture_only = json.loads(body)
+        self.assertNotEqual(picture_only["id"], saved["id"])
+        self.assertEqual(picture_only["note"], "")
+
+        existing = self.new_note("原备注")
+        attach = upload + "&id=" + existing["id"]
+        self.assertEqual(self.request("POST", attach, b"invalid image", headers)[0], 400)
+        self.assertIn(existing, self.timeline()["items"])
+        code, body, _ = self.request("POST", attach, png(), headers)
+        self.assertEqual(code, 200, body)
+        attached = json.loads(body)
+        self.assertEqual((attached["id"], attached["created_at"], attached["note"]),
+                         (existing["id"], existing["created_at"], note))
+
     def test_pictureless_notes_copy_and_export_in_order_without_empty_clipboard_write(self):
         first = self.new_note("先 <内容>")
-        empty = self.new_note("  ")
+        empty = self.new_note("稍后清空")
+        empty = self.drafts.update_note(empty["id"], "  ")
         second = self.new_note("后文字")
         image = self.drafts.add_screenshot(png(), note="图片备注")
         copy_path = "/api/draft/timeline/copy"

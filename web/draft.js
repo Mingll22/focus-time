@@ -3,9 +3,11 @@
 const draftImageTypes = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp',
 };
+const draftImageMaxBytes = 24 * 1024 * 1024;
 
 function draftPath(line) {
   const candidate = line.trim().replace(/^"([^"]+)"$/, '$1');
+  if (/[\r\n]/.test(candidate)) return null;
   let filename = candidate;
   if (/^file:\/\/\//i.test(candidate)) {
     try { filename = decodeURIComponent(candidate.slice(7)); }
@@ -17,6 +19,9 @@ function draftPath(line) {
 
 const screenshotDay = new Intl.DateTimeFormat('en-CA', {
   timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
+});
+const screenshotWeekday = new Intl.DateTimeFormat('zh-CN', {
+  timeZone:'Asia/Shanghai', weekday:'long',
 });
 
 function mergeScreenshotPage(records, page, {more, retainOlder}) {
@@ -31,32 +36,64 @@ function mergeScreenshotPage(records, page, {more, retainOlder}) {
   return items;
 }
 
-function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText, icon}) {
+const screenshotDraftKey = 'new-record';
+
+function openScreenshotDraftDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('focus-time-screenshot-drafts', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('drafts');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      database.onversionchange = () => database.close();
+      resolve(database);
+    };
+  });
+}
+
+function screenshotDraftTransaction(database, mode, operation) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction('drafts', mode);
+    const request = operation(transaction.objectStore('drafts'));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error ?? request.error ?? new Error('草稿写入中断'));
+  });
+}
+
+function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText, icon, confirmAction}) {
   const elements = new Map([...root.querySelectorAll('[id^=screenshot-]')].map(element => [element.id, element]));
   const get = id => elements.get('screenshot-' + id);
   const list = get('list');
+  const detail = get('detail');
+  const detailScroll = detail.querySelector('.screenshot-detail-scroll');
+  const mobile = matchMedia('(max-width:760px)');
   const scroll = get('scroll');
   const note = get('note');
   const edits = new Map();
   const picked = new Set();
-  const saving = new Map();
-  const saveTimers = new Map();
-  const noteErrors = new Set();
+  const newNode = 'new';
+  const draftDatabase = openScreenshotDraftDatabase();
   let records = new Map();
-  let active = null;
+  let active;
+  let sheetOpen = false;
   let nextBefore = null;
   let loadedExtra = false;
   let pendingPage;
   let mutation = 0;
   let importBusy = false;
-  let createBusy = false;
+  let saving = null;
   let selecting = false;
+  let autoRefresh = false;
   let attachmentId;
-  let composingNote;
   let selectionBusy = false;
   let deleting = null;
   let native = {};
   let renderedList;
+  let draftReady = false;
+  let draftRevision;
+  let draftWrite;
+  let draftNeedsWrite = false;
+  let draftError = '';
 
   const post = (operation, body) => request('/api/draft/timeline/' + operation, {
     method:'POST', body:JSON.stringify(body),
@@ -64,7 +101,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const dayName = item => screenshotDay.format(item.created_at * 1000);
   const labelTime = item => dayName(item) + ' · ' + timeText(item.created_at);
   const ordered = () => [...records.values()].sort((a,b) => b.created_at-a.created_at);
-  const viewer = mountScreenshotViewer(get('viewer'), {onSave: async (item, png) => {
+  const isForeground = () => list.isConnected && !document.hidden && document.hasFocus();
+  const viewer = mountScreenshotViewer(get('viewer'), {confirmAction, onSave: async (item, png) => {
     const params = new URLSearchParams({
       id:item.id, v:new URL(item.url, location.origin).searchParams.get('v') || '0',
     });
@@ -91,38 +129,149 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintActions();
   }
 
+  function canSave(id) {
+    const edit = edits.get(id);
+    if (!edit) return false;
+    return Boolean(edit.attachment || (id === newNode ? edit.note?.trim() : edit.note !== records.get(id)?.note));
+  }
+
+  function selectDefaultRecord() {
+    if (active !== undefined || !draftReady || mobile.matches) return;
+    active = canSave(newNode) ? newNode : records.keys().next().value;
+  }
+
+  async function restoreNewDraft() {
+    try {
+      const database = await draftDatabase;
+      const snapshot = await screenshotDraftTransaction(database, 'readonly', store => store.get(screenshotDraftKey));
+      if (snapshot) {
+        draftRevision = snapshot.revision;
+        const attachment = snapshot.attachment;
+        edits.set(newNode, {
+          note:snapshot.note,
+          attachment:attachment && {...attachment, preview:attachment.file ? URL.createObjectURL(attachment.file) : null},
+        });
+      }
+    } catch (error) {
+      draftError = '草稿无法保留。' + error.message;
+    } finally {
+      draftReady = true;
+      selectDefaultRecord();
+      paint();
+    }
+  }
+
+  function queueDraftWrite() {
+    draftNeedsWrite = true;
+    draftError = '';
+    if (!draftWrite) draftWrite = flushNewDraft();
+  }
+
+  async function flushNewDraft() {
+    try {
+      const database = await draftDatabase;
+      while (draftNeedsWrite) {
+        draftNeedsWrite = false;
+        if (canSave(newNode)) {
+          const {note, attachment} = edits.get(newNode);
+          const revision = crypto.randomUUID();
+          const draft = {
+            revision, note,
+            attachment:attachment && {file:attachment.file, path:attachment.path, name:attachment.name},
+          };
+          await screenshotDraftTransaction(database, 'readwrite', store => store.put(draft, screenshotDraftKey));
+          draftRevision = revision;
+        } else if (draftRevision) {
+          await screenshotDraftTransaction(database, 'readwrite', store => {
+            const previous = store.get(screenshotDraftKey);
+            previous.onsuccess = () => {
+              // An older tab must not clear a draft written by a newer tab.
+              if (previous.result?.revision === draftRevision) store.delete(screenshotDraftKey);
+            };
+            return previous;
+          });
+          draftRevision = undefined;
+        }
+      }
+    } catch (error) {
+      draftError = '草稿无法保留。' + error.message;
+      if (!canSave(newNode) && draftRevision) notify('无法清除之前的草稿。' + error.message, true);
+    } finally {
+      draftWrite = null;
+      if (active === newNode) paintDetail();
+    }
+  }
+
+  function clearEdit(id) {
+    const preview = edits.get(id)?.attachment?.preview;
+    if (preview) URL.revokeObjectURL(preview);
+    edits.delete(id);
+    if (id === newNode) queueDraftWrite();
+  }
+
+  function paintRefresh() {
+    const button = get('refresh');
+    button.setAttribute('aria-pressed', autoRefresh);
+    button.toggleAttribute('data-paused', autoRefresh && !isForeground());
+  }
+
   function paintActions() {
     const item = records.get(active);
     const showBatch = selecting || picked.size > 0;
     get('select').setAttribute('aria-pressed', selecting);
+    paintRefresh();
     get('picked').hidden = !showBatch;
     get('copy-batch').hidden = get('export').hidden = !showBatch;
-    get('picked').textContent = '已选 ' + picked.size + ' 条';
+    get('picked').textContent = picked.size + ' 条';
     get('copy-batch').disabled = !picked.size || !native.available || selectionBusy;
     get('export').disabled = !picked.size || selectionBusy;
-    get('copy').disabled = !item || !(item.url || item.note || edits.get(active)) || !native.available || selectionBusy || deleting != null;
-    get('delete').disabled = !item || deleting != null || selectionBusy || importBusy;
+    const isNew = active === newNode;
+    if (!isNew || saving === newNode) detail.classList.remove('is-dropping');
+    const writing = saving !== null || deleting !== null;
+    const attachment = edits.get(active)?.attachment;
+    get('copy').hidden = get('delete').hidden = !item;
+    get('copy').disabled = !item || !(item.url || item.note.trim()) || !native.available || selectionBusy || writing;
+    get('delete').disabled = !item || writing || selectionBusy || importBusy;
     for (const id of ['expand', 'annotate', 'preview-open']) {
       get(id).hidden = !item?.url;
-      get(id).disabled = deleting === active;
+      get(id).disabled = writing;
     }
-    get('attach').hidden = !item || Boolean(item.url);
-    get('attach').disabled = importBusy || deleting === active;
-    get('create').disabled = createBusy;
-    get('refresh').disabled = Boolean(pendingPage);
+    get('attach').hidden = !(item || isNew) || Boolean(item?.url || attachment);
+    get('attach').disabled = writing || importBusy;
+    get('detach').disabled = saving === active;
+    const dirty = canSave(active);
+    get('back').hidden = !isNew || !mobile.matches;
+    get('close').hidden = isNew || !mobile.matches;
+    get('save').hidden = !isNew;
+    get('back').disabled = get('close').disabled = saving === active;
+    get('save-edit').hidden = !item || !dirty;
+    get('save-edit').disabled = get('save').disabled = writing || importBusy || !dirty;
     get('more').hidden = nextBefore == null;
     get('more').disabled = Boolean(pendingPage);
   }
 
   function paintList() {
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+    const currentId = !selecting && (!mobile.matches || sheetOpen) ? active : null;
+    const creating = currentId === newNode;
+    const today = screenshotDay.format(Date.now());
     let date;
-    let markup = '';
+    let markup = `<ul class="screenshot-new"><li class="screenshot-row is-new${creating?' active':''}">
+      <button type="button" id="screenshot-create" class="screenshot-record" data-node="${newNode}" data-focus="node-new"
+        ${selecting||!draftReady?'disabled':creating?'aria-current="true"':''}>
+        <span class="screenshot-text-thumb" aria-hidden="true">${icon('plus')}</span>
+        <span class="screenshot-row-text"><strong>新建记录</strong>
+          ${canSave(newNode)?'<span class="screenshot-summary">有草稿</span>':''}</span>
+      </button>
+    </li></ul>`;
     for (const item of ordered()) {
       const currentDay = dayName(item);
       if (currentDay !== date) {
         if (date) markup += '</ul></section>';
-        markup += `<section class="screenshot-day"><h2>${escapeHTML(currentDay)}</h2><ul>`;
+        const weekday = currentDay === today ? '今天' : screenshotWeekday.format(item.created_at * 1000);
+        const day = escapeHTML(currentDay);
+        markup += `<section class="screenshot-day"><h2><time datetime="${day}">${day}</time>
+          <span>${escapeHTML(weekday)}</span></h2><ul>`;
         date = currentDay;
       }
       const id = escapeHTML(item.id);
@@ -131,23 +280,21 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       const thumb = item.url
         ? `<img src="${escapeHTML(item.url)}" alt="" loading="lazy">`
         : `<span class="screenshot-text-thumb" aria-hidden="true">${icon('file')}</span>`;
-      markup += `<li class="screenshot-row${item.id===active?' active':''}">
-        <label class="screenshot-pick">
-          <input type="checkbox" data-pick="${id}" data-focus="pick-${id}"
-            aria-label="勾选 ${time} ${escapeHTML(summary.slice(0,70))}" ${picked.has(item.id)?'checked':''}>
-        </label>
-        <button type="button" class="screenshot-record" data-node="${id}" data-focus="node-${id}"
-          ${item.id===active?'aria-current="true"':''}>
+      const selected = selecting && picked.has(item.id);
+      const current = item.id === currentId;
+      const selectionState = selecting ? `aria-pressed="${selected}"` : current ? 'aria-current="true"' : '';
+      markup += `<li class="screenshot-row${current?' active':''}${selected?' is-picked':''}">
+        <button type="button" class="screenshot-record" data-node="${id}" data-focus="node-${id}" ${selectionState}>
           ${thumb}
           <span class="screenshot-row-text">
             <time datetime="${new Date(item.created_at*1000).toISOString()}">${time}</time>
-            <span>${escapeHTML(summary)}</span>
+            <span class="screenshot-summary" title="${escapeHTML(summary)}">${escapeHTML(summary)}</span>
           </span>
         </button>
       </li>`;
     }
     if (date) markup += '</ul></section>';
-    else if (!pendingPage) markup = emptyState('暂无记录','','camera');
+    else if (!pendingPage) markup += emptyState('暂无记录','','camera');
     if (renderedList === markup) return;
     renderedList = markup;
     const scrollTop = scroll.scrollTop;
@@ -158,71 +305,112 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function paintDetail() {
     const item = records.get(active);
-    get('detail-empty').hidden = Boolean(item);
-    get('detail-content').hidden = !item;
-    if (!item) return;
+    const isNew = active === newNode;
+    const visible = Boolean(item || isNew);
+    get('detail-empty').hidden = visible;
+    get('detail-content').hidden = !visible;
+    if (!visible) return;
 
-    const shown = get('preview');
-    if (shown.getAttribute('src') !== item.url) {
-      if (item.url) shown.src = item.url;
-      else shown.removeAttribute('src');
-    }
-    shown.alt = '截图';
+    const edit = edits.get(active);
+    const attachment = edit?.attachment;
+    paintImage(get('preview'), item?.url);
+    const pending = get('pending-preview');
+    paintImage(pending, attachment?.preview);
+    pending.hidden = !attachment?.preview;
+    get('attachment').hidden = !attachment;
+    const filename = get('attachment-name');
+    filename.textContent = filename.title = attachment?.name ?? '';
+
     const timestamp = get('detail-time');
-    timestamp.dateTime = new Date(item.created_at * 1000).toISOString();
-    timestamp.textContent = labelTime(item);
-    const value = edits.get(active) ?? item.note;
+    timestamp.hidden = isNew;
+    get('detail-new').hidden = !isNew;
+    if (item) {
+      timestamp.dateTime = new Date(item.created_at * 1000).toISOString();
+      timestamp.textContent = labelTime(item);
+    }
+    const value = edit?.note ?? item?.note ?? '';
     if (note.value !== value) note.value = value;
-    note.placeholder = item.url ? '添加备注' : '记下想法';
-    note.disabled = deleting === active;
+    note.disabled = deleting === active || saving === active;
+
     const state = get('note-status');
-    const failed = noteErrors.has(active);
-    state.classList.toggle('error', failed);
-    state.textContent = failed ? '保存失败，重新编辑可重试' : saving.has(active) ? '正在保存…' : '';
+    const dirty = canSave(active);
+    const error = edit?.error || (isNew && dirty ? draftError : '');
+    state.classList.toggle('error', Boolean(error));
+    const dirtyStatus = isNew ? (draftWrite ? '正在保留草稿…' : '草稿已保留') : '未保存';
+    state.textContent = error || (saving === active ? '正在保存…' : dirty ? dirtyStatus : '');
+    state.title = state.textContent;
+  }
+
+  function paintImage(image, url) {
+    if (url) {
+      if (image.getAttribute('src') !== url) image.src = url;
+    } else if (image.hasAttribute('src')) image.removeAttribute('src');
   }
 
   function paint() {
     paintList();
     paintDetail();
     paintActions();
+    const open = mobile.matches && sheetOpen && (active === newNode || records.has(active));
+    detail.classList.toggle('is-sheet-open', open);
+    detail.inert = mobile.matches && !open;
+    get('history').inert = open;
   }
 
-  function queueNote(id) {
-    clearTimeout(saveTimers.get(id));
-    if (composingNote !== id) saveTimers.set(id, setTimeout(() => void saveNote(id), 450));
+  function openRecord(id) {
+    active = id;
+    sheetOpen = mobile.matches;
+    paint();
+    detailScroll.scrollTop = 0;
+    if (sheetOpen) get(id === newNode ? 'back' : 'close').focus({preventScroll:true});
+    else if (id === newNode) note.focus({preventScroll:true});
   }
 
-  function saveNote(id) {
-    clearTimeout(saveTimers.get(id));
-    saveTimers.delete(id);
-    if (saving.has(id)) return saving.get(id);
-    if (!edits.has(id) || deleting === id) return Promise.resolve(true);
-    const value = edits.get(id);
-    noteErrors.delete(id);
-    const pending = post('note', {id, note:value}).then(item => {
+  function closeDetail() {
+    const id = active;
+    detail.classList.remove('is-dropping');
+    if (mobile.matches) sheetOpen = false;
+    else active = null;
+    paint();
+    const row = [...list.querySelectorAll('[data-node]')].find(button => button.dataset.node === id);
+    (row && !row.disabled ? row : get('select')).focus({preventScroll:true});
+  }
+
+  async function saveRecord() {
+    if (get('save').disabled) return;
+    const id = active;
+    const edit = edits.get(id);
+    const {note:value, attachment} = edit;
+    const isNew = id === newNode;
+    delete edit.error;
+    saving = id;
+    paint();
+    try {
+      let item;
+      if (attachment) {
+        const target = isNew ? null : id;
+        const text = isNew ? (value?.trim() ? value : '') : value;
+        item = attachment.file ? await uploadPicture(attachment.file, target, text) :
+          await importPicturePath(attachment.path, target, text);
+      } else {
+        item = isNew ? await post('create', {note:value}) : await post('note', {id, note:value});
+      }
       mutation++;
-      if (records.has(id)) records.set(id, {...records.get(id), note:item.note});
-      if (edits.get(id) === value) edits.delete(id);
-      if (edits.has(id) && !saveTimers.has(id) && deleting !== id) queueNote(id);
-      return true;
-    }).catch(error => {
-      noteErrors.add(id);
-      notify('备注保存失败。' + error.message, true);
-      return false;
-    }).finally(() => {
-      saving.delete(id);
+      records.set(item.id, item);
+      clearEdit(id);
+      if (active === id) active = item.id;
+      notify('记录已保存');
+    } catch (error) {
+      edit.error = '保存失败。' + error.message;
+      notify(edit.error, true);
+    } finally {
+      saving = null;
       paint();
-    });
-    saving.set(id, pending);
-    paintDetail();
-    return pending;
-  }
-
-  async function flushNote(id) {
-    while (edits.has(id) || saving.has(id)) {
-      if (deleting === id || !await saveNote(id)) return false;
+      if (active === id || (isNew && !edits.has(id))) {
+        // Save is disabled after a successful write. Keep keyboard focus in the detail.
+        if (document.activeElement === document.body && list.isConnected) note.focus({preventScroll:true});
+      }
     }
-    return true;
   }
 
   function loadPage(more = false) {
@@ -237,7 +425,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       records = mergeScreenshotPage(records, data, {more, retainOlder:loadedExtra});
       if (more || !loadedExtra || data.next_before == null) nextBefore = data.next_before;
       loadedExtra = (more || loadedExtra) && records.size > data.items.length;
-      if (!records.has(active)) active = records.keys().next().value ?? null;
+      selectDefaultRecord();
+      if (typeof active === 'string' && active !== newNode && !records.has(active)) active = null;
       for (const id of picked) if (!records.has(id)) picked.delete(id);
       const archive = get('legacy');
       archive.hidden = !data.legacy_text_url;
@@ -259,7 +448,6 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     selectionBusy = true;
     paintActions();
     try {
-      if (!(await Promise.all(ids.map(flushNote))).every(Boolean)) return;
       if (operation === 'copy') {
         await post('copy', {ids});
         notify(ids.length===1?'已复制记录':'已按勾选顺序复制 ' + ids.length + ' 条记录');
@@ -288,12 +476,24 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
-  function uploadPicture(file, id) {
+  function pictureType(file) {
+    if (file.size > draftImageMaxBytes) throw new Error('单张图片不能超过 24 MiB');
     const type = draftImageTypes[file.name.split('.').pop().toLowerCase()] || file.type;
     if (!Object.values(draftImageTypes).includes(type)) throw new Error('不支持的图片类型');
+    return type;
+  }
+
+  function uploadPicture(file, id, note) {
+    const headers = {'Content-Type':pictureType(file)};
+    if (note !== undefined) headers['X-Focus-Note'] = encodeURIComponent(note);
     const params = new URLSearchParams({name:file.name});
     if (id) params.set('id', id);
-    return request('/api/draft/import?' + params, {method:'POST', body:file, headers:{'Content-Type':type}});
+    return request('/api/draft/import?' + params, {method:'POST', body:file, headers});
+  }
+
+  function importPicturePath(path, id, note) {
+    const query = id ? '?id=' + encodeURIComponent(id) : '';
+    return request('/api/draft/import' + query, {method:'POST', body:JSON.stringify({path, note})});
   }
 
   async function importPictures(files, paths = []) {
@@ -308,15 +508,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     for (const path of paths) {
       try {
-        imported.push(await request('/api/draft/import', {method:'POST', body:JSON.stringify({path})}));
+        imported.push(await importPicturePath(path));
       } catch (error) { errors.push(error.message); }
     }
     if (imported.length) {
       await pendingPage;
       await loadPage();
       const last = imported.at(-1);
-      if (records.has(last.id)) active = last.id;
-      paint();
+      if (records.has(last.id)) openRecord(last.id);
     }
     if (errors.length) notify('图片导入失败。' + errors.join('；'), true);
     else notify('已导入 ' + imported.length + ' 张图片');
@@ -324,103 +523,81 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintActions();
   }
 
-  async function attachPicture(file, id) {
-    if (importBusy || !file) return;
-    importBusy = true;
-    paintActions();
-    try {
-      updateMedia(await uploadPicture(file, id));
-    } catch (error) {
-      notify('添加图片失败。' + error.message, true);
-    } finally {
-      importBusy = false;
-      paintActions();
-    }
+  function setAttachment(id, attachment) {
+    const previous = edits.get(id);
+    if (previous?.attachment?.preview) URL.revokeObjectURL(previous.attachment.preview);
+    edits.set(id, {note:previous?.note, attachment});
+    if (!attachment && previous?.note === undefined) edits.delete(id);
+    if (id === newNode) queueDraftWrite();
+    paint();
   }
 
-  get('create').addEventListener('click', async () => {
-    if (createBusy) return;
-    createBusy = true;
-    paintActions();
+  function stagePicture(id, file, path) {
+    if (saving === id || deleting === id || (id !== newNode && (!records.has(id) || records.get(id).url))) return;
     try {
-      const item = await post('create', {note:''});
-      mutation++;
-      records.set(item.id, item);
-      active = item.id;
-      paint();
-      scroll.scrollTop = 0;
-      get('detail-content').querySelector('.screenshot-detail-scroll').scrollTop = 0;
-      note.focus({preventScroll:true});
+      if (file) pictureType(file);
+      const name = file?.name || path.split(/[\\/]/).at(-1).replace(/"$/, '');
+      const preview = file ? URL.createObjectURL(file) : null;
+      setAttachment(id, {file, path, name, preview});
     } catch (error) {
-      notify('新建失败。' + error.message, true);
-    } finally {
-      createBusy = false;
-      paintActions();
+      notify('添加图片失败。' + error.message, true);
     }
-  });
+  }
 
   list.addEventListener('click', event => {
     const row = event.target.closest('[data-node]');
-    if (!row) return;
-    active = row.dataset.node;
-    paint();
-    get('detail-content').querySelector('.screenshot-detail-scroll').scrollTop = 0;
-  });
-  list.addEventListener('change', event => {
-    const checkbox = event.target;
-    const id = checkbox.dataset.pick;
-    if (!id) return;
-    if (checkbox.checked && picked.size >= 256) {
-      checkbox.checked = false;
-      notify('单次最多勾选 256 条记录', true);
+    if (!row || row.disabled) return;
+    const id = row.dataset.node;
+    if (selecting) {
+      if (id === newNode) return;
+      if (picked.has(id)) picked.delete(id);
+      else if (picked.size >= 256) {
+        notify('单次最多勾选 256 条记录', true);
+        return;
+      } else picked.add(id);
+      paintList();
+      paintActions();
       return;
     }
-    if (checkbox.checked) picked.add(id);
-    else picked.delete(id);
-    paintActions();
+    openRecord(id);
   });
 
-  function recordNoteEdit() {
+  note.addEventListener('input', () => {
     if (!active) return;
-    if (note.value === records.get(active)?.note && !saving.has(active)) edits.delete(active);
-    else edits.set(active, note.value);
-    noteErrors.delete(active);
-    queueNote(active);
+    const value = note.value === (records.get(active)?.note ?? '') ? undefined : note.value;
+    const attachment = edits.get(active)?.attachment;
+    if (value === undefined && !attachment) edits.delete(active);
+    else edits.set(active, {note:value, attachment});
+    if (active === newNode) {
+      queueDraftWrite();
+      paintList();
+    }
     paintDetail();
     paintActions();
-  }
-  note.addEventListener('input', recordNoteEdit);
-  note.addEventListener('compositionstart', () => {
-    composingNote = active;
-    clearTimeout(saveTimers.get(active));
-    saveTimers.delete(active);
-  });
-  note.addEventListener('compositionend', () => {
-    composingNote = null;
-    recordNoteEdit();
-  });
-  note.addEventListener('blur', () => {
-    composingNote = null;
-    void flushNote(active);
   });
 
-  get('delete').addEventListener('click', async () => {
-    const id = active;
-    if (get('delete').disabled) return;
-    const message = records.get(id).url ? '删除这条记录？本机图片文件也会移除。' : '删除这条记录？';
-    if (!window.confirm(message)) return;
+  for (const id of ['save', 'save-edit']) get(id).addEventListener('click', () => void saveRecord());
+  get('back').addEventListener('click', closeDetail);
+  get('close').addEventListener('click', closeDetail);
+  detail.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && mobile.matches && sheetOpen && saving !== active) closeDetail();
+  });
+  mobile.addEventListener('change', () => {
+    selectDefaultRecord();
+    paint();
+  });
+
+  async function deleteRecord(id) {
     deleting = id;
     paint();
     try {
-      await saving.get(id);
       await post('delete', {id});
       mutation++;
       const visible = ordered();
       const index = visible.findIndex(item => item.id === id);
       records.delete(id);
       picked.delete(id);
-      edits.delete(id);
-      noteErrors.delete(id);
+      clearEdit(id);
       if (active === id) active = visible[index + 1]?.id ?? visible[index - 1]?.id ?? null;
       notify('记录已删除');
     } catch (error) {
@@ -430,12 +607,18 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       paint();
       if (!records.size && nextBefore != null) void loadPage(true);
     }
+  }
+
+  get('delete').addEventListener('click', () => {
+    const id = active;
+    if (get('delete').disabled) return;
+    confirmAction('删除这条记录？', '删除', () => void deleteRecord(id));
   });
 
   get('copy').addEventListener('click', () => void runSelection([active], 'copy'));
   get('select').addEventListener('click', () => {
     selecting = !selecting;
-    list.classList.toggle('is-selecting', selecting);
+    paintList();
     paintActions();
   });
   get('copy-batch').addEventListener('click', () => void runSelection([...picked], 'copy'));
@@ -446,7 +629,11 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       if (item?.url) viewer.open(item, id === 'annotate', labelTime(item));
     });
   }
-  get('refresh').addEventListener('click', () => void loadPage());
+  get('refresh').addEventListener('click', () => {
+    autoRefresh = !autoRefresh;
+    paintRefresh();
+    void refreshVisible();
+  });
   get('more').addEventListener('click', () => void loadPage(true));
   get('attach').addEventListener('click', () => {
     attachmentId = active;
@@ -455,34 +642,75 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   get('files').addEventListener('change', event => {
     const [file] = event.target.files;
     event.target.value = '';
-    if (attachmentId) void attachPicture(file, attachmentId);
+    if (attachmentId && file) stagePicture(attachmentId, file);
     attachmentId = null;
   });
+  get('detach').addEventListener('click', () => {
+    setAttachment(active, undefined);
+    get('attach').focus({preventScroll:true});
+  });
 
-  // Timeline and note can coexist without interpreting pasted note text as an image path.
+  const droppingFile = event => active === newNode && event.dataTransfer?.types.includes('Files');
+  detail.addEventListener('dragover', event => {
+    if (!droppingFile(event)) return;
+    event.preventDefault();
+    const allowed = saving !== newNode;
+    event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
+    detail.classList.toggle('is-dropping', allowed);
+  });
+  detail.addEventListener('dragleave', event => {
+    if (!detail.contains(event.relatedTarget)) detail.classList.remove('is-dropping');
+  });
+  detail.addEventListener('drop', event => {
+    if (!droppingFile(event)) return;
+    event.preventDefault();
+    detail.classList.remove('is-dropping');
+    if (saving === newNode) return;
+    const files = event.dataTransfer.files;
+    if (files.length === 1) stagePicture(newNode, files[0]);
+    else if (files.length > 1) notify('每条记录可添加一张图片。', true);
+  });
+
   document.addEventListener('paste', event => {
-    if (!list.isConnected || event.target.closest?.('input, textarea, [contenteditable]')) return;
+    if (!list.isConnected || get('viewer').open) return;
     const data = event.clipboardData;
     if (!data) return;
     const files = [...data.files];
-    const paths = data.getData('text/plain').split(/\r?\n/).map(draftPath).filter(Boolean);
+    const text = data.getData('text/plain');
+    const editable = event.target.closest?.('input, textarea, [contenteditable]');
+    const path = draftPath(text);
+    if (active === newNode && (!editable || editable === note) && (path || files.length === 1 && !text.trim())) {
+      event.preventDefault();
+      stagePicture(newNode, path ? null : files[0], path);
+      return;
+    }
+    if (editable) return;
+    const paths = text.split(/\r?\n/).map(draftPath).filter(Boolean);
     if (!files.length && !paths.length) return;
     event.preventDefault();
     void importPictures(paths.length ? [] : files, paths);
   });
   const refreshVisible = () => {
-    if (list.isConnected && !document.hidden) void loadPage();
+    if (autoRefresh && isForeground()) return loadPage();
   };
-  window.addEventListener('focus', refreshVisible);
-  document.addEventListener('visibilitychange', refreshVisible);
+  window.addEventListener('focus', () => {
+    paintRefresh();
+    void refreshVisible();
+  });
+  window.addEventListener('blur', paintRefresh);
+  document.addEventListener('visibilitychange', paintRefresh);
   window.addEventListener('beforeunload', event => {
-    if (!edits.size && !viewer.hasChanges()) return;
+    const dirtyExisting = [...edits.keys()].some(id => id !== newNode && canSave(id));
+    const dirtyDraft = draftWrite || saving === newNode || (draftError && canSave(newNode));
+    if (!dirtyExisting && !dirtyDraft && !viewer.hasChanges()) return;
     event.preventDefault();
     event.returnValue = '';
   });
 
+  detail.inert = mobile.matches;
+  void restoreNewDraft();
   void loadPage();
-  return {refresh:loadPage, showNative};
+  return {refresh:loadPage, refreshVisible, refreshDateLabels:paintList, showNative};
 }
 
 function mountHotkeySettings(form, {request, onUpdate}) {
