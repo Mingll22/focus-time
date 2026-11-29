@@ -198,9 +198,13 @@ function mountScreenshotViewer(dialog, {onSave}) {
     const mark = {tool, color, weight:weight * pointer.xScale, points:[start]};
     if (tool === 'text') {
       finishText();
-      textMark = {...mark, fontSize:Math.round(18 * pointer.xScale)};
-      input.style.left = Math.min(start.x / image.naturalWidth * 100, 76) + '%';
-      input.style.top = Math.max(0, Math.min(start.y / pointer.yScale, bounds.height - 35)) + 'px';
+      const x = Math.max(0, Math.min(start.x / pointer.xScale, bounds.width - Math.min(72, bounds.width / 2)));
+      const y = Math.max(0, Math.min(start.y / pointer.yScale, bounds.height - 24));
+      textMark = {...mark, points:[{x:x * pointer.xScale, y:y * pointer.yScale}], fontSize:Math.round(18 * pointer.xScale)};
+      input.style.left = x + 'px';
+      input.style.top = y + 'px';
+      input.style.width = (bounds.width - x) + 'px';
+      input.style.color = mark.color;
       input.hidden = false;
       input.focus();
     } else {

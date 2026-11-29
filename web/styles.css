@@ -271,17 +271,27 @@
 }
 
 .screenshot-workspace {
+  --screenshot-gutter:clamp(10px,1.6vw,20px);
+  --screenshot-lane:color-mix(in srgb,var(--panel) 32%,var(--blue-soft));
+  --screenshot-track:color-mix(in srgb,var(--blue) 43%,var(--line));
+  --screenshot-dot:color-mix(in srgb,var(--blue) 20%,var(--blue-soft));
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);
   block-size:max(360px,calc(100dvh - 184px));padding:0;overflow:hidden
 }
 .screenshot-history,.screenshot-detail,.screenshot-detail-content {min-width:0;min-height:0}
 .screenshot-history,.screenshot-detail-content {display:grid;grid-template-rows:45px minmax(0,1fr)}
-.screenshot-history {grid-template-rows:45px 39px minmax(0,1fr);border-inline-end:1px solid var(--line)}
+.screenshot-history {
+  grid-template-rows:45px auto minmax(0,1fr);
+  background:var(--screenshot-lane);border-inline-end:1px solid var(--line)
+}
 .screenshot-detail {display:grid}
 .screenshot-actions,.screenshot-bar,.screenshot-note-label {display:flex;align-items:center;gap:6px}
 .screenshot-actions kbd {font-size:12px;padding:5px 8px;white-space:nowrap}
 #screenshot-native-status {color:var(--red);max-width:22rem}
-.screenshot-bar {justify-content:space-between;padding-inline:clamp(10px,1.6vw,20px)}
+.screenshot-bar {
+  justify-content:space-between;padding-inline:var(--screenshot-gutter);
+  background:var(--panel);box-shadow:inset 0 -1px var(--line)
+}
 .screenshot-bar h2 {font-size:15px;white-space:nowrap}
 .screenshot-bar .icon-button {width:32px;height:32px;border-radius:8px;background:transparent}
 .screenshot-bar .icon-button:is(:hover:not(:disabled),[aria-pressed=true]) {background:var(--blue-soft);color:var(--blue)}
@@ -290,34 +300,34 @@
 .screenshot-bar #screenshot-delete {color:var(--red)}
 .screenshot-bar #screenshot-delete:hover:not(:disabled) {background:var(--muted-bg)}
 .screenshot-scroll {min-height:0;overflow:auto;scrollbar-gutter:stable;overscroll-behavior:contain}
-.screenshot-history .screenshot-scroll {position:relative;padding:4px 8px 12px clamp(10px,1.6vw,20px)}
-.screenshot-create-slot {padding:0 10px 4px clamp(10px,1.6vw,20px)}
-.screenshot-create {
-  width:100%;height:35px;display:flex;align-items:center;gap:9px;padding:0 8px;
-  border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--blue);
-  font-size:13px;font-weight:650;text-align:start
+.screenshot-history .screenshot-scroll,.screenshot-composer {
+  position:relative;padding-inline:var(--screenshot-gutter) 8px;scrollbar-gutter:stable
 }
-.screenshot-create:hover:not(:disabled) {background:var(--blue-soft)}
-.screenshot-create-sign {width:25px;height:25px;display:grid;place-items:center;border-radius:6px;background:var(--blue-soft)}
-.screenshot-create-sign .icon {width:16px;height:16px}
+.screenshot-history .screenshot-scroll {padding-block:0 12px}
+.screenshot-composer {padding-block-start:9px;overflow:hidden}
+.screenshot-history .screenshot-list,.screenshot-composer ul {position:relative}
 .screenshot-list {position:relative;min-block-size:100%}
-.screenshot-list:has(.screenshot-day)::before {
-  content:"";position:absolute;inset-block:27px 0;inset-inline-start:12px;
-  border-inline-start:1px solid var(--line);pointer-events:none
+.screenshot-list::before,.screenshot-composer ul::before {
+  content:"";position:absolute;inset-block:0;inset-inline-start:12px;
+  border-inline-start:2px solid var(--screenshot-track);pointer-events:none
 }
+.screenshot-composer ul::before {inset-block-start:27px}
 .screenshot-day {position:relative}
 .screenshot-day + .screenshot-day {margin-top:18px}
-.screenshot-day h2 {position:relative;background:var(--panel);color:var(--muted);font-size:12px;font-weight:650;margin-bottom:7px}
+.screenshot-day h2 {
+  position:relative;background:var(--screenshot-lane);color:var(--muted);
+  font-size:12px;font-weight:650;padding-block:2px 6px
+}
 .screenshot-day ul {list-style:none;margin:0;padding:0 0 0 27px}
 .screenshot-row {
   position:relative;min-width:0;block-size:55px;border-radius:9px;padding:0 5px;margin-bottom:3px
 }
 .screenshot-row::before {
-  content:"";position:absolute;inset-inline-start:-18px;top:calc(50% - 4px);
-  width:8px;height:8px;border:1px solid var(--line);border-radius:50%;background:var(--panel)
+  content:"";position:absolute;inset-inline-start:-20px;top:calc(50% - 6px);
+  width:12px;height:12px;border:2px solid var(--screenshot-track);border-radius:50%;background:var(--screenshot-dot)
 }
-.screenshot-row:hover {background:var(--muted-bg)}
-.screenshot-row.active {background:var(--blue-soft)}
+.screenshot-row:hover {background:var(--blue-soft)}
+.screenshot-row.active {background:var(--blue-soft);box-shadow:inset 0 0 0 1px var(--screenshot-track)}
 .screenshot-row.active::before {background:var(--blue);border-color:var(--blue)}
 .screenshot-list.is-selecting .screenshot-row::before,
 .screenshot-list:not(.is-selecting) .screenshot-pick {display:none}
@@ -327,7 +337,7 @@
 }
 .screenshot-pick input {
   appearance:none;display:grid;place-items:center;width:18px;height:18px;margin:0;
-  border:1px solid var(--muted);border-radius:50%;background:var(--panel);cursor:pointer
+  border:2px solid var(--screenshot-track);border-radius:50%;background:var(--screenshot-dot);cursor:pointer
 }
 .screenshot-pick input:checked {background:var(--blue);border-color:var(--blue)}
 .screenshot-pick input:checked::after {
@@ -345,6 +355,8 @@
 }
 .screenshot-text-thumb {display:grid;place-items:center;color:var(--muted)}
 .screenshot-text-thumb .icon {width:17px;height:17px}
+.screenshot-create-thumb {background:var(--screenshot-dot);color:var(--blue);border-color:var(--screenshot-track)}
+#screenshot-create strong {font-size:13px;color:var(--blue)}
 .screenshot-row-text {min-width:0;display:grid;gap:1px}
 .screenshot-row-text time,#screenshot-detail-time {font-variant-numeric:tabular-nums}
 .screenshot-row-text time {font-size:12px;font-weight:650;color:var(--ink)}
@@ -352,10 +364,10 @@
 .screenshot-history-foot {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .screenshot-history-foot:has(> :not([hidden])) {padding:8px 0 3px}
 .screenshot-scroll:has(.screenshot-history-foot > :not([hidden])) .screenshot-list {min-block-size:0}
-.screenshot-detail-scroll {padding:6px clamp(12px,2.2vw,28px) 24px}
+.screenshot-detail-scroll {padding:12px clamp(12px,2.2vw,28px) 24px}
 .screenshot-preview {
   width:100%;block-size:clamp(160px,47dvh,540px);display:grid;place-items:center;padding:0;
-  background:var(--muted-bg);border:1px solid var(--line);border-radius:11px;overflow:hidden;cursor:zoom-in
+  background:var(--screenshot-lane);border:1px solid var(--line);border-radius:11px;overflow:hidden;cursor:zoom-in
 }
 .screenshot-preview img {width:100%;height:100%;min-height:0;object-fit:contain;display:block}
 .screenshot-note-field {margin-top:16px}
@@ -380,9 +392,10 @@
 .screenshot-editor-base {display:block;width:100%;height:100%;pointer-events:none}
 .screenshot-editor-ink {position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 .screenshot-image-stack input {
-  position:absolute;z-index:1;width:min(220px,85%);padding:5px 7px;
-  border:1px solid var(--blue);border-radius:6px;background:var(--input);color:var(--ink)
+  position:absolute;z-index:1;height:24px;padding:0;appearance:none;border:0;
+  background:transparent;caret-color:currentColor;font:18px/24px "Microsoft YaHei UI",sans-serif
 }
+.screenshot-image-stack input:focus {outline:none}
 .screenshot-editor-toolbar {display:grid;gap:5px;justify-self:end;max-width:100%}
 .screenshot-editor-tools,.screenshot-editor-options {
   display:flex;align-items:center;gap:3px;width:max-content;max-width:100%;padding:5px;
@@ -416,7 +429,7 @@
   }
   .screenshot-history {border-inline-end:0;border-block-end:1px solid var(--line)}
   .screenshot-history,.screenshot-detail-content {grid-template-rows:42px minmax(0,1fr)}
-  .screenshot-history {grid-template-rows:42px 39px minmax(0,1fr)}
+  .screenshot-history {grid-template-rows:42px auto minmax(0,1fr)}
   .screenshot-preview {block-size:clamp(145px,29dvh,330px)}
   .screenshot-viewer {width:calc(100% - 16px);height:calc(100dvh - 20px);padding:8px}
   .screenshot-editor-tools,.screenshot-editor-options {gap:2px}

@@ -417,6 +417,8 @@ class Drafts:
 
     def create_note(self, note):
         node_id, created_at, note = uuid.uuid4().hex, time.time(), _note(note)
+        if not note.strip():
+            raise ValueError("请先输入文字或添加图片")
         with closing(self._connect()) as db, db:
             db.execute("INSERT INTO timeline (id, created_at, note) VALUES (?, ?, ?)", (node_id, created_at, note))
             node = self._get_node(db, node_id)
@@ -492,11 +494,11 @@ class Drafts:
         name = datetime.now().strftime("截图 %Y-%m-%d %H-%M-%S.png")
         return self._add_image(png_bytes, name, expected_mime="image/png", screenshot=True, note=_note(note))
 
-    def import_bytes(self, data, name, content_type, *, node_id=None):
-        return self._add_image(data, name, expected_mime=UPLOAD_TYPES[content_type], reuse_upload=True,
+    def import_bytes(self, data, name, content_type, *, node_id=None, new_record=False):
+        return self._add_image(data, name, expected_mime=UPLOAD_TYPES[content_type], reuse_upload=not new_record,
                                node_id=node_id)
 
-    def import_path(self, value, *, node_id=None):
+    def import_path(self, value, *, node_id=None, new_record=False):
         source = _source_path(value)
         if source.suffix.lower() not in IMAGE_SUFFIXES:
             raise ValueError("仅支持 PNG、JPEG、GIF 和 BMP 图片路径")
@@ -507,7 +509,7 @@ class Drafts:
             if not resolved.is_file():
                 raise ValueError("图片路径须指向文件")
             managed_name = MANAGED_STEM.fullmatch(resolved.stem)
-            if node_id is None and resolved.parent == self.images and managed_name:
+            if node_id is None and not new_record and resolved.parent == self.images and managed_name:
                 with self._media_lock:
                     image = self._lookup_node(managed_name[1])
                     if image is not None and image["mime"] is not None and self._image_file(image) == resolved:

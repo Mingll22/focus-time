@@ -243,11 +243,17 @@ function screenshotLayout(){return `
           ${screenshotButton('export','导出所选','download','disabled hidden')}
         </div>
       </div>
-      <div class="screenshot-create-slot">
-        <button type="button" id="screenshot-create" class="screenshot-create">
-          <span class="screenshot-create-sign">${icon('plus')}</span><span>新建</span>
-        </button>
-      </div>
+      <section class="screenshot-day screenshot-composer">
+        <h2 id="screenshot-current-day"></h2>
+        <ul>
+          <li class="screenshot-row" id="screenshot-composer-row">
+            <button type="button" id="screenshot-create" class="screenshot-record">
+              <span class="screenshot-text-thumb screenshot-create-thumb" aria-hidden="true">${icon('plus')}</span>
+              <strong>新建</strong>
+            </button>
+          </li>
+        </ul>
+      </section>
       <div id="screenshot-scroll" class="screenshot-scroll">
         <div id="screenshot-list-state" class="stale-note" role="status"></div>
         <div id="screenshot-list" class="screenshot-list"></div>
@@ -258,7 +264,6 @@ function screenshotLayout(){return `
       </div>
     </section>
     <section class="screenshot-detail" id="screenshot-detail" aria-label="截图详情">
-      <div id="screenshot-detail-empty">${emptyState('选择一条记录','','camera')}</div>
       <div id="screenshot-detail-content" class="screenshot-detail-content" hidden>
         <div class="screenshot-bar">
           <h2><time id="screenshot-detail-time"></time></h2>
@@ -297,7 +302,7 @@ function renderShell(){
     if(!screenshotNodes){
       main.innerHTML=screenshotLayout();
       screenshotNodes=[...main.childNodes];
-      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,emptyState,timeText,icon});
+      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,timeText,icon});
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...screenshotNodes);
       void screenshotTimeline.refresh();

@@ -6,6 +6,7 @@ const draftImageTypes = {
 
 function draftPath(line) {
   const candidate = line.trim().replace(/^"([^"]+)"$/, '$1');
+  if (/[\r\n]/.test(candidate)) return null;
   let filename = candidate;
   if (/^file:\/\/\//i.test(candidate)) {
     try { filename = decodeURIComponent(candidate.slice(7)); }
@@ -31,7 +32,9 @@ function mergeScreenshotPage(records, page, {more, retainOlder}) {
   return items;
 }
 
-function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText, icon}) {
+function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText, icon}) {
+  const newNode = 'new';
+  const blank = {note:'', url:null};
   const elements = new Map([...root.querySelectorAll('[id^=screenshot-]')].map(element => [element.id, element]));
   const get = id => elements.get('screenshot-' + id);
   const list = get('list');
@@ -49,9 +52,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let pendingPage;
   let mutation = 0;
   let importBusy = false;
-  let createBusy = false;
+  let composer = {};
   let selecting = false;
-  let attachmentId;
+  let attachment;
   let composingNote;
   let selectionBusy = false;
   let deleting = null;
@@ -93,6 +96,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function paintActions() {
     const item = records.get(active);
+    const isNew = active === newNode;
+    get('composer-row').classList.toggle('active', isNew);
+    get('create').setAttribute('aria-current', isNew);
     const showBatch = selecting || picked.size > 0;
     get('select').setAttribute('aria-pressed', selecting);
     get('picked').hidden = !showBatch;
@@ -100,15 +106,15 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('picked').textContent = '已选 ' + picked.size + ' 条';
     get('copy-batch').disabled = !picked.size || !native.available || selectionBusy;
     get('export').disabled = !picked.size || selectionBusy;
+    get('copy').hidden = get('delete').hidden = !item;
     get('copy').disabled = !item || !(item.url || item.note || edits.get(active)) || !native.available || selectionBusy || deleting != null;
     get('delete').disabled = !item || deleting != null || selectionBusy || importBusy;
     for (const id of ['expand', 'annotate', 'preview-open']) {
       get(id).hidden = !item?.url;
       get(id).disabled = deleting === active;
     }
-    get('attach').hidden = !item || Boolean(item.url);
+    get('attach').hidden = !isNew && (!item || Boolean(item.url));
     get('attach').disabled = importBusy || deleting === active;
-    get('create').disabled = createBusy;
     get('refresh').disabled = Boolean(pendingPage);
     get('more').hidden = nextBefore == null;
     get('more').disabled = Boolean(pendingPage);
@@ -116,13 +122,16 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function paintList() {
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+    const today = screenshotDay.format();
+    get('current-day').textContent = today;
     let date;
     let markup = '';
     for (const item of ordered()) {
       const currentDay = dayName(item);
       if (currentDay !== date) {
         if (date) markup += '</ul></section>';
-        markup += `<section class="screenshot-day"><h2>${escapeHTML(currentDay)}</h2><ul>`;
+        const heading = currentDay === today ? '' : `<h2>${escapeHTML(currentDay)}</h2>`;
+        markup += `<section class="screenshot-day">${heading}<ul>`;
         date = currentDay;
       }
       const id = escapeHTML(item.id);
@@ -147,7 +156,6 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       </li>`;
     }
     if (date) markup += '</ul></section>';
-    else if (!pendingPage) markup = emptyState('暂无记录','','camera');
     if (renderedList === markup) return;
     renderedList = markup;
     const scrollTop = scroll.scrollTop;
@@ -157,8 +165,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function paintDetail() {
-    const item = records.get(active);
-    get('detail-empty').hidden = Boolean(item);
+    const item = active === newNode ? blank : records.get(active);
     get('detail-content').hidden = !item;
     if (!item) return;
 
@@ -169,8 +176,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     shown.alt = '截图';
     const timestamp = get('detail-time');
-    timestamp.dateTime = new Date(item.created_at * 1000).toISOString();
-    timestamp.textContent = labelTime(item);
+    if (active === newNode) {
+      timestamp.removeAttribute('datetime');
+      timestamp.textContent = '新建';
+    } else {
+      timestamp.dateTime = new Date(item.created_at * 1000).toISOString();
+      timestamp.textContent = labelTime(item);
+    }
     const value = edits.get(active) ?? item.note;
     if (note.value !== value) note.value = value;
     note.placeholder = item.url ? '添加备注' : '记下想法';
@@ -178,7 +190,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const state = get('note-status');
     const failed = noteErrors.has(active);
     state.classList.toggle('error', failed);
-    state.textContent = failed ? '保存失败，重新编辑可重试' : saving.has(active) ? '正在保存…' : '';
+    state.textContent = failed ? '保存失败，重新编辑可重试' :
+      saving.has(active) || active === newNode && composer.pending ? '正在保存…' : '';
   }
 
   function paint() {
@@ -192,12 +205,53 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (composingNote !== id) saveTimers.set(id, setTimeout(() => void saveNote(id), 450));
   }
 
+  function persistComposer(draft, write) {
+    if (draft.pending) return draft.pending;
+    draft.pending = Promise.resolve().then(write).then(item => {
+      draft.id = item.id;
+      mutation++;
+      records.set(item.id, item);
+      const updated = edits.get(newNode);
+      clearTimeout(saveTimers.get(newNode));
+      saveTimers.delete(newNode);
+      edits.delete(newNode);
+      noteErrors.delete(newNode);
+      composer = {};
+      const opened = active === newNode;
+      if (opened) active = item.id;
+      if (composingNote === newNode) composingNote = item.id;
+      if (updated != null && updated !== item.note && (updated.trim() || item.note)) {
+        edits.set(item.id, updated);
+        queueNote(item.id);
+      }
+      paint();
+      if (opened) scroll.scrollTop = 0;
+      return item;
+    }).finally(() => {
+      draft.pending = null;
+      paintDetail();
+    });
+    paintDetail();
+    return draft.pending;
+  }
+
   function saveNote(id) {
     clearTimeout(saveTimers.get(id));
     saveTimers.delete(id);
     if (saving.has(id)) return saving.get(id);
     if (!edits.has(id) || deleting === id) return Promise.resolve(true);
     const value = edits.get(id);
+    if (id === newNode) {
+      if (composer.pending) return composer.pending.then(() => true, () => false);
+      if (!value.trim()) return Promise.resolve(true);
+      const draft = composer;
+      return persistComposer(draft, () => post('create', {note:value})).then(() => true, error => {
+        noteErrors.add(id);
+        notify('新建失败。' + error.message, true);
+        paintDetail();
+        return false;
+      });
+    }
     noteErrors.delete(id);
     const pending = post('note', {id, note:value}).then(item => {
       mutation++;
@@ -219,6 +273,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   async function flushNote(id) {
+    if (id === newNode) return saveNote(id);
     while (edits.has(id) || saving.has(id)) {
       if (deleting === id || !await saveNote(id)) return false;
     }
@@ -237,7 +292,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       records = mergeScreenshotPage(records, data, {more, retainOlder:loadedExtra});
       if (more || !loadedExtra || data.next_before == null) nextBefore = data.next_before;
       loadedExtra = (more || loadedExtra) && records.size > data.items.length;
-      if (!records.has(active)) active = records.keys().next().value ?? null;
+      if (active !== newNode && !records.has(active)) active = records.keys().next().value ?? newNode;
       for (const id of picked) if (!records.has(id)) picked.delete(id);
       const archive = get('legacy');
       archive.hidden = !data.legacy_text_url;
@@ -288,12 +343,19 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
-  function uploadPicture(file, id) {
+  function uploadPicture(file, id, newRecord = false) {
     const type = draftImageTypes[file.name.split('.').pop().toLowerCase()] || file.type;
     if (!Object.values(draftImageTypes).includes(type)) throw new Error('不支持的图片类型');
     const params = new URLSearchParams({name:file.name});
     if (id) params.set('id', id);
+    if (newRecord) params.set('new', '1');
     return request('/api/draft/import?' + params, {method:'POST', body:file, headers:{'Content-Type':type}});
+  }
+
+  function importPicturePath(path, id, newRecord = false) {
+    const query = id ? '?id=' + encodeURIComponent(id) : newRecord ? '?new=1' : '';
+    const url = '/api/draft/import' + query;
+    return request(url, {method:'POST', body:JSON.stringify({path})});
   }
 
   async function importPictures(files, paths = []) {
@@ -308,7 +370,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     for (const path of paths) {
       try {
-        imported.push(await request('/api/draft/import', {method:'POST', body:JSON.stringify({path})}));
+        imported.push(await importPicturePath(path));
       } catch (error) { errors.push(error.message); }
     }
     if (imported.length) {
@@ -324,39 +386,32 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintActions();
   }
 
-  async function attachPicture(file, id) {
-    if (importBusy || !file) return;
+  async function attachPicture(write, target) {
+    if (importBusy) return;
     importBusy = true;
     paintActions();
     try {
-      updateMedia(await uploadPicture(file, id));
+      if (typeof target === 'string') {
+        updateMedia(await write(target));
+      } else {
+        await target.pending;
+        if (target.id) updateMedia(await write(target.id));
+        else await persistComposer(target, () => write(null, true));
+      }
     } catch (error) {
       notify('添加图片失败。' + error.message, true);
+      if (target === composer && edits.get(newNode)?.trim()) queueNote(newNode);
     } finally {
       importBusy = false;
       paintActions();
     }
   }
 
-  get('create').addEventListener('click', async () => {
-    if (createBusy) return;
-    createBusy = true;
-    paintActions();
-    try {
-      const item = await post('create', {note:''});
-      mutation++;
-      records.set(item.id, item);
-      active = item.id;
-      paint();
-      scroll.scrollTop = 0;
-      get('detail-content').querySelector('.screenshot-detail-scroll').scrollTop = 0;
-      note.focus({preventScroll:true});
-    } catch (error) {
-      notify('新建失败。' + error.message, true);
-    } finally {
-      createBusy = false;
-      paintActions();
-    }
+  get('create').addEventListener('click', () => {
+    active = newNode;
+    paint();
+    get('detail-content').querySelector('.screenshot-detail-scroll').scrollTop = 0;
+    note.focus({preventScroll:true});
   });
 
   list.addEventListener('click', event => {
@@ -382,7 +437,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function recordNoteEdit() {
     if (!active) return;
-    if (note.value === records.get(active)?.note && !saving.has(active)) edits.delete(active);
+    if (note.value === (records.get(active)?.note ?? '') && !saving.has(active) && !(active === newNode && composer.pending)) edits.delete(active);
     else edits.set(active, note.value);
     noteErrors.delete(active);
     queueNote(active);
@@ -421,7 +476,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       picked.delete(id);
       edits.delete(id);
       noteErrors.delete(id);
-      if (active === id) active = visible[index + 1]?.id ?? visible[index - 1]?.id ?? null;
+      if (active === id) active = visible[index + 1]?.id ?? visible[index - 1]?.id ?? newNode;
       notify('记录已删除');
     } catch (error) {
       notify('删除失败。' + error.message, true);
@@ -449,23 +504,35 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   get('refresh').addEventListener('click', () => void loadPage());
   get('more').addEventListener('click', () => void loadPage(true));
   get('attach').addEventListener('click', () => {
-    attachmentId = active;
+    attachment = active === newNode ? composer : active;
     get('files').click();
   });
   get('files').addEventListener('change', event => {
     const [file] = event.target.files;
     event.target.value = '';
-    if (attachmentId) void attachPicture(file, attachmentId);
-    attachmentId = null;
+    if (file && attachment) void attachPicture((id, newRecord) => uploadPicture(file, id, newRecord), attachment);
+    attachment = null;
   });
 
   // Timeline and note can coexist without interpreting pasted note text as an image path.
   document.addEventListener('paste', event => {
-    if (!list.isConnected || event.target.closest?.('input, textarea, [contenteditable]')) return;
+    if (!list.isConnected || get('viewer').open) return;
     const data = event.clipboardData;
     if (!data) return;
     const files = [...data.files];
-    const paths = data.getData('text/plain').split(/\r?\n/).map(draftPath).filter(Boolean);
+    const text = data.getData('text/plain');
+    const editable = event.target.closest?.('input, textarea, [contenteditable]');
+    if (active === newNode && (!editable || editable === note)) {
+      const path = draftPath(text);
+      if (path || files.length === 1 && !text.trim()) {
+        event.preventDefault();
+        void attachPicture((id, newRecord) => path ? importPicturePath(path, id, newRecord) :
+          uploadPicture(files[0], id, newRecord), composer);
+        return;
+      }
+    }
+    if (editable) return;
+    const paths = text.split(/\r?\n/).map(draftPath).filter(Boolean);
     if (!files.length && !paths.length) return;
     event.preventDefault();
     void importPictures(paths.length ? [] : files, paths);
@@ -476,7 +543,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   window.addEventListener('focus', refreshVisible);
   document.addEventListener('visibilitychange', refreshVisible);
   window.addEventListener('beforeunload', event => {
-    if (!edits.size && !viewer.hasChanges()) return;
+    const hasNote = edits.size > Number(edits.has(newNode)) || edits.get(newNode)?.trim();
+    if (!hasNote && !composer.pending && !viewer.hasChanges()) return;
     event.preventDefault();
     event.returnValue = '';
   });
