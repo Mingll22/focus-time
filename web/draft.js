@@ -3,6 +3,7 @@
 const draftImageTypes = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp',
 };
+const draftImageMaxBytes = 24 * 1024 * 1024;
 
 function draftPath(line) {
   const candidate = line.trim().replace(/^"([^"]+)"$/, '$1');
@@ -19,6 +20,9 @@ function draftPath(line) {
 const screenshotDay = new Intl.DateTimeFormat('en-CA', {
   timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
 });
+const screenshotWeekday = new Intl.DateTimeFormat('zh-CN', {
+  timeZone:'Asia/Shanghai', weekday:'long',
+});
 
 function mergeScreenshotPage(records, page, {more, retainOlder}) {
   if (more) return new Map([...records, ...page.items.map(item => [item.id, item])]);
@@ -30,6 +34,30 @@ function mergeScreenshotPage(records, page, {more, retainOlder}) {
     }
   }
   return items;
+}
+
+const screenshotDraftKey = 'new-record';
+
+function openScreenshotDraftDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('focus-time-screenshot-drafts', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('drafts');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      database.onversionchange = () => database.close();
+      resolve(database);
+    };
+  });
+}
+
+function screenshotDraftTransaction(database, mode, operation) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction('drafts', mode);
+    const request = operation(transaction.objectStore('drafts'));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error ?? request.error ?? new Error('草稿写入中断'));
+  });
 }
 
 function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText, icon, confirmAction}) {
@@ -44,6 +72,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const edits = new Map();
   const picked = new Set();
   const newNode = 'new';
+  const draftDatabase = openScreenshotDraftDatabase();
   let records = new Map();
   let active;
   let sheetOpen = false;
@@ -54,11 +83,17 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let importBusy = false;
   let saving = null;
   let selecting = false;
+  let autoRefresh = false;
   let attachmentId;
   let selectionBusy = false;
   let deleting = null;
   let native = {};
   let renderedList;
+  let draftReady = false;
+  let draftRevision;
+  let draftWrite;
+  let draftNeedsWrite = false;
+  let draftError = '';
 
   const post = (operation, body) => request('/api/draft/timeline/' + operation, {
     method:'POST', body:JSON.stringify(body),
@@ -66,6 +101,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const dayName = item => screenshotDay.format(item.created_at * 1000);
   const labelTime = item => dayName(item) + ' · ' + timeText(item.created_at);
   const ordered = () => [...records.values()].sort((a,b) => b.created_at-a.created_at);
+  const isForeground = () => list.isConnected && !document.hidden && document.hasFocus();
   const viewer = mountScreenshotViewer(get('viewer'), {confirmAction, onSave: async (item, png) => {
     const params = new URLSearchParams({
       id:item.id, v:new URL(item.url, location.origin).searchParams.get('v') || '0',
@@ -99,16 +135,91 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     return Boolean(edit.attachment || (id === newNode ? edit.note?.trim() : edit.note !== records.get(id)?.note));
   }
 
+  function selectDefaultRecord() {
+    if (active !== undefined || !draftReady || mobile.matches) return;
+    active = canSave(newNode) ? newNode : records.keys().next().value;
+  }
+
+  async function restoreNewDraft() {
+    try {
+      const database = await draftDatabase;
+      const snapshot = await screenshotDraftTransaction(database, 'readonly', store => store.get(screenshotDraftKey));
+      if (snapshot) {
+        draftRevision = snapshot.revision;
+        const attachment = snapshot.attachment;
+        edits.set(newNode, {
+          note:snapshot.note,
+          attachment:attachment && {...attachment, preview:attachment.file ? URL.createObjectURL(attachment.file) : null},
+        });
+      }
+    } catch (error) {
+      draftError = '草稿无法保留。' + error.message;
+    } finally {
+      draftReady = true;
+      selectDefaultRecord();
+      paint();
+    }
+  }
+
+  function queueDraftWrite() {
+    draftNeedsWrite = true;
+    draftError = '';
+    if (!draftWrite) draftWrite = flushNewDraft();
+  }
+
+  async function flushNewDraft() {
+    try {
+      const database = await draftDatabase;
+      while (draftNeedsWrite) {
+        draftNeedsWrite = false;
+        if (canSave(newNode)) {
+          const {note, attachment} = edits.get(newNode);
+          const revision = crypto.randomUUID();
+          const draft = {
+            revision, note,
+            attachment:attachment && {file:attachment.file, path:attachment.path, name:attachment.name},
+          };
+          await screenshotDraftTransaction(database, 'readwrite', store => store.put(draft, screenshotDraftKey));
+          draftRevision = revision;
+        } else if (draftRevision) {
+          await screenshotDraftTransaction(database, 'readwrite', store => {
+            const previous = store.get(screenshotDraftKey);
+            previous.onsuccess = () => {
+              // An older tab must not clear a draft written by a newer tab.
+              if (previous.result?.revision === draftRevision) store.delete(screenshotDraftKey);
+            };
+            return previous;
+          });
+          draftRevision = undefined;
+        }
+      }
+    } catch (error) {
+      draftError = '草稿无法保留。' + error.message;
+      if (!canSave(newNode) && draftRevision) notify('无法清除之前的草稿。' + error.message, true);
+    } finally {
+      draftWrite = null;
+      if (active === newNode) paintDetail();
+    }
+  }
+
   function clearEdit(id) {
     const preview = edits.get(id)?.attachment?.preview;
     if (preview) URL.revokeObjectURL(preview);
     edits.delete(id);
+    if (id === newNode) queueDraftWrite();
+  }
+
+  function paintRefresh() {
+    const button = get('refresh');
+    button.setAttribute('aria-pressed', autoRefresh);
+    button.toggleAttribute('data-paused', autoRefresh && !isForeground());
   }
 
   function paintActions() {
     const item = records.get(active);
     const showBatch = selecting || picked.size > 0;
     get('select').setAttribute('aria-pressed', selecting);
+    paintRefresh();
     get('picked').hidden = !showBatch;
     get('copy-batch').hidden = get('export').hidden = !showBatch;
     get('picked').textContent = picked.size + ' 条';
@@ -129,12 +240,12 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('attach').disabled = writing || importBusy;
     get('detach').disabled = saving === active;
     const dirty = canSave(active);
-    get('close').hidden = !isNew && !mobile.matches;
+    get('back').hidden = !isNew || !mobile.matches;
+    get('close').hidden = isNew || !mobile.matches;
     get('save').hidden = !isNew;
-    get('close').disabled = saving === active;
+    get('back').disabled = get('close').disabled = saving === active;
     get('save-edit').hidden = !item || !dirty;
     get('save-edit').disabled = get('save').disabled = writing || importBusy || !dirty;
-    get('refresh').disabled = Boolean(pendingPage);
     get('more').hidden = nextBefore == null;
     get('more').disabled = Boolean(pendingPage);
   }
@@ -143,19 +254,24 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
     const currentId = !selecting && (!mobile.matches || sheetOpen) ? active : null;
     const creating = currentId === newNode;
+    const today = screenshotDay.format(Date.now());
     let date;
     let markup = `<ul class="screenshot-new"><li class="screenshot-row is-new${creating?' active':''}">
       <button type="button" id="screenshot-create" class="screenshot-record" data-node="${newNode}" data-focus="node-new"
-        ${selecting?'disabled':creating?'aria-current="true"':''}>
+        ${selecting||!draftReady?'disabled':creating?'aria-current="true"':''}>
         <span class="screenshot-text-thumb" aria-hidden="true">${icon('plus')}</span>
-        <span class="screenshot-row-text"><strong>新建记录</strong></span>
+        <span class="screenshot-row-text"><strong>新建记录</strong>
+          ${canSave(newNode)?'<span class="screenshot-summary">有草稿</span>':''}</span>
       </button>
     </li></ul>`;
     for (const item of ordered()) {
       const currentDay = dayName(item);
       if (currentDay !== date) {
         if (date) markup += '</ul></section>';
-        markup += `<section class="screenshot-day"><h2>${escapeHTML(currentDay)}</h2><ul>`;
+        const weekday = currentDay === today ? '今天' : screenshotWeekday.format(item.created_at * 1000);
+        const day = escapeHTML(currentDay);
+        markup += `<section class="screenshot-day"><h2><time datetime="${day}">${day}</time>
+          <span>${escapeHTML(weekday)}</span></h2><ul>`;
         date = currentDay;
       }
       const id = escapeHTML(item.id);
@@ -217,8 +333,11 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     note.disabled = deleting === active || saving === active;
 
     const state = get('note-status');
-    state.classList.toggle('error', Boolean(edit?.error));
-    state.textContent = edit?.error ?? (saving === active ? '正在保存…' : canSave(active) ? '未保存' : '');
+    const dirty = canSave(active);
+    const error = edit?.error || (isNew && dirty ? draftError : '');
+    state.classList.toggle('error', Boolean(error));
+    const dirtyStatus = isNew ? (draftWrite ? '正在保留草稿…' : '草稿已保留') : '未保存';
+    state.textContent = error || (saving === active ? '正在保存…' : dirty ? dirtyStatus : '');
     state.title = state.textContent;
   }
 
@@ -243,7 +362,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     sheetOpen = mobile.matches;
     paint();
     detailScroll.scrollTop = 0;
-    if (sheetOpen) get('close').focus({preventScroll:true});
+    if (sheetOpen) get(id === newNode ? 'back' : 'close').focus({preventScroll:true});
     else if (id === newNode) note.focus({preventScroll:true});
   }
 
@@ -306,8 +425,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       records = mergeScreenshotPage(records, data, {more, retainOlder:loadedExtra});
       if (more || !loadedExtra || data.next_before == null) nextBefore = data.next_before;
       loadedExtra = (more || loadedExtra) && records.size > data.items.length;
-      if (active === undefined && records.size && !mobile.matches) active = records.keys().next().value;
-      else if (typeof active === 'string' && active !== newNode && !records.has(active)) active = null;
+      selectDefaultRecord();
+      if (typeof active === 'string' && active !== newNode && !records.has(active)) active = null;
       for (const id of picked) if (!records.has(id)) picked.delete(id);
       const archive = get('legacy');
       archive.hidden = !data.legacy_text_url;
@@ -358,6 +477,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function pictureType(file) {
+    if (file.size > draftImageMaxBytes) throw new Error('单张图片不能超过 24 MiB');
     const type = draftImageTypes[file.name.split('.').pop().toLowerCase()] || file.type;
     if (!Object.values(draftImageTypes).includes(type)) throw new Error('不支持的图片类型');
     return type;
@@ -408,6 +528,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (previous?.attachment?.preview) URL.revokeObjectURL(previous.attachment.preview);
     edits.set(id, {note:previous?.note, attachment});
     if (!attachment && previous?.note === undefined) edits.delete(id);
+    if (id === newNode) queueDraftWrite();
     paint();
   }
 
@@ -425,7 +546,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   list.addEventListener('click', event => {
     const row = event.target.closest('[data-node]');
-    if (!row) return;
+    if (!row || row.disabled) return;
     const id = row.dataset.node;
     if (selecting) {
       if (id === newNode) return;
@@ -447,17 +568,22 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const attachment = edits.get(active)?.attachment;
     if (value === undefined && !attachment) edits.delete(active);
     else edits.set(active, {note:value, attachment});
+    if (active === newNode) {
+      queueDraftWrite();
+      paintList();
+    }
     paintDetail();
     paintActions();
   });
 
   for (const id of ['save', 'save-edit']) get(id).addEventListener('click', () => void saveRecord());
+  get('back').addEventListener('click', closeDetail);
   get('close').addEventListener('click', closeDetail);
   detail.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && mobile.matches && sheetOpen && !get('close').disabled) closeDetail();
+    if (event.key === 'Escape' && mobile.matches && sheetOpen && saving !== active) closeDetail();
   });
   mobile.addEventListener('change', () => {
-    if (!mobile.matches && active === undefined && records.size) active = records.keys().next().value;
+    selectDefaultRecord();
     paint();
   });
 
@@ -503,7 +629,11 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       if (item?.url) viewer.open(item, id === 'annotate', labelTime(item));
     });
   }
-  get('refresh').addEventListener('click', () => void loadPage());
+  get('refresh').addEventListener('click', () => {
+    autoRefresh = !autoRefresh;
+    paintRefresh();
+    void refreshVisible();
+  });
   get('more').addEventListener('click', () => void loadPage(true));
   get('attach').addEventListener('click', () => {
     attachmentId = active;
@@ -561,19 +691,26 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     void importPictures(paths.length ? [] : files, paths);
   });
   const refreshVisible = () => {
-    if (list.isConnected && !document.hidden) void loadPage();
+    if (autoRefresh && isForeground()) return loadPage();
   };
-  window.addEventListener('focus', refreshVisible);
-  document.addEventListener('visibilitychange', refreshVisible);
+  window.addEventListener('focus', () => {
+    paintRefresh();
+    void refreshVisible();
+  });
+  window.addEventListener('blur', paintRefresh);
+  document.addEventListener('visibilitychange', paintRefresh);
   window.addEventListener('beforeunload', event => {
-    if (![...edits.keys()].some(canSave) && !viewer.hasChanges()) return;
+    const dirtyExisting = [...edits.keys()].some(id => id !== newNode && canSave(id));
+    const dirtyDraft = draftWrite || saving === newNode || (draftError && canSave(newNode));
+    if (!dirtyExisting && !dirtyDraft && !viewer.hasChanges()) return;
     event.preventDefault();
     event.returnValue = '';
   });
 
   detail.inert = mobile.matches;
+  void restoreNewDraft();
   void loadPage();
-  return {refresh:loadPage, showNative};
+  return {refresh:loadPage, refreshVisible, refreshDateLabels:paintList, showNative};
 }
 
 function mountHotkeySettings(form, {request, onUpdate}) {

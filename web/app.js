@@ -228,7 +228,6 @@ function screenshotLayout(){return `
   ${pageHeading('截图时间轴',`<div class="screenshot-actions">
     <kbd id="screenshot-shortcut" hidden></kbd>
     <span id="screenshot-native-status" class="subtle" hidden></span>
-    ${screenshotButton('refresh','刷新时间轴','refresh')}
   </div>`)}
   <div class="panel screenshot-workspace">
     <section class="screenshot-history" id="screenshot-history" aria-label="截图记录">
@@ -240,6 +239,7 @@ function screenshotLayout(){return `
         <div class="screenshot-actions">
           ${screenshotButton('copy-batch','复制所选','copy','disabled hidden')}
           ${screenshotButton('export','导出所选','download','disabled hidden')}
+          ${screenshotButton('refresh','自动刷新时间轴','refresh','aria-pressed="false" aria-controls="screenshot-list"')}
         </div>
       </div>
       <div id="screenshot-scroll" class="screenshot-scroll">
@@ -255,7 +255,10 @@ function screenshotLayout(){return `
       <div id="screenshot-detail-empty">${emptyState('选择一条记录','','camera')}</div>
       <div id="screenshot-detail-content" class="screenshot-detail-content" hidden>
         <div class="screenshot-bar">
-          <h2><time id="screenshot-detail-time"></time><span id="screenshot-detail-new" hidden>新建记录</span></h2>
+          <div class="screenshot-detail-title">
+            ${screenshotButton('back','返回时间轴','left','hidden')}
+            <h2><time id="screenshot-detail-time"></time><span id="screenshot-detail-new" hidden>新建记录</span></h2>
+          </div>
           <div class="screenshot-actions">
             ${screenshotButton('attach','添加图片','image','hidden')}
             ${screenshotButton('copy','复制图文','copy','disabled')}
@@ -306,6 +309,8 @@ function renderShell(){
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...screenshotNodes);
       void screenshotTimeline.refresh();
+    }else{
+      screenshotTimeline.refreshDateLabels();
     }
   }else{
     main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
@@ -908,7 +913,7 @@ document.addEventListener('keydown',e=>{
   if(el&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();const bars=$$('[role="button"]',el.closest('svg')),index=bars.indexOf(el);bars[Math.max(0,Math.min(bars.length-1,index+(e.key==='ArrowRight'?1:-1)))].focus();}
 });
 async function statusLoop(){clearTimeout(statusTimer);if(document.hidden)return;if(!actionBusy)await refreshStatus();statusTimer=setTimeout(statusLoop,2500);}
-async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();if(model.view==='behavior'&&model.range!=='custom')void loadEvents(true);}if(model.view==='draft')await screenshotTimeline?.refresh();else if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
+async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();if(model.view==='behavior'&&model.range!=='custom')void loadEvents(true);}if(model.view==='draft')await screenshotTimeline?.refreshVisible();else if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
 document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clearTimeout(reportTimer);if(document.hidden){cancelDataRequests();}else{void statusLoop();void reportLoop();}});
 addEventListener('hashchange',()=>void route());
 void route();void statusLoop();reportTimer=setTimeout(reportLoop,15000);

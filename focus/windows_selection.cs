@@ -15,6 +15,7 @@ namespace FocusTimeDraft
         private const int HandleSize = 9;
         private const int Gap = 8;
         private const float DefaultInkWidth = 3.5f;
+        private const double LineSnapRatio = 0.099;
         private static readonly Color Accent = Color.FromArgb(156, 218, 184);
         private static readonly Color PanelColor = Color.FromArgb(241, 247, 244);
         private static readonly Color PanelInk = Color.FromArgb(25, 58, 44);
@@ -773,10 +774,10 @@ namespace FocusTimeDraft
                 {
                     int dx = Math.Abs(point.X - origin.X);
                     int dy = Math.Abs(point.Y - origin.Y);
-                    // Snap within about eleven degrees of either axis.
-                    if (dy * 5 <= dx)
+                    // Snap within about 5.7 degrees of either axis.
+                    if (dy <= dx * LineSnapRatio)
                         point.Y = origin.Y;
-                    else if (dx * 5 <= dy)
+                    else if (dx <= dy * LineSnapRatio)
                         point.X = origin.X;
                 }
                 if (point == endpoint)

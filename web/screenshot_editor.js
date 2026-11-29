@@ -15,13 +15,14 @@ const screenshotColors = [
   ['蓝色', '#357bdf'], ['白色', '#ffffff'], ['黑色', '#242a27'],
 ];
 const screenshotWeights = [['细', 2], ['中', 3.5], ['粗', 6]];
+const screenshotLineSnapRatio = 0.099;
 
 function snapScreenshotLine(start, end) {
   const dx = Math.abs(end.x - start.x);
   const dy = Math.abs(end.y - start.y);
-  // Snap within about eleven degrees of either axis.
-  if (dy <= dx / 5) return {x:end.x, y:start.y};
-  if (dx <= dy / 5) return {x:start.x, y:end.y};
+  // Snap within about 5.7 degrees of either axis.
+  if (dy <= dx * screenshotLineSnapRatio) return {x:end.x, y:start.y};
+  if (dx <= dy * screenshotLineSnapRatio) return {x:start.x, y:end.y};
   return end;
 }
 

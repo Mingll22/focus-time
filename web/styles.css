@@ -274,7 +274,6 @@
 .screenshot-workspace {
   --toolbar-height:45px;--content-top-gap:10px;--bar-button-size:32px;
   --rail-center:13px;--rail-width:2.25px;--rail-color:var(--muted);
-  --toolbar-edge:calc((var(--toolbar-height) - var(--bar-button-size)) / 2);
   --timeline-inset:calc(var(--toolbar-height) / 2 - var(--rail-center));
   --record-inset:calc(clamp(10px,1.6vw,20px) + 27px);
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);
@@ -289,10 +288,11 @@
   width:var(--rail-width);background:var(--rail-color);pointer-events:none
 }
 .screenshot-detail {display:grid}
-.screenshot-actions,.screenshot-bar {display:flex;align-items:center;gap:6px}
+.screenshot-actions,.screenshot-bar,.screenshot-detail-title {display:flex;align-items:center;gap:6px}
 .screenshot-actions kbd {font-size:12px;padding:5px 8px;white-space:nowrap}
 #screenshot-native-status {color:var(--red);max-width:22rem}
 .screenshot-bar {
+  --toolbar-edge:calc((var(--toolbar-height) - var(--bar-button-size)) / 2);
   position:relative;z-index:1;justify-content:space-between;padding-inline:clamp(10px,1.6vw,20px) var(--toolbar-edge);
   background:var(--panel);
   box-shadow:inset 0 -1px var(--line)
@@ -308,8 +308,13 @@
 .screenshot-bar .icon-button:focus-visible {outline-offset:1px}
 .screenshot-bar .icon-button:is(:hover:not(:disabled),[aria-pressed=true]) {background:var(--blue-soft);color:var(--blue)}
 .screenshot-bar .icon-button:disabled {opacity:.38}
-.screenshot-bar #screenshot-select {border:1px solid var(--line);color:var(--blue)}
-.screenshot-bar #screenshot-select[aria-pressed=true] {border-color:var(--blue);background:var(--blue);color:var(--on-accent,#fff)}
+.screenshot-bar :is(#screenshot-select,#screenshot-refresh) {border:1px solid var(--line);color:var(--blue)}
+.screenshot-bar :is(#screenshot-select,#screenshot-refresh)[aria-pressed=true] {
+  border-color:var(--blue);background:var(--blue);color:var(--on-accent,#fff)
+}
+#screenshot-refresh[aria-pressed=true] .icon {animation:screenshot-refresh-spin 1.5s linear infinite}
+#screenshot-refresh[data-paused] .icon {animation-play-state:paused}
+@keyframes screenshot-refresh-spin {to {transform:rotate(1turn)}}
 .screenshot-bar #screenshot-attach {background:var(--blue-soft);color:var(--blue)}
 .screenshot-bar #screenshot-delete {color:var(--red)}
 .screenshot-bar #screenshot-delete:hover:not(:disabled) {background:var(--muted-bg)}
@@ -341,18 +346,26 @@
 }
 .screenshot-list {
   --row-height:68.75px;--row-indent:calc(var(--record-inset) - var(--timeline-inset));
-  --node-size:12px
+  --node-size:12px;--date-gap:10px
 }
 .screenshot-day,.screenshot-new {position:relative}
-.screenshot-new + .screenshot-day,.screenshot-day + .screenshot-day {margin-top:18px}
+.screenshot-new + .screenshot-day,.screenshot-day + .screenshot-day {margin-block-start:var(--date-gap)}
 .screenshot-day h2 {
-  margin-inline-start:var(--row-indent);margin-bottom:7px;
+  position:relative;display:flex;align-items:center;gap:8px;white-space:nowrap;
+  margin-inline-start:var(--row-indent);margin-block-end:var(--date-gap);
   color:var(--rail-color);font-size:12px;font-weight:650
+}
+.screenshot-day h2 span {font-weight:500}
+.screenshot-day h2::before {
+  content:"";position:absolute;top:50%;translate:0 -50%;
+  inset-inline-start:calc(var(--rail-center) - var(--row-indent));
+  width:calc(var(--row-indent) - var(--rail-center) - 6px);height:var(--rail-width);background:var(--rail-color)
 }
 .screenshot-new,.screenshot-day ul {list-style:none;margin:0;padding:0 0 0 var(--row-indent)}
 .screenshot-row {
-  position:relative;min-width:0;block-size:var(--row-height);border-radius:9px;margin-bottom:3px
+  position:relative;min-width:0;block-size:var(--row-height);border-radius:9px
 }
+.screenshot-row + .screenshot-row {margin-block-start:3px}
 .screenshot-row::before,.screenshot-row.is-picked::after {
   position:absolute;inset-inline-start:calc(var(--rail-center) - var(--row-indent));top:50%;translate:-50% -50%
 }
@@ -468,6 +481,11 @@
 .editor-divider {height:19px;margin-inline:1px;border-inline-start:1px solid var(--line)}
 .screenshot-editor-error:empty {display:none}
 .screenshot-editor-error {color:var(--red);font-size:12px;margin-inline:6px}
+@media (min-width:761px) and (max-width:900px) {
+  .screenshot-history {--bar-button-size:26px}
+  .screenshot-history :is(.screenshot-bar,.screenshot-actions) {gap:3px}
+  .screenshot-history .screenshot-bar .icon-button {height:28px}
+}
 @media (max-width:760px) {
   .screenshot-workspace {
     --toolbar-height:42px;

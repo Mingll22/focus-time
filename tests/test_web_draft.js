@@ -39,11 +39,12 @@ test('refreshes recent nodes and retains older pages and their order', () => {
 test('snaps near-axis lines in either direction and preserves diagonals', () => {
   const start = {x:120, y:100};
   const examples = [
-    [{x:220, y:120}, {x:220, y:100}],
-    [{x:20, y:88}, {x:20, y:100}],
-    [{x:135, y:200}, {x:120, y:200}],
-    [{x:102, y:0}, {x:120, y:0}],
-    [{x:220, y:121}, {x:220, y:121}],
+    [{x:220, y:109}, {x:220, y:100}],
+    [{x:20, y:91}, {x:20, y:100}],
+    [{x:129, y:200}, {x:120, y:200}],
+    [{x:111, y:0}, {x:120, y:0}],
+    [{x:220, y:110}, {x:220, y:110}],
+    [{x:130, y:200}, {x:130, y:200}],
     [{x:160, y:60}, {x:160, y:60}],
   ];
   for (const [end, expected] of examples) assert.deepEqual(snapScreenshotLine(start, end), expected);
