@@ -12,7 +12,7 @@ namespace FocusTimeDraft
     internal sealed class SelectionOverlay : Form
     {
         private const int FramePadding = 10;
-        private const int HandleSize = 7;
+        private const int HandleSize = 9;
         private const int Gap = 8;
         private const float DefaultInkWidth = 3.5f;
         private static readonly Color Accent = Color.FromArgb(156, 218, 184);
@@ -44,7 +44,8 @@ namespace FocusTimeDraft
         private readonly Font badgeFont = new Font("Segoe UI", 9);
         private readonly Font markFont = new Font("Microsoft YaHei UI", 13);
         private readonly Pen framePen = new Pen(Accent, 2);
-        private readonly SolidBrush handleBrush = new SolidBrush(Accent);
+        private readonly SolidBrush handleBrush = new SolidBrush(PanelColor);
+        private readonly Pen handleOutline = new Pen(PanelInk);
         private readonly SolidBrush badgeBrush = new SolidBrush(PanelInk);
         private readonly Pen inkPen = new Pen(DefaultInk, DefaultInkWidth)
         {
@@ -231,11 +232,6 @@ namespace FocusTimeDraft
             if (Selection.Width > 2 && Selection.Height > 2)
                 graphics.DrawRectangle(framePen, Selection.Left + 1, Selection.Top + 1,
                     Selection.Width - 2, Selection.Height - 2);
-            if (selected && !moved)
-            {
-                foreach (Point anchor in HandleAnchors(Selection))
-                    graphics.FillRectangle(handleBrush, HandleRectangle(Selection, anchor));
-            }
             if (selected || moved)
             {
                 Rectangle badge = Badge(Selection);
@@ -243,6 +239,16 @@ namespace FocusTimeDraft
                 TextRenderer.DrawText(graphics, Selection.Width + " × " + Selection.Height, badgeFont, badge,
                     Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.PreserveGraphicsTranslateTransform);
+            }
+            if (selected && !moved)
+            {
+                foreach (Point anchor in HandleAnchors(Selection))
+                {
+                    Rectangle handle = HandleRectangle(Selection, anchor);
+                    graphics.FillRectangle(handleBrush, handle);
+                    if (handle.Width > 1 && handle.Height > 1)
+                        graphics.DrawRectangle(handleOutline, handle.X, handle.Y, handle.Width - 1, handle.Height - 1);
+                }
             }
             graphics.Restore(geometry);
         }
@@ -704,6 +710,7 @@ namespace FocusTimeDraft
                 markFont.Dispose();
                 framePen.Dispose();
                 handleBrush.Dispose();
+                handleOutline.Dispose();
                 badgeBrush.Dispose();
                 inkPen.Dispose();
                 arrowPen.Dispose();

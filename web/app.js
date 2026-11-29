@@ -742,8 +742,8 @@ function openSegment(){
 document.addEventListener('click',event=>{if(!event.target.closest('.filter-menu'))$$('.filter-menu[open]').forEach(el=>el.open=false);});
 const dialog=$('#dialog');
 function openDialog(title,content,actions=''){dialogReturn=document.activeElement;dialogReturnKey=dialogReturn?.dataset.focus;dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2>${arrow('close-dialog','关闭','close')}</div>${content}${actions}`;if(!dialog.open)dialog.showModal();}
-function confirmAction(title, message, label, onConfirm){
-  openDialog(title, message ? `<p class="dialog-description">${escapeHTML(message)}</p>` : '',
+function confirmAction(title, label, onConfirm){
+  openDialog(title, '',
     `<div class="dialog-actions">${button('close-dialog','取消','','quiet','autofocus')}${button('confirm-action',label)}</div>`);
   $('[data-action="confirm-action"]',dialog).addEventListener('click',()=>{
     dialog.close();

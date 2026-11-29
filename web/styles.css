@@ -272,7 +272,8 @@
 }
 
 .screenshot-workspace {
-  --toolbar-height:45px;--content-top-gap:10px;--bar-button-size:32px;--rail-center:13px;
+  --toolbar-height:45px;--content-top-gap:10px;--bar-button-size:32px;
+  --rail-center:13px;--rail-width:2.25px;--rail-color:var(--muted);
   --toolbar-edge:calc((var(--toolbar-height) - var(--bar-button-size)) / 2);
   --timeline-inset:calc(var(--toolbar-height) / 2 - var(--rail-center));
   --record-inset:calc(clamp(10px,1.6vw,20px) + 27px);
@@ -281,7 +282,12 @@
 }
 .screenshot-history,.screenshot-detail,.screenshot-detail-content {min-width:0;min-height:0}
 .screenshot-history,.screenshot-detail-content {display:grid;grid-template-rows:var(--toolbar-height) minmax(0,1fr)}
-.screenshot-history {border-inline-end:1px solid var(--line)}
+.screenshot-history {position:relative;border-inline-end:1px solid var(--line)}
+.screenshot-history::before {
+  content:"";position:absolute;inset-block:var(--toolbar-height) 0;
+  inset-inline-start:calc(var(--timeline-inset) + var(--rail-center) - var(--rail-width) / 2);
+  width:var(--rail-width);background:var(--rail-color);pointer-events:none
+}
 .screenshot-detail {display:grid}
 .screenshot-actions,.screenshot-bar {display:flex;align-items:center;gap:6px}
 .screenshot-actions kbd {font-size:12px;padding:5px 8px;white-space:nowrap}
@@ -327,16 +333,14 @@
 }
 .screenshot-list {
   --row-height:68.75px;--row-indent:calc(var(--record-inset) - var(--timeline-inset));
-  --node-size:12px;--rail-width:2.25px;--rail-color:var(--muted);
-  position:relative
-}
-.screenshot-list:has(.screenshot-day)::before {
-  content:"";position:absolute;inset-block:calc(var(--row-height) / 2);inset-inline-start:calc(var(--rail-center) - var(--rail-width) / 2);
-  width:var(--rail-width);background:var(--rail-color);pointer-events:none
+  --node-size:12px
 }
 .screenshot-day,.screenshot-new {position:relative}
 .screenshot-new + .screenshot-day,.screenshot-day + .screenshot-day {margin-top:18px}
-.screenshot-day h2 {position:relative;background:var(--panel);color:var(--rail-color);font-size:12px;font-weight:650;margin-bottom:7px}
+.screenshot-day h2 {
+  margin-inline-start:var(--row-indent);margin-bottom:7px;
+  color:var(--rail-color);font-size:12px;font-weight:650
+}
 .screenshot-new,.screenshot-day ul {list-style:none;margin:0;padding:0 0 0 var(--row-indent)}
 .screenshot-row {
   position:relative;min-width:0;block-size:var(--row-height);border-radius:9px;margin-bottom:3px

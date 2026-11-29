@@ -483,8 +483,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   get('delete').addEventListener('click', () => {
     const id = active;
     if (get('delete').disabled) return;
-    const message = records.get(id).url ? '本机受管图片也会移除。' : '';
-    confirmAction('删除这条记录？', message, '删除', () => void deleteRecord(id));
+    confirmAction('删除这条记录？', '删除', () => void deleteRecord(id));
   });
 
   get('copy').addEventListener('click', () => void runSelection([active], 'copy'));

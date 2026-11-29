@@ -263,7 +263,7 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
 
   function close() {
     if (busy) return;
-    if (hasChanges()) confirmAction('放弃这次涂鸦？', '', '放弃', () => dialog.close());
+    if (hasChanges()) confirmAction('放弃这次涂鸦？', '放弃', () => dialog.close());
     else dialog.close();
   }
   function undo() {
@@ -347,7 +347,8 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
     get('name').textContent = label;
     get('save').hidden = !annotate;
     toolbar.hidden = canvas.hidden = !annotate;
-    input.hidden = options.hidden = true;
+    input.hidden = true;
+    options.hidden = !annotate;
     paintTools();
     dialog.setAttribute('aria-label', annotate ? '截图涂鸦' : '查看截图');
     dialog.showModal();
