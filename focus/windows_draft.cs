@@ -28,6 +28,7 @@ namespace FocusTimeDraft
         private string activeHotkey;
         private bool capturePending;
         private SelectionOverlay overlay;
+        private PinnedScreenshot pinned;
 
         private DesktopHost(string hotkeyPath)
         {
@@ -52,6 +53,8 @@ namespace FocusTimeDraft
             {
                 host.Start(registerHotkey, hotkey, modifiers, virtualKey);
                 Application.Run();
+                if (host.pinned != null)
+                    host.pinned.Close();
                 if (host.activeHotkeyId != 0)
                     UnregisterHotKey(host.Handle, host.activeHotkeyId);
                 host.output.Dispose();
@@ -242,8 +245,19 @@ namespace FocusTimeDraft
                     {
                         overlay = null;
                     }
-                    using (Bitmap cropped = snapshot.Clone(selection.Selection, PixelFormat.Format24bppRgb))
+                    using (Bitmap cropped = selection.RenderSelection())
+                    {
                         Send(new { type = "screenshot", png = Convert.ToBase64String(DesktopImage.PngBytes(cropped)) });
+                        if (selection.Pin)
+                        {
+                            if (pinned != null)
+                                pinned.Close();
+                            var position = new Point(desktop.Left + selection.Selection.X, desktop.Top + selection.Selection.Y);
+                            pinned = new PinnedScreenshot((Bitmap)cropped.Clone(), position);
+                            pinned.FormClosed += (sender, args) => pinned = null;
+                            pinned.Show();
+                        }
+                    }
                 }
             }
             catch (Exception failure)
@@ -359,148 +373,6 @@ namespace FocusTimeDraft
         [DllImport("gdi32.dll", SetLastError = true)]
         private static extern bool BitBlt(IntPtr destination, int x, int y, int width, int height,
             IntPtr source, int sourceX, int sourceY, uint rasterOperation);
-    }
-
-    internal sealed class SelectionOverlay : Form
-    {
-        private readonly Bitmap snapshot;
-        private readonly Rectangle hintMonitor;
-        private readonly Font hintFont = new Font("Microsoft YaHei UI", 11);
-        private Point start;
-        private bool dragging;
-        public Rectangle Selection { get; private set; }
-
-        public SelectionOverlay(Rectangle desktop, Bitmap snapshot)
-        {
-            this.snapshot = snapshot;
-            hintMonitor = Screen.FromPoint(Cursor.Position).Bounds;
-            hintMonitor.Offset(-desktop.Left, -desktop.Top);
-            Text = "Focus Time 截图";
-            AccessibleName = "截图选区";
-            StartPosition = FormStartPosition.Manual;
-            FormBorderStyle = FormBorderStyle.None;
-            AutoScaleMode = AutoScaleMode.None;
-            ShowInTaskbar = false;
-            TopMost = true;
-            Cursor = Cursors.Cross;
-            Bounds = desktop;
-            SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer |
-                     ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, true);
-        }
-
-        protected override void OnShown(EventArgs args)
-        {
-            base.OnShown(args);
-            Activate();
-        }
-
-        protected override void OnPaint(PaintEventArgs args)
-        {
-            Graphics graphics = args.Graphics;
-            graphics.DrawImageUnscaled(snapshot, 0, 0);
-            var state = graphics.Save();
-            if (!Selection.IsEmpty)
-                graphics.ExcludeClip(Selection);
-            using (var shade = new SolidBrush(Color.FromArgb(128, 25, 33, 30)))
-                graphics.FillRectangle(shade, ClientRectangle);
-            graphics.Restore(state);
-
-            if (!Selection.IsEmpty)
-            {
-                using (var border = new Pen(Color.FromArgb(160, 217, 184), 2))
-                    graphics.DrawRectangle(border, Selection.Left, Selection.Top, Selection.Width - 1, Selection.Height - 1);
-            }
-
-            string hint = Selection.IsEmpty ? "拖拽框选区域    Esc 取消" : "Enter 或双击确认    Esc 取消";
-            Size label = TextRenderer.MeasureText(graphics, hint, hintFont);
-            var badge = new Rectangle(hintMonitor.Left + (hintMonitor.Width - label.Width - 32) / 2,
-                hintMonitor.Top + 18, label.Width + 32, label.Height + 14);
-            using (var background = new SolidBrush(Color.FromArgb(34, 45, 39)))
-                graphics.FillRectangle(background, badge);
-            TextRenderer.DrawText(graphics, hint, hintFont, badge, Color.FromArgb(231, 237, 232),
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        }
-
-        protected override void OnMouseDown(MouseEventArgs args)
-        {
-            base.OnMouseDown(args);
-            if (args.Button != MouseButtons.Left)
-                return;
-            dragging = true;
-            start = Clamp(args.Location);
-            Capture = true;
-        }
-
-        protected override void OnMouseMove(MouseEventArgs args)
-        {
-            base.OnMouseMove(args);
-            if (dragging)
-                DragTo(args.Location);
-        }
-
-        protected override void OnMouseUp(MouseEventArgs args)
-        {
-            base.OnMouseUp(args);
-            if (args.Button != MouseButtons.Left || !dragging)
-                return;
-            DragTo(args.Location);
-            dragging = false;
-            Capture = false;
-        }
-
-        protected override void OnMouseDoubleClick(MouseEventArgs args)
-        {
-            base.OnMouseDoubleClick(args);
-            if (args.Button == MouseButtons.Left && Selection.Contains(args.Location))
-                Confirm();
-        }
-
-        protected override bool ProcessCmdKey(ref Message message, Keys keyData)
-        {
-            if (keyData == Keys.Enter)
-            {
-                if (!dragging)
-                    Confirm();
-                return true;
-            }
-            if (keyData == Keys.Escape)
-            {
-                DialogResult = DialogResult.Cancel;
-                return true;
-            }
-            return base.ProcessCmdKey(ref message, keyData);
-        }
-
-        private Point Clamp(Point point)
-        {
-            return new Point(Math.Max(0, Math.Min(point.X, snapshot.Width - 1)),
-                Math.Max(0, Math.Min(point.Y, snapshot.Height - 1)));
-        }
-
-        private void DragTo(Point location)
-        {
-            Point end = Clamp(location);
-            if (start == end)
-                return;
-            int left = Math.Min(start.X, end.X);
-            int top = Math.Min(start.Y, end.Y);
-            Selection = Rectangle.FromLTRB(left, top,
-                Math.Max(left + 1, Math.Max(start.X, end.X)), Math.Max(top + 1, Math.Max(start.Y, end.Y)));
-            Invalidate();
-        }
-
-        private void Confirm()
-        {
-            if (!Selection.IsEmpty)
-                DialogResult = DialogResult.OK;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-                hintFont.Dispose();
-            base.Dispose(disposing);
-        }
     }
 
     internal static class NativeClipboard
