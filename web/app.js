@@ -235,7 +235,8 @@ function screenshotLayout(){return `
     <section class="screenshot-history" aria-label="截图记录">
       <div class="screenshot-bar">
         <div class="screenshot-actions">
-          ${screenshotButton('select','批量选择','select','aria-pressed="false" aria-controls="screenshot-list"')}
+          ${button('screenshot-select','<span>选择</span>','select','quiet',
+            'id="screenshot-select" aria-label="批量选择" aria-pressed="false" aria-controls="screenshot-list"')}
           <span class="subtle" id="screenshot-picked" aria-live="polite" hidden></span>
         </div>
         <div class="screenshot-actions">
@@ -303,7 +304,7 @@ function renderShell(){
     if(!screenshotNodes){
       main.innerHTML=screenshotLayout();
       screenshotNodes=[...main.childNodes];
-      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,timeText,icon});
+      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,timeText});
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...screenshotNodes);
       void screenshotTimeline.refresh();

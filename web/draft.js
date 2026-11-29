@@ -20,6 +20,14 @@ const screenshotDay = new Intl.DateTimeFormat('en-CA', {
   timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
 });
 
+function screenshotDateHeading(date, today, yesterday) {
+  const [year, month, day] = date.split('-');
+  const relative = date === today ? '今天' : date === yesterday ? '昨天' : '';
+  const label = (year === today.slice(0, 4) ? '' : year + '年') + Number(month) + '月' + Number(day) + '日';
+  return (relative ? '<span>' + relative + '</span>' : '') +
+    `<time datetime="${date}">${label}</time>`;
+}
+
 function mergeScreenshotPage(records, page, {more, retainOlder}) {
   if (more) return new Map([...records, ...page.items.map(item => [item.id, item])]);
   const items = new Map(page.items.map(item => [item.id, item]));
@@ -32,7 +40,7 @@ function mergeScreenshotPage(records, page, {more, retainOlder}) {
   return items;
 }
 
-function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText, icon}) {
+function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText}) {
   const newNode = 'new';
   const blank = {note:'', url:null};
   const elements = new Map([...root.querySelectorAll('[id^=screenshot-]')].map(element => [element.id, element]));
@@ -125,14 +133,15 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText, i
   function paintList() {
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
     const today = screenshotDay.format();
-    get('current-day').textContent = today;
+    const yesterday = screenshotDay.format(Date.parse(today + 'T00:00:00+08:00') - 86400000);
+    get('current-day').innerHTML = screenshotDateHeading(today, today, yesterday);
     let date;
     let markup = '';
     for (const item of ordered()) {
       const currentDay = dayName(item);
       if (currentDay !== date) {
         if (date) markup += '</ul></section>';
-        const heading = currentDay === today ? '' : `<h2>${escapeHTML(currentDay)}</h2>`;
+        const heading = currentDay === today ? '' : `<h2>${screenshotDateHeading(currentDay, today, yesterday)}</h2>`;
         markup += `<section class="screenshot-day">${heading}<ul>`;
         date = currentDay;
       }
@@ -141,19 +150,19 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, timeText, i
       const summary = item.note.split(/\r?\n/).find(line => line.trim())?.trim() || '';
       const thumb = item.url
         ? `<img src="${escapeHTML(item.url)}" alt="" loading="lazy">`
-        : `<span class="screenshot-text-thumb" aria-hidden="true">${icon('file')}</span>`;
-      markup += `<li class="screenshot-row${item.id===active?' active':''}">
+        : `<span class="screenshot-text-preview">${escapeHTML(item.note)}</span>`;
+      markup += `<li class="screenshot-row${item.url?'':' is-text'}${item.id===active?' active':''}">
         <label class="screenshot-pick">
           <input type="checkbox" data-pick="${id}" data-focus="pick-${id}"
             aria-label="勾选 ${time} ${escapeHTML(summary.slice(0,70))}" ${picked.has(item.id)?'checked':''}>
         </label>
         <button type="button" class="screenshot-record" data-node="${id}" data-focus="node-${id}"
           ${item.id===active?'aria-current="true"':''}>
-          ${thumb}
           <span class="screenshot-row-text">
             <time datetime="${new Date(item.created_at*1000).toISOString()}">${time}</time>
-            <span>${escapeHTML(summary)}</span>
+            ${item.url ? `<span>${escapeHTML(summary)}</span>` : ''}
           </span>
+          ${thumb}
         </button>
       </li>`;
     }
