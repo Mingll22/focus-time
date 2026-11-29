@@ -8,12 +8,13 @@ import tempfile
 import threading
 import unittest
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
-from focus.drafts import MAX_IMAGE_BYTES, MAX_NOTE_CHARS, Drafts, _wsl_call
+from focus.drafts import MAX_IMAGE_BYTES, MAX_NOTE_CHARS, Drafts, _install_image, _wsl_call
 from focus.server import Server
 from focus.tracker import Tracker
 from focus.windows_draft import parse_hotkey
@@ -90,6 +91,17 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return json.loads(body)
 
+    def new_note(self, note=""):
+        status, body, _ = self.request("POST", "/api/draft/timeline/create", {"note": note})
+        self.assertEqual(status, 200, body)
+        return json.loads(body)
+
+    def replace_image(self, image, data, version="0"):
+        path = f'/api/draft/timeline/image?id={image["id"]}'
+        if version is not None:
+            path += "&v=" + quote(version)
+        return self.request("POST", path, data, {"Content-Type": "image/png"})
+
     def seed_legacy(self, images, blocks):
         self.stop_server()
         self.focus_db = self.root / "legacy.sqlite3"
@@ -148,7 +160,8 @@ class DraftApiTests(unittest.TestCase):
     def test_timeline_keyset_handles_equal_times_and_a_new_capture(self):
         timestamp = 1700000000.125
         with patch("focus.drafts.time.time", return_value=timestamp):
-            original = [self.drafts.add_screenshot(png()) for _ in range(4)]
+            original = [self.drafts.add_screenshot(png()), self.new_note("文字记录"),
+                        self.drafts.add_screenshot(png()), self.new_note()]
         original.sort(key=lambda item: item["id"], reverse=True)
         page = self.timeline("?limit=2")
         self.assertEqual(page["items"], original[:2])
@@ -190,6 +203,401 @@ class DraftApiTests(unittest.TestCase):
             code, body, _ = self.request("POST", path, {"id": image["id"], "note": note})
             self.assertEqual((code, json.loads(body)), (200, {**image, "note": note}))
         self.assertEqual(self.timeline()["items"][0]["note"], "")
+
+    def test_create_edit_and_delete_pictureless_note(self):
+        node = self.new_note()
+        self.assertEqual(node["name"], "文字记录")
+        self.assertEqual({key: node[key] for key in ("url", "path", "windows_path", "note")},
+                         {"url": None, "path": None, "windows_path": None, "note": ""})
+        self.assertEqual(self.timeline()["items"], [node])
+        self.assertEqual(self.request("GET", f'/api/draft/images/{node["id"]}')[0], 404)
+        self.assertEqual(self.replace_image(node, png())[0], 404)
+        for note in (None, "溢" * (MAX_NOTE_CHARS + 1)):
+            self.assertEqual(self.request("POST", "/api/draft/timeline/create", {"note": note})[0], 400)
+        code, body, _ = self.request("POST", "/api/draft/timeline/note", {"id": node["id"], "note": "纯文本"})
+        self.assertEqual((code, json.loads(body)), (200, {**node, "note": "纯文本"}))
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(self.timeline()["items"], [{**node, "note": "纯文本"}])
+        for _ in range(2):
+            code, body, _ = self.request("POST", "/api/draft/timeline/delete", {"id": node["id"]})
+            self.assertEqual((code, json.loads(body)), (200, {"deleted": True}))
+        self.assertEqual(self.timeline()["items"], [])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+
+    def test_attach_binary_and_path_to_existing_notes(self):
+        node = self.new_note("保存的文字")
+        attach = f'/api/draft/import?name={quote("附图.png")}&id={node["id"]}'
+        png_type = {"Content-Type": "image/png"}
+        code, body, _ = self.request("POST", attach, png(), png_type)
+        self.assertEqual(code, 200, body)
+        attached = json.loads(body)
+        for key in ("id", "created_at", "note"):
+            self.assertEqual(attached[key], node[key])
+        self.assertEqual(attached["name"], "附图.png")
+        self.assertEqual(self.request("GET", attached["url"])[:2], (200, png()))
+        self.assertEqual(self.timeline()["items"], [attached])
+        self.assertEqual(self.request("POST", attach, png(), png_type)[0], 409)
+        self.assertEqual(self.request("POST", "/api/draft/import?id=" + "e" * 32, png(), png_type)[0], 404)
+        self.assertEqual(self.request("POST", "/api/draft/import?id=", png(), png_type)[0], 400)
+        self.assertEqual(self.request("POST", "/api/draft/import", png(), png_type)[0], 200)
+        changed = png(pixel=b"\0\xff\0")
+        self.assertEqual(self.replace_image(node, changed)[0], 200)
+        self.assertEqual(self.request("GET", attached["url"])[:2], (200, changed))
+
+        from_path = self.new_note("路径图片")
+        original = self.root / "原图.gif"
+        original.write_bytes(GIF)
+        code, body, _ = self.request("POST", f'/api/draft/import?id={from_path["id"]}', {"path": original.as_uri()})
+        self.assertEqual(code, 200, body)
+        path_attachment = json.loads(body)
+        self.assertEqual((path_attachment["name"], path_attachment["note"]), (original.name, from_path["note"]))
+        self.assertEqual(self.request("GET", path_attachment["url"])[:2], (200, GIF))
+        self.assertEqual(self.request("POST", "/api/draft/timeline/delete", {"id": from_path["id"]})[0], 200)
+        self.assertEqual(original.read_bytes(), GIF)
+
+    def test_pictureless_notes_copy_and_export_in_order_without_empty_clipboard_write(self):
+        first = self.new_note("先 <内容>")
+        empty = self.new_note("  ")
+        second = self.new_note("后文字")
+        image = self.drafts.add_screenshot(png(), note="图片备注")
+        copy_path = "/api/draft/timeline/copy"
+        export_path = "/api/draft/timeline/export"
+        self.assertEqual(self.request("POST", copy_path, {"ids": [empty["id"]]})[0], 400)
+        native = self.server.native_drafts = Mock()
+        native.status.return_value = {"available": True}
+        code, body, _ = self.request("POST", copy_path, {"ids": [empty["id"]]})
+        self.assertEqual(code, 400, body)
+        native.copy.assert_not_called()
+        ids = {"ids": [first["id"], empty["id"], second["id"]]}
+        self.assertEqual(self.request("POST", copy_path, ids)[0], 200)
+        native.copy.assert_called_once_with([{"text": first["note"]}, {"text": "\n" + second["note"]}])
+        code, body, _ = self.request("POST", export_path, ids)
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body.count(b"<article>"), 2)
+        self.assertNotIn(b"<img", body)
+        self.assertIn("先 &lt;内容&gt;".encode(), body)
+        self.assertLess(body.index("先 ".encode()), body.index("后文字".encode()))
+        ids["ids"].insert(1, image["id"])
+        self.assertEqual(self.request("POST", copy_path, ids)[0], 200)
+        native.copy.assert_called_with([{"text": first["note"]}, {"image": image}, {"text": image["note"]},
+                                       {"text": "\n" + second["note"]}])
+        code, body, _ = self.request("POST", export_path, ids)
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body.count(b"<article>"), 3)
+        self.assertLess(body.index("先 ".encode()), body.index(b"data:image/png"))
+        self.assertLess(body.index(b"data:image/png"), body.index("后文字".encode()))
+        self.assertEqual(self.request("POST", export_path, {"ids": [empty["id"]]})[0], 400)
+
+    def test_attachment_disk_failure_and_interrupted_restart_keep_the_text_node(self):
+        node = self.new_note("仍然存在")
+        attach = f'/api/draft/import?name=attach.png&id={node["id"]}'
+        png_type = {"Content-Type": "image/png"}
+        file = self.drafts.images / (node["id"] + ".png")
+
+        def fail_disk(file, data):
+            file.with_suffix(".part").write_bytes(data[:10])
+            raise OSError("attachment write failed")
+
+        with patch("focus.drafts._install_image", side_effect=fail_disk), self.assertLogs(level="ERROR"):
+            self.assertEqual(self.request("POST", attach, png(), png_type)[0], 500)
+        self.assertEqual(self.timeline()["items"], [node])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+        with closing(sqlite3.connect(self.drafts.database)) as db, db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM images").fetchone(), (0,))
+            db.execute("INSERT INTO images VALUES (?, ?, 'image/png', 0)", (node["id"], "attach.png"))
+            db.execute("INSERT INTO image_versions VALUES (?, '0', 0)", (node["id"],))
+        file.write_bytes(png())
+        file.with_suffix(".part").write_bytes(b"interrupted")
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(self.timeline()["items"], [node])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+        self.assertEqual(self.request("POST", attach, png(), png_type)[0], 200)
+        self.assertEqual(self.timeline()["items"][0]["note"], node["note"])
+
+    def test_parallel_attachments_preserve_an_intervening_note_edit(self):
+        node = self.new_note("先前内容")
+        attach = f'/api/draft/import?name=attach.png&id={node["id"]}'
+        png_type = {"Content-Type": "image/png"}
+        staged = threading.Event()
+        release = threading.Event()
+
+        def paused_install(file, data):
+            _install_image(file, data)
+            staged.set()
+            if not release.wait(5):
+                raise RuntimeError("test attachment timed out")
+
+        with ThreadPoolExecutor(max_workers=2) as pool, patch("focus.drafts._install_image", side_effect=paused_install):
+            first = pool.submit(self.request, "POST", attach, png(), png_type)
+            try:
+                self.assertTrue(staged.wait(5))
+                self.assertEqual(self.timeline()["items"], [node])
+                other = pool.submit(self.request, "POST", attach, png(pixel=b"\0\xff\0"), png_type)
+                status, body, _ = self.request("POST", "/api/draft/timeline/note",
+                                               {"id": node["id"], "note": "同步修改"})
+                self.assertEqual((status, json.loads(body)), (200, {**node, "note": "同步修改"}))
+            finally:
+                release.set()
+            status, body, _ = first.result(timeout=5)
+            self.assertEqual(status, 200, body)
+            attached = json.loads(body)
+            self.assertEqual(other.result(timeout=5)[0], 409)
+        self.assertEqual(attached["note"], "同步修改")
+        self.assertEqual(self.request("GET", attached["url"])[:2], (200, png()))
+        self.assertEqual(self.timeline()["items"], [attached])
+
+    def test_replace_preserves_node_and_external_original_for_every_format(self):
+        replacement = png(pixel=b"\0\xff\0")
+        formats = ((".png", png()), (".jpeg", JPEG), (".gif", GIF), (".bmp", BMP))
+        for extension, original in formats:
+            with self.subTest(extension=extension):
+                source = self.root / ("原图" + extension)
+                source.write_bytes(original)
+                image = self.import_path(source.as_uri())
+                image = self.drafts.update_note(image["id"], "保存编辑时应保留备注")
+                old_file = Path(image["windows_path"] or image["path"])
+                status, body, _ = self.replace_image(image, replacement)
+                self.assertEqual(status, 200, body)
+                edited = json.loads(body)
+                self.assertEqual(set(edited), set(image))
+                for key in ("id", "name", "created_at", "note"):
+                    self.assertEqual(edited[key], image[key])
+                self.assertNotEqual(edited["url"], image["url"])
+                self.assertEqual(urlsplit(edited["url"]).path, image["url"])
+                new_file = Path(edited["windows_path"] or edited["path"])
+                self.assertEqual(new_file.suffix, ".png")
+                self.assertEqual(new_file.read_bytes(), replacement)
+                self.assertFalse(old_file.exists())
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(self.import_path(edited["path"]), edited)
+                self.assertEqual(self.import_image(replacement, name=new_file.name), edited)
+                for url in (image["url"], edited["url"]):
+                    code, content, headers = self.request("GET", url)
+                    self.assertEqual((code, content, headers["Content-Type"]), (200, replacement, "image/png"))
+                    self.assertEqual(headers["Cache-Control"], "no-store")
+                export = self.request("POST", "/api/draft/timeline/export", {"ids": [image["id"]]})
+                self.assertEqual(export[0], 200, export[1])
+                self.assertIn(b"data:image/png;base64," + base64.b64encode(replacement), export[1])
+                self.assertEqual(self.timeline()["items"][0], edited)
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(len(self.timeline()["items"]), len(formats))
+        for image in self.timeline()["items"]:
+            self.assertEqual(self.request("GET", image["url"])[:2], (200, replacement))
+
+    def test_only_valid_bounded_png_writes_and_stale_versions_are_rejected(self):
+        image = self.drafts.add_screenshot(png())
+        replacement = png(pixel=b"\0\xff\0")
+        path = f'/api/draft/timeline/image?id={image["id"]}'
+        self.assertEqual(self.request("POST", path, GIF, {"Content-Type": "image/gif"})[0], 415)
+        for data in (GIF, b"bad", png(width=65535), b""):
+            self.assertEqual(self.replace_image(image, data)[0], 400)
+        self.assertEqual(self.request("POST", path, b"", {
+            "Content-Type": "image/png", "Content-Length": str(MAX_IMAGE_BYTES + 1),
+        })[0], 400)
+        self.assertEqual(self.replace_image(image, replacement, version="invalid")[0], 400)
+        self.assertEqual(self.replace_image({"id": "f" * 32}, replacement)[0], 404)
+        self.assertEqual(self.request("POST", path, replacement, {
+            "Content-Type": "image/png", "Origin": "https://remote.example",
+        })[0], 403)
+        self.assertEqual(self.request("GET", image["url"])[:2], (200, png()))
+        status, body, _ = self.replace_image(image, replacement)
+        self.assertEqual(status, 200, body)
+        edited = json.loads(body)
+        self.assertEqual(self.replace_image(image, png())[0], 409)
+        self.assertEqual(self.timeline()["items"], [edited])
+        revision = parse_qs(urlsplit(edited["url"]).query)["v"][0]
+        status, body, _ = self.replace_image(image, png(), version=revision)
+        self.assertEqual(status, 200, body)
+        revised = json.loads(body)
+        self.assertNotEqual(revised["url"], edited["url"])
+        self.assertFalse(Path(edited["windows_path"] or edited["path"]).exists())
+        self.assertEqual(self.request("GET", edited["url"])[:2], (200, png()))
+
+    def test_replace_keeps_prior_asset_if_disk_write_or_activation_fails(self):
+        image = self.drafts.add_screenshot(png(), note="现有备注")
+        replacement = png(pixel=b"\0\xff\0")
+        primary = Path(image["windows_path"] or image["path"])
+
+        def fail_disk(file, data):
+            file.with_suffix(".part").write_bytes(data[:8])
+            raise OSError("disk write interrupted")
+
+        with patch("focus.drafts._install_image", side_effect=fail_disk), self.assertLogs(level="ERROR"):
+            self.assertEqual(self.replace_image(image, replacement)[0], 500)
+        with closing(sqlite3.connect(self.drafts.database)) as db, db:
+            db.execute("""CREATE TRIGGER fail_activation BEFORE UPDATE OF active ON image_versions
+                          WHEN NEW.active = 1 BEGIN SELECT RAISE(ABORT, 'activation failure'); END""")
+        with self.assertLogs(level="ERROR"):
+            self.assertEqual(self.replace_image(image, replacement)[0], 500)
+        self.assertEqual(self.timeline()["items"], [image])
+        self.assertEqual(self.request("GET", image["url"])[:2], (200, png()))
+        self.assertEqual(list(self.drafts.images.iterdir()), [primary])
+        with closing(sqlite3.connect(self.drafts.database)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM image_versions").fetchone(), (0,))
+
+    def test_restart_reclaims_only_registered_incomplete_versions(self):
+        image = self.drafts.add_screenshot(png())
+        staged = "a" * 32
+        file = self.drafts.images / f'{image["id"]}-{staged}.png'
+        partial = file.with_suffix(".part")
+        foreign = self.drafts.images / f'{image["id"]}-{"b" * 32}.png'
+        with closing(sqlite3.connect(self.drafts.database)) as db, db:
+            db.execute("INSERT INTO image_versions VALUES (?, ?, 0)", (image["id"], staged))
+        file.write_bytes(png(pixel=b"\0\xff\0"))
+        partial.write_bytes(b"pending PNG")
+        foreign.write_bytes(b"untracked file")
+        self.stop_server()
+        self.start_server()
+        self.assertFalse(file.exists())
+        self.assertFalse(partial.exists())
+        self.assertEqual(foreign.read_bytes(), b"untracked file")
+        self.assertEqual(self.timeline()["items"], [image])
+        self.assertEqual(self.request("GET", image["url"])[:2], (200, png()))
+
+    def test_saved_replacement_survives_cleanup_failure_and_deletes_on_retry(self):
+        image = self.drafts.add_screenshot(png(), note="截图备注")
+        previous = Path(image["windows_path"] or image["path"])
+        replacement = png(pixel=b"\0\xff\0")
+        unlink = Path.unlink
+
+        def lock_previous(file, *args, **kwargs):
+            if file == previous:
+                raise PermissionError("file held open by another process")
+            return unlink(file, *args, **kwargs)
+
+        delete_path = "/api/draft/timeline/delete"
+        with patch.object(Path, "unlink", lock_previous), self.assertLogs(level="WARNING"):
+            status, body, _ = self.replace_image(image, replacement)
+            self.assertEqual(status, 200, body)
+            edited = json.loads(body)
+            self.assertTrue(previous.exists())
+            self.assertEqual(self.request("POST", delete_path, {"id": image["id"]})[0], 409)
+            self.assertEqual(self.timeline()["items"], [edited])
+            self.assertEqual(self.request("GET", edited["url"])[:2], (200, replacement))
+        self.assertEqual(self.request("POST", delete_path, {"id": image["id"]})[0], 200)
+        self.assertEqual(self.timeline()["items"], [])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+
+    def test_copy_reads_stable_media_while_edit_and_note_writes_arrive(self):
+        image = self.drafts.add_screenshot(png(), note="此前备注")
+        replacement = png(pixel=b"\0\xff\0")
+        native = self.server.native_drafts = Mock()
+        native.status.return_value = {"available": True}
+        copy_entered = threading.Event()
+        copy_released = threading.Event()
+        edit_entered = threading.Event()
+        snapshotted = []
+        save = self.drafts.replace_image
+
+        def delayed_copy(blocks):
+            path = Path(blocks[0]["image"]["windows_path"] or blocks[0]["image"]["path"])
+            copy_entered.set()
+            if not copy_released.wait(5):
+                raise RuntimeError("test copy timed out")
+            snapshotted.append((path.read_bytes(), blocks[1]["text"]))
+
+        def observe_edit(*args, **kwargs):
+            edit_entered.set()
+            return save(*args, **kwargs)
+
+        native.copy.side_effect = delayed_copy
+        with ThreadPoolExecutor(max_workers=2) as pool, patch.object(self.drafts, "replace_image", side_effect=observe_edit):
+            copied = pool.submit(self.request, "POST", "/api/draft/timeline/copy", {"ids": [image["id"]]})
+            try:
+                self.assertTrue(copy_entered.wait(5))
+                edited = pool.submit(self.replace_image, image, replacement)
+                self.assertTrue(edit_entered.wait(5))
+                self.assertFalse(edited.done())
+                note = self.request("POST", "/api/draft/timeline/note", {"id": image["id"], "note": "同步新备注"})
+                self.assertEqual(note[0], 200, note[1])
+            finally:
+                copy_released.set()
+            self.assertEqual(copied.result(timeout=5)[0], 200)
+            status, body, _ = edited.result(timeout=5)
+        self.assertEqual(status, 200, body)
+        current = json.loads(body)
+        self.assertEqual(current["note"], "同步新备注")
+        self.assertEqual(self.timeline()["items"], [current])
+        self.assertEqual(snapshotted, [(png(), "此前备注")])
+        self.assertEqual(self.request("GET", image["url"])[:2], (200, replacement))
+
+    def test_deletion_during_install_cleans_the_active_replacement(self):
+        image = self.drafts.add_screenshot(png())
+        staging = threading.Event()
+        release = threading.Event()
+        deleting = threading.Event()
+        delete = self.drafts.delete
+
+        def held_install(file, data):
+            _install_image(file, data)
+            staging.set()
+            if not release.wait(5):
+                raise RuntimeError("test install timed out")
+
+        def observe_delete(*args):
+            deleting.set()
+            return delete(*args)
+
+        with ThreadPoolExecutor(max_workers=2) as pool, patch("focus.drafts._install_image", side_effect=held_install), \
+                patch.object(self.drafts, "delete", side_effect=observe_delete):
+            edited = pool.submit(self.replace_image, image, png(pixel=b"\0\xff\0"))
+            try:
+                self.assertTrue(staging.wait(5))
+                deleted = pool.submit(self.request, "POST", "/api/draft/timeline/delete", {"id": image["id"]})
+                self.assertTrue(deleting.wait(5))
+                self.assertFalse(deleted.done())
+            finally:
+                release.set()
+            self.assertEqual(edited.result(timeout=5)[0], 200)
+            self.assertEqual(deleted.result(timeout=5)[0], 200)
+        self.assertEqual(self.timeline()["items"], [])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+        with closing(sqlite3.connect(self.drafts.database)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM image_versions").fetchone(), (0,))
+
+    def test_migrates_image_parent_timeline_with_edits_and_pending_deletion(self):
+        self.stop_server()
+        edited = "a" * 32
+        version = "b" * 32
+        pending = "c" * 32
+        annotated = png(pixel=b"\0\xff\0")
+        file = self.drafts.images / f"{edited}-{version}.png"
+        file.write_bytes(annotated)
+        original = self.drafts.images / (pending + ".png")
+        original.write_bytes(png())
+        with closing(sqlite3.connect(self.drafts.database)) as db, db:
+            db.executescript("""
+                DROP TABLE timeline;
+                CREATE TABLE timeline (
+                    image_id TEXT PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+                    created_at REAL NOT NULL,
+                    note TEXT NOT NULL,
+                    deleting INTEGER NOT NULL DEFAULT 0 CHECK (deleting IN (0, 1))
+                );
+                CREATE INDEX timeline_created_at ON timeline (created_at DESC, image_id DESC) WHERE deleting = 0;
+            """)
+            db.executemany("INSERT INTO images VALUES (?, ?, ?, ?)",
+                           [(edited, "original.jpeg", "image/jpeg", 0), (pending, "old.png", "image/png", 1)])
+            db.executemany("INSERT INTO timeline VALUES (?, ?, ?, ?)",
+                           [(edited, 1700000000, "已编辑的记录", 0), (pending, 1700000001, "待删除", 1)])
+            db.execute("INSERT INTO image_versions VALUES (?, ?, 1)", (edited, version))
+            db.execute("INSERT INTO blocks VALUES (0, NULL, ?)", (edited,))
+        self.start_server()
+        node, = self.timeline()["items"]
+        self.assertEqual((node["id"], node["created_at"], node["note"]), (edited, 1700000000, "已编辑的记录"))
+        self.assertTrue(node["url"].endswith("?v=" + version))
+        self.assertEqual(self.request("GET", node["url"])[:2], (200, annotated))
+        self.assertFalse(original.exists())
+        self.new_note("迁移后可新建")
+        with closing(sqlite3.connect(self.drafts.database)) as db:
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(db.execute("SELECT image_id FROM blocks").fetchall(), [(edited,)])
+            self.assertEqual(db.execute("""
+                SELECT timeline.image_id, timeline.note FROM timeline JOIN images ON images.id = timeline.image_id
+            """).fetchall(), [(edited, "已编辑的记录")])
 
     def test_migrates_every_legacy_image_once_with_adjacent_notes_and_file_times(self):
         first, second, unattached = ("a" * 32, "b" * 32, "c" * 32)

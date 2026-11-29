@@ -31,14 +31,17 @@ function mergeScreenshotPage(records, page, {more, retainOlder}) {
   return items;
 }
 
-function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText}) {
+function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText, icon}) {
   const elements = new Map([...root.querySelectorAll('[id^=screenshot-]')].map(element => [element.id, element]));
   const get = id => elements.get('screenshot-' + id);
   const list = get('list');
+  const scroll = get('scroll');
   const note = get('note');
   const edits = new Map();
   const picked = new Set();
-  const saving = new Set();
+  const saving = new Map();
+  const saveTimers = new Map();
+  const noteErrors = new Set();
   let records = new Map();
   let active = null;
   let nextBefore = null;
@@ -46,8 +49,12 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let pendingPage;
   let mutation = 0;
   let importBusy = false;
+  let createBusy = false;
+  let selecting = false;
+  let attachmentId;
+  let composingNote;
   let selectionBusy = false;
-  let deleting = false;
+  let deleting = null;
   let native = {};
   let renderedList;
 
@@ -55,7 +62,23 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     method:'POST', body:JSON.stringify(body),
   });
   const dayName = item => screenshotDay.format(item.created_at * 1000);
+  const labelTime = item => dayName(item) + ' · ' + timeText(item.created_at);
   const ordered = () => [...records.values()].sort((a,b) => b.created_at-a.created_at);
+  const viewer = mountScreenshotViewer(get('viewer'), {onSave: async (item, png) => {
+    const params = new URLSearchParams({
+      id:item.id, v:new URL(item.url, location.origin).searchParams.get('v') || '0',
+    });
+    const saved = await request('/api/draft/timeline/image?' + params, {
+      method:'POST', headers:{'Content-Type':'image/png'}, body:png,
+    });
+    updateMedia(saved);
+  }});
+
+  function updateMedia({id, name, url, path, windows_path}) {
+    mutation++;
+    if (records.has(id)) records.set(id, {...records.get(id), name, url, path, windows_path});
+    paint();
+  }
 
   function showNative(status) {
     native = status;
@@ -70,13 +93,22 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function paintActions() {
     const item = records.get(active);
-    get('picked').textContent = '已选 ' + picked.size + ' 张';
+    const showBatch = selecting || picked.size > 0;
+    get('select').setAttribute('aria-pressed', selecting);
+    get('picked').hidden = !showBatch;
+    get('copy-batch').hidden = get('export').hidden = !showBatch;
+    get('picked').textContent = '已选 ' + picked.size + ' 条';
     get('copy-batch').disabled = !picked.size || !native.available || selectionBusy;
     get('export').disabled = !picked.size || selectionBusy;
-    get('copy').disabled = !item || !native.available || selectionBusy || deleting || saving.has(active);
-    get('delete').disabled = !item || deleting || selectionBusy || saving.has(active);
-    get('save').disabled = !item || !edits.has(active) || saving.has(active) || deleting;
-    get('import').disabled = importBusy;
+    get('copy').disabled = !item || !(item.url || item.note || edits.get(active)) || !native.available || selectionBusy || deleting != null;
+    get('delete').disabled = !item || deleting != null || selectionBusy || importBusy;
+    for (const id of ['expand', 'annotate', 'preview-open']) {
+      get(id).hidden = !item?.url;
+      get(id).disabled = deleting === active;
+    }
+    get('attach').hidden = !item || Boolean(item.url);
+    get('attach').disabled = importBusy || deleting === active;
+    get('create').disabled = createBusy;
     get('refresh').disabled = Boolean(pendingPage);
     get('more').hidden = nextBefore == null;
     get('more').disabled = Boolean(pendingPage);
@@ -95,25 +127,32 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       }
       const id = escapeHTML(item.id);
       const time = escapeHTML(timeText(item.created_at));
-      const label = escapeHTML(item.name);
+      const summary = item.note.split(/\r?\n/).find(line => line.trim())?.trim() || '';
+      const thumb = item.url
+        ? `<img src="${escapeHTML(item.url)}" alt="" loading="lazy">`
+        : `<span class="screenshot-text-thumb" aria-hidden="true">${icon('file')}</span>`;
       markup += `<li class="screenshot-row${item.id===active?' active':''}">
-        <input type="checkbox" data-pick="${id}" data-focus="pick-${id}"
-          aria-label="勾选 ${time} ${label}" ${picked.has(item.id)?'checked':''}>
+        <label class="screenshot-pick">
+          <input type="checkbox" data-pick="${id}" data-focus="pick-${id}"
+            aria-label="勾选 ${time} ${escapeHTML(summary.slice(0,70))}" ${picked.has(item.id)?'checked':''}>
+        </label>
         <button type="button" class="screenshot-record" data-node="${id}" data-focus="node-${id}"
           ${item.id===active?'aria-current="true"':''}>
-          <img src="${escapeHTML(item.url)}" alt="" loading="lazy">
+          ${thumb}
           <span class="screenshot-row-text">
             <time datetime="${new Date(item.created_at*1000).toISOString()}">${time}</time>
-            <span>${escapeHTML(item.note || item.name)}</span>
+            <span>${escapeHTML(summary)}</span>
           </span>
         </button>
       </li>`;
     }
     if (date) markup += '</ul></section>';
-    else if (!pendingPage) markup = emptyState('暂无截图','可用全局快捷键截图，也可导入本地图片。','camera');
+    else if (!pendingPage) markup = emptyState('暂无记录','','camera');
     if (renderedList === markup) return;
     renderedList = markup;
+    const scrollTop = scroll.scrollTop;
     list.innerHTML = markup;
+    scroll.scrollTop = scrollTop;
     if (focused) [...list.querySelectorAll('[data-focus]')].find(element => element.dataset.focus === focused)?.focus({preventScroll:true});
   }
 
@@ -125,17 +164,21 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
     const shown = get('preview');
     if (shown.getAttribute('src') !== item.url) {
-      shown.src = item.url;
-      shown.alt = item.name;
-      get('original').href = item.url;
+      if (item.url) shown.src = item.url;
+      else shown.removeAttribute('src');
     }
+    shown.alt = '截图';
     const timestamp = get('detail-time');
     timestamp.dateTime = new Date(item.created_at * 1000).toISOString();
-    timestamp.textContent = dayName(item) + ' · ' + timeText(item.created_at);
+    timestamp.textContent = labelTime(item);
     const value = edits.get(active) ?? item.note;
     if (note.value !== value) note.value = value;
-    note.disabled = saving.has(active) || deleting;
-    get('note-status').textContent = saving.has(active) ? '正在保存…' : edits.has(active) ? '备注尚未保存' : '';
+    note.placeholder = item.url ? '添加备注' : '记下想法';
+    note.disabled = deleting === active;
+    const state = get('note-status');
+    const failed = noteErrors.has(active);
+    state.classList.toggle('error', failed);
+    state.textContent = failed ? '保存失败，重新编辑可重试' : saving.has(active) ? '正在保存…' : '';
   }
 
   function paint() {
@@ -144,11 +187,49 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintActions();
   }
 
+  function queueNote(id) {
+    clearTimeout(saveTimers.get(id));
+    if (composingNote !== id) saveTimers.set(id, setTimeout(() => void saveNote(id), 450));
+  }
+
+  function saveNote(id) {
+    clearTimeout(saveTimers.get(id));
+    saveTimers.delete(id);
+    if (saving.has(id)) return saving.get(id);
+    if (!edits.has(id) || deleting === id) return Promise.resolve(true);
+    const value = edits.get(id);
+    noteErrors.delete(id);
+    const pending = post('note', {id, note:value}).then(item => {
+      mutation++;
+      if (records.has(id)) records.set(id, {...records.get(id), note:item.note});
+      if (edits.get(id) === value) edits.delete(id);
+      if (edits.has(id) && !saveTimers.has(id) && deleting !== id) queueNote(id);
+      return true;
+    }).catch(error => {
+      noteErrors.add(id);
+      notify('备注保存失败。' + error.message, true);
+      return false;
+    }).finally(() => {
+      saving.delete(id);
+      paint();
+    });
+    saving.set(id, pending);
+    paintDetail();
+    return pending;
+  }
+
+  async function flushNote(id) {
+    while (edits.has(id) || saving.has(id)) {
+      if (deleting === id || !await saveNote(id)) return false;
+    }
+    return true;
+  }
+
   function loadPage(more = false) {
     if (pendingPage) return pendingPage;
     if (more && nextBefore == null) return Promise.resolve();
     const listState = get('list-state');
-    if (!records.size) listState.textContent = '正在读取截图…';
+    if (!records.size) listState.textContent = '正在读取记录…';
     const url = '/api/draft/timeline' + (more ? '?before=' + encodeURIComponent(nextBefore) : '');
     const requestedMutation = mutation;
     pendingPage = request(url).then(data => {
@@ -164,7 +245,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       showNative(data.native);
       listState.textContent = '';
     }).catch(error => {
-      listState.textContent = '截图读取失败。' + error.message;
+      listState.textContent = '记录读取失败。' + error.message;
     }).finally(() => {
       pendingPage = null;
       paint();
@@ -174,17 +255,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   async function runSelection(ids, operation) {
-    if (!ids.length || selectionBusy) return;
-    if (ids.some(id => edits.has(id))) {
-      notify('请先保存所选截图的备注', true);
-      return;
-    }
+    if (!ids.length || selectionBusy || deleting != null) return;
     selectionBusy = true;
     paintActions();
     try {
+      if (!(await Promise.all(ids.map(flushNote))).every(Boolean)) return;
       if (operation === 'copy') {
         await post('copy', {ids});
-        notify(ids.length===1?'已复制截图和备注':'已按勾选顺序复制 ' + ids.length + ' 张截图');
+        notify(ids.length===1?'已复制记录':'已按勾选顺序复制 ' + ids.length + ' 条记录');
       } else {
         const response = await fetch('/api/draft/timeline/export', {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ids}),
@@ -200,7 +278,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         link.download = 'focus-time-screenshots.html';
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        notify('已导出 ' + ids.length + ' 张截图');
+        notify('已导出 ' + ids.length + ' 条记录');
       }
     } catch (error) {
       notify((operation==='copy'?'复制失败。':'导出失败。') + error.message, true);
@@ -210,18 +288,22 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
+  function uploadPicture(file, id) {
+    const type = draftImageTypes[file.name.split('.').pop().toLowerCase()] || file.type;
+    if (!Object.values(draftImageTypes).includes(type)) throw new Error('不支持的图片类型');
+    const params = new URLSearchParams({name:file.name});
+    if (id) params.set('id', id);
+    return request('/api/draft/import?' + params, {method:'POST', body:file, headers:{'Content-Type':type}});
+  }
+
   async function importPictures(files, paths = []) {
     if (importBusy || (!files.length && !paths.length)) return;
     importBusy = true;
     paintActions();
     const imported = [], errors = [];
     for (const file of files) {
-      const type = draftImageTypes[file.name.split('.').pop().toLowerCase()] || file.type;
       try {
-        if (!Object.values(draftImageTypes).includes(type)) throw new Error('不支持的图片类型');
-        imported.push(await request('/api/draft/import?name=' + encodeURIComponent(file.name), {
-          method:'POST', body:file, headers:{'Content-Type':type},
-        }));
+        imported.push(await uploadPicture(file));
       } catch (error) { errors.push(file.name + '（' + error.message + '）'); }
     }
     for (const path of paths) {
@@ -242,12 +324,47 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintActions();
   }
 
+  async function attachPicture(file, id) {
+    if (importBusy || !file) return;
+    importBusy = true;
+    paintActions();
+    try {
+      updateMedia(await uploadPicture(file, id));
+    } catch (error) {
+      notify('添加图片失败。' + error.message, true);
+    } finally {
+      importBusy = false;
+      paintActions();
+    }
+  }
+
+  get('create').addEventListener('click', async () => {
+    if (createBusy) return;
+    createBusy = true;
+    paintActions();
+    try {
+      const item = await post('create', {note:''});
+      mutation++;
+      records.set(item.id, item);
+      active = item.id;
+      paint();
+      scroll.scrollTop = 0;
+      get('detail-content').querySelector('.screenshot-detail-scroll').scrollTop = 0;
+      note.focus({preventScroll:true});
+    } catch (error) {
+      notify('新建失败。' + error.message, true);
+    } finally {
+      createBusy = false;
+      paintActions();
+    }
+  });
+
   list.addEventListener('click', event => {
     const row = event.target.closest('[data-node]');
     if (!row) return;
     active = row.dataset.node;
     paint();
-    if (matchMedia('(max-width: 780px)').matches) get('detail').scrollIntoView({block:'start'});
+    get('detail-content').querySelector('.screenshot-detail-scroll').scrollTop = 0;
   });
   list.addEventListener('change', event => {
     const checkbox = event.target;
@@ -255,7 +372,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (!id) return;
     if (checkbox.checked && picked.size >= 256) {
       checkbox.checked = false;
-      notify('单次最多勾选 256 张截图', true);
+      notify('单次最多勾选 256 条记录', true);
       return;
     }
     if (checkbox.checked) picked.add(id);
@@ -263,38 +380,39 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintActions();
   });
 
-  note.addEventListener('input', () => {
-    if (note.value === records.get(active)?.note) edits.delete(active);
+  function recordNoteEdit() {
+    if (!active) return;
+    if (note.value === records.get(active)?.note && !saving.has(active)) edits.delete(active);
     else edits.set(active, note.value);
+    noteErrors.delete(active);
+    queueNote(active);
     paintDetail();
     paintActions();
+  }
+  note.addEventListener('input', recordNoteEdit);
+  note.addEventListener('compositionstart', () => {
+    composingNote = active;
+    clearTimeout(saveTimers.get(active));
+    saveTimers.delete(active);
   });
-  get('note-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const id = active;
-    if (get('save').disabled) return;
-    saving.add(id);
-    paint();
-    try {
-      const item = await post('note', {id, note:edits.get(id)});
-      mutation++;
-      records.set(id, item);
-      edits.delete(id);
-      notify('备注已保存');
-    } catch (error) {
-      notify('备注保存失败。' + error.message, true);
-    } finally {
-      saving.delete(id);
-      paint();
-    }
+  note.addEventListener('compositionend', () => {
+    composingNote = null;
+    recordNoteEdit();
+  });
+  note.addEventListener('blur', () => {
+    composingNote = null;
+    void flushNote(active);
   });
 
   get('delete').addEventListener('click', async () => {
     const id = active;
-    if (get('delete').disabled || !window.confirm('删除这张截图和备注？本机图片文件也会移除。')) return;
-    deleting = true;
+    if (get('delete').disabled) return;
+    const message = records.get(id).url ? '删除这条记录？本机图片文件也会移除。' : '删除这条记录？';
+    if (!window.confirm(message)) return;
+    deleting = id;
     paint();
     try {
+      await saving.get(id);
       await post('delete', {id});
       mutation++;
       const visible = ordered();
@@ -302,27 +420,43 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       records.delete(id);
       picked.delete(id);
       edits.delete(id);
+      noteErrors.delete(id);
       if (active === id) active = visible[index + 1]?.id ?? visible[index - 1]?.id ?? null;
-      notify('截图和备注已删除');
+      notify('记录已删除');
     } catch (error) {
       notify('删除失败。' + error.message, true);
     } finally {
-      deleting = false;
+      deleting = null;
       paint();
       if (!records.size && nextBefore != null) void loadPage(true);
     }
   });
 
   get('copy').addEventListener('click', () => void runSelection([active], 'copy'));
+  get('select').addEventListener('click', () => {
+    selecting = !selecting;
+    list.classList.toggle('is-selecting', selecting);
+    paintActions();
+  });
   get('copy-batch').addEventListener('click', () => void runSelection([...picked], 'copy'));
   get('export').addEventListener('click', () => void runSelection([...picked], 'export'));
+  for (const id of ['expand', 'preview-open', 'annotate']) {
+    get(id).addEventListener('click', () => {
+      const item = records.get(active);
+      if (item?.url) viewer.open(item, id === 'annotate', labelTime(item));
+    });
+  }
   get('refresh').addEventListener('click', () => void loadPage());
   get('more').addEventListener('click', () => void loadPage(true));
-  get('import').addEventListener('click', () => get('files').click());
+  get('attach').addEventListener('click', () => {
+    attachmentId = active;
+    get('files').click();
+  });
   get('files').addEventListener('change', event => {
-    const files = [...event.target.files];
+    const [file] = event.target.files;
     event.target.value = '';
-    void importPictures(files);
+    if (attachmentId) void attachPicture(file, attachmentId);
+    attachmentId = null;
   });
 
   // Timeline and note can coexist without interpreting pasted note text as an image path.
@@ -342,7 +476,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   window.addEventListener('focus', refreshVisible);
   document.addEventListener('visibilitychange', refreshVisible);
   window.addEventListener('beforeunload', event => {
-    if (!edits.size) return;
+    if (!edits.size && !viewer.hasChanges()) return;
     event.preventDefault();
     event.returnValue = '';
   });

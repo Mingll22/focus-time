@@ -17,6 +17,10 @@ const paths = {
   copy:'M8 7h12v13H8zM16 7V4H4v12h4', trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
   download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5', save:'M4 3h14l3 3v15H3V3zM7 3v6h9V3M7 21v-8h10v8',
   check:'m5 12 5 5L20 7', refresh:'M20 7a9 9 0 1 0 1 9M20 3v5h-5', close:'m6 6 12 12M18 6 6 18',
+  plus:'M5 12h14M12 5v14', expand:'M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5',
+  pencil:'m15 5 4 4M4 20l4-1 12-12-4-4L4 15z',
+  image:'M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M16 9h.01',
+  select:'M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0m4 0 3 3 5-6',
   alert:'m12 3 10 18H2zM12 9v5M12 17v1', target:'M21 12a9 9 0 1 1-9-9M16 12a4 4 0 1 1-4-4M12 12l9-9M16 3h5v5',
   file:'M6 2h8l4 4v16H4V2zM14 2v5h5M8 11h7M8 15h7M8 19h4',
   link:'m8 16 8-8M9 6l2-2a5 5 0 0 1 7 7l-2 2M15 18l-2 2a5 5 0 0 1-7-7l2-2',
@@ -219,51 +223,70 @@ function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
   <section class="panel behavior-summary">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
 let screenshotNodes, screenshotTimeline;
+const screenshotButton = (id,label,symbol,attrs='') =>
+  arrow('screenshot-'+id,label,symbol,`id="screenshot-${id}" ${tip(label)} ${attrs}`);
 function screenshotLayout(){return `
   ${pageHeading('截图时间轴',`<div class="screenshot-actions">
     <kbd id="screenshot-shortcut" hidden></kbd>
     <span id="screenshot-native-status" class="subtle" hidden></span>
-    ${arrow('screenshot-refresh','刷新时间轴','refresh','id="screenshot-refresh"')}
-    ${button('screenshot-import','导入图片','file','soft','id="screenshot-import"')}
-    <input type="file" id="screenshot-files" accept="image/png,image/jpeg,image/gif,image/bmp,.bmp" multiple hidden>
+    ${screenshotButton('refresh','刷新时间轴','refresh')}
   </div>`)}
-  <div class="screenshot-workspace">
-    <section class="panel screenshot-history" aria-label="截图记录">
-      <div class="screenshot-batch">
-        <span class="subtle" id="screenshot-picked" aria-live="polite"></span>
+  <div class="panel screenshot-workspace">
+    <section class="screenshot-history" aria-label="截图记录">
+      <div class="screenshot-bar">
         <div class="screenshot-actions">
-          ${button('screenshot-copy-batch','复制所选','copy','quiet','id="screenshot-copy-batch" disabled')}
-          ${button('screenshot-export','导出','download','outline','id="screenshot-export" disabled')}
+          ${screenshotButton('select','批量选择','select','aria-pressed="false" aria-controls="screenshot-list"')}
+          <span class="subtle" id="screenshot-picked" aria-live="polite" hidden></span>
+        </div>
+        <div class="screenshot-actions">
+          ${screenshotButton('copy-batch','复制所选','copy','disabled hidden')}
+          ${screenshotButton('export','导出所选','download','disabled hidden')}
         </div>
       </div>
-      <div id="screenshot-list-state" class="stale-note" role="status"></div>
-      <div id="screenshot-list" class="screenshot-list"></div>
-      <div class="screenshot-history-foot">
-        ${button('screenshot-more','加载更早截图','clock','quiet','id="screenshot-more" hidden')}
-        <a id="screenshot-legacy" class="link-button" download hidden>下载旧草稿文字</a>
+      <div class="screenshot-create-slot">
+        <button type="button" id="screenshot-create" class="screenshot-create">
+          <span class="screenshot-create-sign">${icon('plus')}</span><span>新建</span>
+        </button>
+      </div>
+      <div id="screenshot-scroll" class="screenshot-scroll">
+        <div id="screenshot-list-state" class="stale-note" role="status"></div>
+        <div id="screenshot-list" class="screenshot-list"></div>
+        <div class="screenshot-history-foot">
+          ${button('screenshot-more','加载更早记录','clock','quiet','id="screenshot-more" hidden')}
+          <a id="screenshot-legacy" class="link-button" download hidden>下载旧草稿文字</a>
+        </div>
       </div>
     </section>
-    <section class="panel screenshot-detail" id="screenshot-detail" aria-label="截图详情">
-      <div id="screenshot-detail-empty">${emptyState('选择一张截图','','camera')}</div>
-      <div id="screenshot-detail-content" hidden>
-        ${panelHead('<time id="screenshot-detail-time"></time>',`<div class="screenshot-actions">
-          ${button('screenshot-copy','复制图文','copy','soft','id="screenshot-copy" disabled')}
-          ${arrow('screenshot-delete','删除截图及备注','trash','id="screenshot-delete"')}
-        </div>`)}
-        <a class="screenshot-preview" id="screenshot-original" target="_blank" rel="noopener" aria-label="在新标签页查看原图">
-          <img id="screenshot-preview" alt="">
-        </a>
-        <form id="screenshot-note-form">
-          <label for="screenshot-note"><strong>备注</strong></label>
-          <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加这张截图的备注"></textarea>
-          <div class="screenshot-note-actions">
-            <span id="screenshot-note-status" class="subtle" role="status"></span>
-            <button type="submit" class="button" id="screenshot-save" disabled>${icon('save')}保存备注</button>
+    <section class="screenshot-detail" id="screenshot-detail" aria-label="截图详情">
+      <div id="screenshot-detail-empty">${emptyState('选择一条记录','','camera')}</div>
+      <div id="screenshot-detail-content" class="screenshot-detail-content" hidden>
+        <div class="screenshot-bar">
+          <h2><time id="screenshot-detail-time"></time></h2>
+          <div class="screenshot-actions">
+            ${screenshotButton('attach','添加图片','image','hidden')}
+            ${screenshotButton('copy','复制图文','copy','disabled')}
+            ${screenshotButton('delete','删除记录','trash')}
+            ${screenshotButton('expand','放大截图','expand','aria-haspopup="dialog"')}
+            ${screenshotButton('annotate','涂鸦','pencil','aria-haspopup="dialog"')}
           </div>
-        </form>
+        </div>
+        <div class="screenshot-scroll screenshot-detail-scroll">
+          <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
+            <img id="screenshot-preview" alt="">
+          </button>
+          <div class="screenshot-note-field">
+            <div class="screenshot-note-label">
+              <label for="screenshot-note">备注</label>
+              <span id="screenshot-note-status" class="subtle" role="status"></span>
+            </div>
+            <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加备注"></textarea>
+          </div>
+        </div>
       </div>
     </section>
-  </div>`;}
+  </div>
+  <input type="file" id="screenshot-files" accept="image/png,image/jpeg,image/gif,image/bmp,.bmp" hidden>
+  <dialog class="screenshot-viewer" id="screenshot-viewer" aria-label="查看截图"></dialog>`;}
 
 function renderShell(){
   hideTip();
@@ -274,7 +297,7 @@ function renderShell(){
     if(!screenshotNodes){
       main.innerHTML=screenshotLayout();
       screenshotNodes=[...main.childNodes];
-      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,emptyState,timeText});
+      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,emptyState,timeText,icon});
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...screenshotNodes);
       void screenshotTimeline.refresh();

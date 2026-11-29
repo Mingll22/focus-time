@@ -6,17 +6,19 @@ using System.Windows.Forms;
 
 namespace FocusTimeDraft
 {
-    internal enum CaptureIcon { Brush, Rectangle, Ellipse, Arrow, Text, Swatch, Undo, Note, Pin, Cancel, Confirm }
+    internal enum CaptureIcon { Brush, Rectangle, Ellipse, Arrow, Text, Swatch, StrokeWidth, Undo, Note, Pin, Cancel, Confirm }
 
     internal class CapturePanel : Panel
     {
         public static readonly Color Ink = Color.FromArgb(32, 41, 36);
         public static readonly Color Accent = Color.FromArgb(38, 113, 87);
         private static readonly Color Outline = Color.FromArgb(204, 218, 209);
-        private const int Radius = 11;
+        private const int Radius = 12;
+        private readonly Action<Graphics, Rectangle, Point> paintBackdrop;
 
-        public CapturePanel()
+        public CapturePanel(Action<Graphics, Rectangle, Point> paintBackdrop)
         {
+            this.paintBackdrop = paintBackdrop;
             BackColor = Color.FromArgb(250, 252, 250);
             ForeColor = Ink;
             Cursor = Cursors.Default;
@@ -24,25 +26,23 @@ namespace FocusTimeDraft
             DoubleBuffered = true;
         }
 
-        protected override void OnSizeChanged(EventArgs args)
+        protected override void OnPaintBackground(PaintEventArgs args)
         {
-            base.OnSizeChanged(args);
-            if (Width < 2 * Radius || Height < 2 * Radius)
-                return;
-            using (GraphicsPath path = RoundedRectangle(ClientRectangle, Radius))
-                Region = new Region(path);
-        }
-
-        protected override void OnPaint(PaintEventArgs args)
-        {
-            base.OnPaint(args);
-            args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Graphics graphics = args.Graphics;
+            // Blend the rounded edge with the preview underneath the floating panel.
+            paintBackdrop(graphics, args.ClipRectangle, Location);
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var bounds = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+            using (GraphicsPath path = RoundedRectangle(bounds, Radius))
+            using (var surface = new SolidBrush(BackColor))
             using (var border = new Pen(Outline))
-            using (GraphicsPath path = RoundedRectangle(new Rectangle(0, 0, Width - 1, Height - 1), Radius))
-                args.Graphics.DrawPath(border, path);
+            {
+                graphics.FillPath(surface, path);
+                graphics.DrawPath(border, path);
+            }
         }
 
-        internal static GraphicsPath RoundedRectangle(Rectangle rect, int radius)
+        internal static GraphicsPath RoundedRectangle(RectangleF rect, int radius)
         {
             var path = new GraphicsPath();
             int diameter = radius * 2;
@@ -58,10 +58,9 @@ namespace FocusTimeDraft
     internal sealed class CaptureToolbar : CapturePanel
     {
         private const int PaddingX = 6;
-        private const int PaddingY = 6;
-        private const int ButtonWidth = 42;
-        private const int ButtonHeight = 44;
-        private const int SeparatorWidth = 11;
+        private const int PaddingY = 5;
+        private const int SeparatorWidth = 13;
+        private readonly int buttonHeight;
         private readonly List<int> separators = new List<int>();
         private readonly ToolTip help = new ToolTip
         {
@@ -71,10 +70,12 @@ namespace FocusTimeDraft
         private IconButton helpTarget;
         private int nextX = PaddingX;
 
-        public CaptureToolbar()
+        public CaptureToolbar(Action<Graphics, Rectangle, Point> paintBackdrop, string name, int buttonHeight)
+            : base(paintBackdrop)
         {
-            AccessibleName = "截图工具栏";
-            Height = ButtonHeight + 2 * PaddingY;
+            this.buttonHeight = buttonHeight;
+            AccessibleName = name;
+            Height = buttonHeight + 2 * PaddingY;
             Visible = false;
             focusDelay.Tick += (sender, args) =>
             {
@@ -84,10 +85,12 @@ namespace FocusTimeDraft
             };
         }
 
-        public IconButton AddButton(CaptureIcon icon, string label, Action action, Color swatch = default(Color))
+        public IconButton AddButton(CaptureIcon icon, string label, Action action,
+            int width = 42, Color swatch = default(Color), float strokeWidth = 0)
         {
-            var button = new IconButton(icon, label, swatch)
+            var button = new IconButton(icon, label, swatch, strokeWidth)
             {
+                Size = new Size(width, buttonHeight),
                 Location = new Point(nextX, PaddingY),
                 TabIndex = Controls.Count,
                 BackColor = BackColor,
@@ -127,7 +130,7 @@ namespace FocusTimeDraft
             base.OnPaint(args);
             using (var divider = new Pen(Color.FromArgb(222, 231, 224)))
                 foreach (int x in separators)
-                    args.Graphics.DrawLine(divider, x, 14, x, Height - 14);
+                    args.Graphics.DrawLine(divider, x, 12, x, Height - 12);
         }
 
         protected override void Dispose(bool disposing)
@@ -144,23 +147,24 @@ namespace FocusTimeDraft
         {
             private const int IconGridSize = 16;
             private const int IconSize = 24;
-            private const int SwatchButtonWidth = 26;
+            private const float GlyphStrokeScale = 0.8f;
             private static readonly Color SelectedColor = Color.FromArgb(228, 242, 233);
             private static readonly Color HoverColor = Color.FromArgb(236, 243, 238);
             private static readonly Color PressedColor = Color.FromArgb(218, 234, 224);
             private static readonly Color CancelColor = Color.FromArgb(163, 59, 78);
             private readonly CaptureIcon icon;
             private readonly Color swatch;
+            private readonly float strokeWidth;
             private bool hovered;
             private bool pressed;
             private bool active;
 
-            public IconButton(CaptureIcon icon, string label, Color swatch)
+            public IconButton(CaptureIcon icon, string label, Color swatch, float strokeWidth)
             {
                 this.icon = icon;
                 this.swatch = swatch;
+                this.strokeWidth = strokeWidth;
                 AccessibleName = label;
-                Size = new Size(icon == CaptureIcon.Swatch ? SwatchButtonWidth : ButtonWidth, ButtonHeight);
                 FlatStyle = FlatStyle.Flat;
                 TabStop = true;
                 UseVisualStyleBackColor = false;
@@ -230,7 +234,7 @@ namespace FocusTimeDraft
                 else if (hovered)
                     fill = HoverColor;
 
-                using (GraphicsPath body = RoundedRectangle(new Rectangle(1, 1, Width - 3, Height - 3), 8))
+                using (GraphicsPath body = RoundedRectangle(new RectangleF(1.5f, 1.5f, Width - 3, Height - 3), 8))
                 {
                     if (fill != BackColor)
                     {
@@ -248,7 +252,7 @@ namespace FocusTimeDraft
                 graphics.TranslateTransform((Width - IconSize) / 2f, (Height - IconSize) / 2f);
                 float iconScale = (float)IconSize / IconGridSize;
                 graphics.ScaleTransform(iconScale, iconScale);
-                using (var pen = new Pen(foreground, primary ? 2.2f : 1.85f)
+                using (var pen = new Pen(foreground, (primary ? 2.2f : 1.85f) * GlyphStrokeScale)
                 {
                     StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round,
                 })
@@ -285,6 +289,10 @@ namespace FocusTimeDraft
                             graphics.DrawEllipse(rim, 3, 3, 10, 10);
                         if (active)
                             graphics.DrawEllipse(pen, 1, 1, 14, 14);
+                        break;
+                    case CaptureIcon.StrokeWidth:
+                        pen.Width = strokeWidth * IconGridSize / IconSize;
+                        graphics.DrawLine(pen, 3, 8, 13, 8);
                         break;
                     case CaptureIcon.Undo:
                         graphics.DrawLines(pen, new[] { new Point(5, 3), new Point(1, 7), new Point(5, 11) });

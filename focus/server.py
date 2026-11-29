@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .drafts import MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftDeleteError, DraftImageMissing, Drafts
+from .drafts import MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing, Drafts
 from .events import InputEvents
 from .native import WindowsActivity
 from .tracker import Tracker, TZ
@@ -249,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(tracker.event_page(start, end, table, after, order))
                 else:
                     raise ValueError("view 须为 raw 或 activity")
-            elif path.path in ("/", "/index.html", "/app.js", "/draft.js", "/styles.css", "/favicon.svg"):
+            elif path.path in ("/", "/index.html", "/app.js", "/draft.js", "/screenshot_editor.js", "/styles.css", "/favicon.svg"):
                 file = ROOT / "web" / ("index.html" if path.path == "/" else path.path[1:])
                 if not file.exists():
                     self.json({"message": "采集与统计服务已启动", "status": "/api/status", "report": "/api/report"})
@@ -290,9 +290,18 @@ class Handler(BaseHTTPRequestHandler):
         drafts = self.draft_store()
         if drafts is None:
             return
+        params = parse_qs(query, keep_blank_values=True)
+        node_id = params.get("id", [None])[0]
+        if path == "/api/draft/timeline/image":
+            if content_type != "image/png":
+                self.json({"error": "仅接受 image/png"}, 415)
+                return
+            version = params.get("v", [None])[0]
+            self.json(drafts.replace_image(node_id, self.read_body(MAX_IMAGE_BYTES), expected_version=version))
+            return
         if path == "/api/draft/import" and content_type in UPLOAD_TYPES:
-            name = parse_qs(query).get("name", [""])[0]
-            self.json(drafts.import_bytes(self.read_body(MAX_IMAGE_BYTES), name, content_type))
+            name = params.get("name", [""])[0]
+            self.json(drafts.import_bytes(self.read_body(MAX_IMAGE_BYTES), name, content_type, node_id=node_id))
             return
         if content_type != "application/json":
             message = "仅接受 JSON 或支持的图片类型" if path == "/api/draft/import" else "仅接受 application/json"
@@ -301,7 +310,9 @@ class Handler(BaseHTTPRequestHandler):
         body_limits = {"/api/draft/hotkey": 4096, "/api/draft/import": 1024 * 1024}
         body = self.read_json(body_limits.get(path, 32 * 1024))
         if path == "/api/draft/import":
-            self.json(drafts.import_path(body.get("path")))
+            self.json(drafts.import_path(body.get("path"), node_id=node_id))
+        elif path == "/api/draft/timeline/create":
+            self.json(drafts.create_note(body.get("note", "")))
         elif path == "/api/draft/timeline/note":
             self.json(drafts.update_note(body.get("id"), body.get("note")))
         elif path == "/api/draft/timeline/delete":
@@ -322,17 +333,17 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.json(self.native_status())
         elif path == "/api/draft/timeline/copy":
-            native = self.native_status()
-            if not native["available"]:
-                self.json({"error": native.get("error") or "Windows 桌面剪贴板暂不可用"}, 503)
-                return
-            blocks = drafts.resolve_copy(body.get("ids"))
-            try:
-                self.server.native_drafts.copy(blocks)
-            except (OSError, RuntimeError) as exc:
-                self.json({"error": str(exc)}, 503)
-            else:
-                self.json({"copied": True})
+            with drafts.resolve_copy(body.get("ids")) as blocks:
+                native = self.native_status()
+                if not native["available"]:
+                    self.json({"error": native.get("error") or "Windows 桌面剪贴板暂不可用"}, 503)
+                    return
+                try:
+                    self.server.native_drafts.copy(blocks)
+                except (OSError, RuntimeError) as exc:
+                    self.json({"error": str(exc)}, 503)
+                    return
+            self.json({"copied": True})
         else:
             self.json({"error": "未找到"}, 404)
 
@@ -365,6 +376,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": "未找到"}, 404)
         except DraftDeleteError as exc:
             logging.warning("删除截图失败", exc_info=True)
+            self.json({"error": str(exc)}, 409)
+        except DraftImageConflict as exc:
             self.json({"error": str(exc)}, 409)
         except DraftImageMissing as exc:
             self.json({"error": str(exc)}, 404)
