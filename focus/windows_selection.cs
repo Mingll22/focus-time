@@ -134,10 +134,10 @@ namespace FocusTimeDraft
             undoButton = toolbar.AddButton(CaptureIcon.Undo, "撤销", Undo);
             undoButton.Enabled = false;
             noteButton = toolbar.AddButton(CaptureIcon.Note, "截图备注", ToggleNote);
-            pinButton = toolbar.AddButton(CaptureIcon.Pin, "完成后置顶", TogglePin);
+            pinButton = toolbar.AddButton(CaptureIcon.Pin, "置顶截图", () => CompleteCapture(pin: true));
             toolbar.AddSeparator();
             toolbar.AddButton(CaptureIcon.Cancel, "取消", () => DialogResult = DialogResult.Cancel);
-            confirmButton = toolbar.AddButton(CaptureIcon.Confirm, "完成", Confirm);
+            confirmButton = toolbar.AddButton(CaptureIcon.Confirm, "完成", () => CompleteCapture(pin: false));
             Controls.Add(toolbar);
 
             annotationPanel = new CaptureToolbar(PaintBackdrop, "标注颜色和笔画粗细", 34);
@@ -593,13 +593,6 @@ namespace FocusTimeDraft
             ShowToolbar();
         }
 
-        private void TogglePin()
-        {
-            FinishText(true);
-            Pin = !Pin;
-            pinButton.SetActive(Pin);
-        }
-
         private void StartText(Point point)
         {
             int width = Math.Min(248, Selection.Width);
@@ -656,7 +649,9 @@ namespace FocusTimeDraft
                     FinishText(true);
                     return true;
                 }
-                if (confirmButton.Focused)
+                if (pinButton.Focused)
+                    pinButton.PerformClick();
+                else if (confirmButton.Focused)
                     confirmButton.PerformClick();
                 if (!noteInput.Focused)
                     return true;
@@ -677,11 +672,12 @@ namespace FocusTimeDraft
             return base.ProcessCmdKey(ref message, keyData);
         }
 
-        private void Confirm()
+        private void CompleteCapture(bool pin)
         {
             if (!selected || gesture != Gesture.None)
                 return;
             FinishText(true);
+            Pin = pin;
             DialogResult = DialogResult.OK;
         }
 
@@ -920,22 +916,86 @@ namespace FocusTimeDraft
 
     internal sealed class PinnedScreenshot : Form
     {
+        private enum WindowAttribute
+        {
+            UseImmersiveDarkMode = 20,
+            CornerPreference = 33,
+            CaptionColor = 35,
+            TextColor = 36,
+        }
+
+        private static readonly Color CaptionBackground = Color.FromArgb(49, 55, 52);
+        private static readonly Color CaptionText = Color.FromArgb(238, 245, 241);
+        private static readonly Color PictureBackground = Color.FromArgb(17, 21, 19);
+        private static readonly Color PinColor = Color.FromArgb(94, 224, 163);
         private readonly Bitmap image;
+        private readonly Icon pinIcon;
 
         public PinnedScreenshot(Bitmap image, Point position)
         {
             this.image = image;
             Rectangle area = Screen.FromPoint(position).WorkingArea;
-            Text = "Focus Time 置顶截图";
-            FormBorderStyle = FormBorderStyle.SizableToolWindow;
+            Text = "置顶截图";
+            FormBorderStyle = FormBorderStyle.Sizable;
             StartPosition = FormStartPosition.Manual;
-            ShowInTaskbar = false;
+            AutoScaleMode = AutoScaleMode.None;
+            ShowInTaskbar = true;
             TopMost = true;
-            var scale = Math.Min(1.0, Math.Min((area.Width - 32.0) / image.Width, (area.Height - 64.0) / image.Height));
+            MinimumSize = new Size(260, 120);
+            BackColor = SystemInformation.HighContrast ? SystemColors.Window : PictureBackground;
+            pinIcon = CreatePinIcon();
+            Icon = pinIcon;
+
+            double scale = Math.Min(1.0, Math.Min((area.Width - 32.0) / image.Width, (area.Height - 64.0) / image.Height));
             ClientSize = new Size(Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)));
             Location = new Point(Math.Max(area.Left, Math.Min(position.X, area.Right - Width)),
                 Math.Max(area.Top, Math.Min(position.Y, area.Bottom - Height)));
-            Controls.Add(new PictureBox { Dock = DockStyle.Fill, Image = image, SizeMode = PictureBoxSizeMode.Zoom });
+            Controls.Add(new PictureBox
+            {
+                AccessibleName = "置顶的截图", Dock = DockStyle.Fill,
+                Image = image, SizeMode = PictureBoxSizeMode.Zoom,
+            });
+        }
+
+        protected override void OnHandleCreated(EventArgs args)
+        {
+            base.OnHandleCreated(args);
+            if (SystemInformation.HighContrast)
+                return;
+            SetWindowAttribute(WindowAttribute.UseImmersiveDarkMode, 1);
+            SetWindowAttribute(WindowAttribute.CornerPreference, 2);
+            SetWindowAttribute(WindowAttribute.CaptionColor, ColorTranslator.ToWin32(CaptionBackground));
+            SetWindowAttribute(WindowAttribute.TextColor, ColorTranslator.ToWin32(CaptionText));
+        }
+
+        private void SetWindowAttribute(WindowAttribute attribute, int value)
+        {
+            // Older Windows versions fall back to their own caption and corner styles.
+            DwmSetWindowAttribute(Handle, attribute, ref value, sizeof(int));
+        }
+
+        private static Icon CreatePinIcon()
+        {
+            using (var bitmap = new Bitmap(32, 32))
+            {
+                using (Graphics graphics = Graphics.FromImage(bitmap))
+                using (var pen = new Pen(PinColor, 1.7f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    graphics.ScaleTransform(2, 2);
+                    CaptureToolbar.DrawPin(graphics, pen);
+                }
+                IntPtr handle = bitmap.GetHicon();
+                try
+                {
+                    using (Icon icon = Icon.FromHandle(handle))
+                        return (Icon)icon.Clone();
+                }
+                finally
+                {
+                    DestroyIcon(handle);
+                }
+            }
         }
 
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
@@ -950,7 +1010,16 @@ namespace FocusTimeDraft
         {
             base.Dispose(disposing);
             if (disposing)
+            {
+                pinIcon.Dispose();
                 image.Dispose();
+            }
         }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr handle, WindowAttribute attribute, ref int value, int size);
+
+        [DllImport("user32.dll")]
+        private static extern bool DestroyIcon(IntPtr handle);
     }
 }

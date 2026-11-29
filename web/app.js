@@ -270,10 +270,12 @@ function screenshotLayout(){return `
           <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
             <img id="screenshot-preview" alt="">
           </button>
-          <img id="screenshot-pending-preview" class="screenshot-preview" alt="待保存图片" hidden>
           <div id="screenshot-attachment" class="screenshot-attachment" hidden>
-            <span id="screenshot-attachment-name"></span>
-            ${screenshotButton('detach','移除待保存图片','close')}
+            <img id="screenshot-pending-preview" class="screenshot-preview" alt="待保存图片" hidden>
+            <div class="screenshot-attachment-caption">
+              <span id="screenshot-attachment-name"></span>
+              ${screenshotButton('detach','移除待保存图片','close')}
+            </div>
           </div>
           <div class="screenshot-note-field">
             <label for="screenshot-note" class="sr-only">备注</label>

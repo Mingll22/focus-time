@@ -295,7 +295,11 @@
 .screenshot-bar {
   position:relative;z-index:1;justify-content:space-between;padding-inline:clamp(10px,1.6vw,20px) var(--toolbar-edge);
   background:var(--panel);
-  box-shadow:inset 0 -1px var(--line),0 3px 7px color-mix(in srgb,var(--ink) 9%,transparent)
+  box-shadow:inset 0 -1px var(--line)
+}
+.screenshot-bar::after {
+  content:"";position:absolute;inset-inline:0;top:100%;height:4px;pointer-events:none;
+  background:linear-gradient(to bottom,color-mix(in srgb,var(--ink) 5%,transparent),transparent)
 }
 .screenshot-history .screenshot-bar {padding-inline-start:var(--toolbar-edge)}
 .screenshot-bar h2 {font-size:15px;white-space:nowrap}
@@ -395,8 +399,20 @@
 }
 .screenshot-preview img {width:100%;height:100%;min-height:0;object-fit:contain;display:block}
 #screenshot-pending-preview {display:block;object-fit:contain;cursor:default}
-.screenshot-attachment {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;color:var(--muted)}
+.screenshot-detail.is-dropping .screenshot-detail-scroll {
+  outline:2px dashed var(--blue);outline-offset:-6px;background:var(--blue-soft)
+}
+.screenshot-attachment {position:relative}
+.screenshot-attachment-caption {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.screenshot-attachment:has(.screenshot-preview:not([hidden])) .screenshot-attachment-caption {
+  position:absolute;inset:8px 8px auto
+}
 #screenshot-attachment-name,#screenshot-note-status {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#screenshot-attachment-name {
+  padding:4px 8px;border-radius:7px;background:color-mix(in srgb,var(--panel) 92%,transparent);color:var(--ink)
+}
+#screenshot-detach {width:32px;height:32px;border-radius:8px;background:#fff;color:#bc4053}
+#screenshot-detach:hover:not(:disabled) {background:#fff0f2;color:#bc4053}
 :is(.screenshot-preview,.screenshot-attachment):not([hidden]) ~ .screenshot-note-field {margin-top:16px}
 .screenshot-note-actions {justify-content:flex-end;min-height:28px;margin-top:6px}
 #screenshot-save-edit {min-height:28px;padding:3px 9px;border-radius:7px;font-size:12px}

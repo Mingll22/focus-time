@@ -115,6 +115,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('copy-batch').disabled = !picked.size || !native.available || selectionBusy;
     get('export').disabled = !picked.size || selectionBusy;
     const isNew = active === newNode;
+    if (!isNew || saving === newNode) detail.classList.remove('is-dropping');
     const writing = saving !== null || deleting !== null;
     const attachment = edits.get(active)?.attachment;
     get('copy').hidden = get('delete').hidden = !item;
@@ -201,7 +202,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintImage(pending, attachment?.preview);
     pending.hidden = !attachment?.preview;
     get('attachment').hidden = !attachment;
-    get('attachment-name').textContent = attachment?.name ?? '';
+    const filename = get('attachment-name');
+    filename.textContent = filename.title = attachment?.name ?? '';
 
     const timestamp = get('detail-time');
     timestamp.hidden = isNew;
@@ -247,6 +249,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function closeDetail() {
     const id = active;
+    detail.classList.remove('is-dropping');
     if (mobile.matches) sheetOpen = false;
     else active = null;
     paint();
@@ -515,6 +518,27 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   get('detach').addEventListener('click', () => {
     setAttachment(active, undefined);
     get('attach').focus({preventScroll:true});
+  });
+
+  const droppingFile = event => active === newNode && event.dataTransfer?.types.includes('Files');
+  detail.addEventListener('dragover', event => {
+    if (!droppingFile(event)) return;
+    event.preventDefault();
+    const allowed = saving !== newNode;
+    event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
+    detail.classList.toggle('is-dropping', allowed);
+  });
+  detail.addEventListener('dragleave', event => {
+    if (!detail.contains(event.relatedTarget)) detail.classList.remove('is-dropping');
+  });
+  detail.addEventListener('drop', event => {
+    if (!droppingFile(event)) return;
+    event.preventDefault();
+    detail.classList.remove('is-dropping');
+    if (saving === newNode) return;
+    const files = event.dataTransfer.files;
+    if (files.length === 1) stagePicture(newNode, files[0]);
+    else if (files.length > 1) notify('每条记录可添加一张图片。', true);
   });
 
   document.addEventListener('paste', event => {

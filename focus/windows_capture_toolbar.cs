@@ -70,6 +70,19 @@ namespace FocusTimeDraft
         private IconButton helpTarget;
         private int nextX = PaddingX;
 
+        internal static void DrawPin(Graphics graphics, Pen pen)
+        {
+            GraphicsState state = graphics.Save();
+            graphics.TranslateTransform(8, 8);
+            graphics.RotateTransform(38f);
+            graphics.TranslateTransform(-8, -8);
+            graphics.DrawLines(pen, new[] { new Point(4, 2), new Point(12, 2), new Point(10, 4),
+                new Point(10, 7), new Point(12, 9), new Point(12, 10), new Point(4, 10),
+                new Point(4, 9), new Point(6, 7), new Point(6, 4), new Point(4, 2) });
+            graphics.DrawLine(pen, 8, 10, 8, 15);
+            graphics.Restore(state);
+        }
+
         public CaptureToolbar(Action<Graphics, Rectangle, Point> paintBackdrop, string name, int buttonHeight)
             : base(paintBackdrop)
         {
@@ -308,13 +321,7 @@ namespace FocusTimeDraft
                         graphics.DrawLine(pen, 4, 9, 9, 9);
                         break;
                     case CaptureIcon.Pin:
-                        graphics.TranslateTransform(8, 8);
-                        graphics.RotateTransform(38f);
-                        graphics.TranslateTransform(-8, -8);
-                        graphics.DrawLines(pen, new[] { new Point(4, 2), new Point(12, 2), new Point(10, 4),
-                            new Point(10, 7), new Point(12, 9), new Point(12, 10), new Point(4, 10),
-                            new Point(4, 9), new Point(6, 7), new Point(6, 4), new Point(4, 2) });
-                        graphics.DrawLine(pen, 8, 10, 8, 15);
+                        DrawPin(graphics, pen);
                         break;
                     case CaptureIcon.Cancel:
                         graphics.DrawLine(pen, 2.5f, 2.5f, 13.5f, 13.5f);
