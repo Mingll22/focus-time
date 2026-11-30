@@ -728,7 +728,7 @@ function durationPlot(data,style,w,h,key){
     :series.map((_,i)=>i).filter(i=>i%tickInterval===0);
   const ticks=indices.map(i=>`<text class="chart-label" x="${points[i].x}" y="${h-9}" text-anchor="middle">${series[i].label}</text>`).join('');
   const labels=daily||granularity==='clock'&&tickInterval===1
-    ?indices.map(i=>`<text class="chart-value-label" x="${points[i].x}" y="${points[i].y-9}" text-anchor="middle" aria-hidden="true">${series[i].value.toFixed(1)}${daily?'':unit}</text>`).join('')
+    ?indices.map(i=>`<text class="chart-value-label" x="${points[i].x}" y="${points[i].y-9}" text-anchor="middle" aria-hidden="true">${series[i].value.toFixed(1)}</text>`).join('')
     :'';
   let marks;
   if(style==='bar'){

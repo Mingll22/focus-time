@@ -70,7 +70,7 @@ assert.equal([...narrowHourly.html.matchAll(/class="chart-bar"/g)].length,24);
 assert.deepEqual(narrowHourly.points,narrowLine.points);
 assert.deepEqual(barLabels(narrowHourly.html),[]);
 const wideHourly=context.durationPlot(hourlyData,'bar',1024,205,'hours').html;
-assert.deepEqual(barLabels(wideHourly),Array.from({length:24},(_,i)=>`${i}.0m`));
+assert.deepEqual(barLabels(wideHourly),Array.from({length:24},(_,i)=>`${i}.0`));
 assert.match(wideHourly,/>60m<\/text>/);
 for(const [year,half,days] of [[2024,1,182],[2025,1,181],[2026,2,184]]){
   const {first,last}=context.halfYearRange(year,half);
