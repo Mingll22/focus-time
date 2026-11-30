@@ -246,7 +246,10 @@ function screenshotLayout(){return `
         <div id="screenshot-list-state" class="stale-note" role="status"></div>
         <div id="screenshot-list" class="screenshot-list"></div>
         <div class="screenshot-history-foot">
-          ${button('screenshot-more','加载更早记录','clock','quiet','id="screenshot-more" hidden')}
+          <div id="screenshot-pagination" class="screenshot-pagination" hidden>
+            <span id="screenshot-page-status" class="subtle" role="status"></span>
+            ${button('screenshot-retry','重试','refresh','quiet','id="screenshot-retry" aria-label="重试加载更早记录" hidden')}
+          </div>
           <a id="screenshot-legacy" class="link-button" download hidden>下载旧草稿文字</a>
         </div>
       </div>

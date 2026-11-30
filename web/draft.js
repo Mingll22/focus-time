@@ -79,6 +79,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let nextBefore = null;
   let loadedExtra = false;
   let pendingPage;
+  let loadingOlder = false;
+  let olderPageFailed = false;
   let mutation = 0;
   let importBusy = false;
   let saving = null;
@@ -247,8 +249,12 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('save').disabled = writing || importBusy || !isNew || !hasNewDraft();
     get('save-attachment').hidden = !item || !attachment;
     get('save-attachment').disabled = writing || importBusy || !attachment;
-    get('more').hidden = nextBefore == null;
-    get('more').disabled = Boolean(pendingPage);
+    get('pagination').hidden = nextBefore == null;
+    get('retry').hidden = !olderPageFailed;
+    get('retry').disabled = Boolean(pendingPage);
+    const pageStatus = get('page-status');
+    const message = loadingOlder ? '正在加载更早记录…' : olderPageFailed ? '更早记录加载失败' : '';
+    if (pageStatus.textContent !== message) pageStatus.textContent = message;
   }
 
   function paintList() {
@@ -357,6 +363,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     detail.classList.toggle('is-sheet-open', open);
     detail.inert = mobile.matches && !open;
     get('history').inert = open;
+    loadOlderAtEnd();
   }
 
   function openRecord(id) {
@@ -459,17 +466,25 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
+  function loadOlderAtEnd() {
+    if (pendingPage || nextBefore == null || olderPageFailed || !scroll.isConnected || get('history').inert) return;
+    const remaining = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+    if (remaining <= 96) void loadPage(true);
+  }
+
   function loadPage(more = false) {
     if (pendingPage) return pendingPage;
     if (more && nextBefore == null) return Promise.resolve();
     const listState = get('list-state');
-    if (!records.size) listState.textContent = '正在读取记录…';
+    if (!more && !records.size) listState.textContent = '正在读取记录…';
+    loadingOlder = more;
     const url = '/api/draft/timeline' + (more ? '?before=' + encodeURIComponent(nextBefore) : '');
     const requestedMutation = mutation;
     pendingPage = request(url).then(data => {
       if (requestedMutation !== mutation) return;
       records = mergeScreenshotPage(records, data, {more, retainOlder:loadedExtra});
       if (more || !loadedExtra || data.next_before == null) nextBefore = data.next_before;
+      if (more || nextBefore == null) olderPageFailed = false;
       loadedExtra = (more || loadedExtra) && records.size > data.items.length;
       selectDefaultRecord();
       if (typeof active === 'string' && active !== newNode && !records.has(active)) active = null;
@@ -478,10 +493,12 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       archive.hidden = !data.legacy_text_url;
       if (data.legacy_text_url) archive.href = data.legacy_text_url;
       showNative(data.native);
-      listState.textContent = '';
+      if (!more) listState.textContent = '';
     }).catch(error => {
-      listState.textContent = '记录读取失败。' + error.message;
+      if (more) olderPageFailed = true;
+      else listState.textContent = '记录读取失败。' + error.message;
     }).finally(() => {
+      loadingOlder = false;
       pendingPage = null;
       paint();
     });
@@ -666,7 +683,6 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       deleting = null;
       paint();
       if (records.has(id)) void saveNote(id);
-      if (!records.size && nextBefore != null) void loadPage(true);
     }
   }
 
@@ -695,7 +711,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintRefresh();
     void refreshVisible();
   });
-  get('more').addEventListener('click', () => void loadPage(true));
+  scroll.addEventListener('scroll', loadOlderAtEnd, {passive:true});
+  new ResizeObserver(loadOlderAtEnd).observe(scroll);
+  get('retry').addEventListener('click', () => void loadPage(true));
   get('attach').addEventListener('click', () => {
     attachmentId = active;
     get('files').click();
