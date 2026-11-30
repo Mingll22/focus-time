@@ -178,8 +178,10 @@ class Handler(BaseHTTPRequestHandler):
                 "hotkey_configurable": False,
                 "error": "Windows 桌面剪贴板不可用"}
 
-    def mcp_settings(self, token):
-        return {"enabled": token is not None, "url": f"http://127.0.0.1:{self.server.server_port}/mcp", "token": token}
+    def mcp_settings(self, drafts, token):
+        settings = drafts.mcp_tool_settings() if token is not None else {}
+        return {"enabled": token is not None, "url": f"http://127.0.0.1:{self.server.server_port}/mcp", "token": token,
+                "tools": [{**tool, "enabled": mcp.tool_enabled(settings, tool["name"])} for tool in mcp.TOOLS] if token is not None else []}
 
     def mcp_request(self, method):
         drafts = self.draft_store()
@@ -212,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": "仅接受 application/json"}, 415)
             return
         try:
-            body = json.loads(self.read_body(32 * 1024))
+            body = json.loads(self.read_body(mcp.MAX_REQUEST_BYTES))
         except (ValueError, UnicodeDecodeError):
             self.json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
             return
@@ -248,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/draft/hotkey":
             self.json(self.native_status())
         elif path == "/api/draft/mcp":
-            self.json(self.mcp_settings(drafts.mcp_token()))
+            self.json(self.mcp_settings(drafts, drafts.mcp_token()))
         elif path.startswith("/api/draft/images/"):
             data, mime = drafts.read_image(path.removeprefix("/api/draft/images/"))
             self.send_bytes(data, mime, same_origin=True)
@@ -376,9 +378,15 @@ class Handler(BaseHTTPRequestHandler):
         body_limits = {"/api/draft/hotkey": 4096, "/api/draft/import": 1024 * 1024}
         body = self.read_json(body_limits.get(path, 32 * 1024))
         if path == "/api/draft/mcp":
-            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
-                raise ValueError("请求体须为 {enabled: 布尔值}")
-            self.json(self.mcp_settings(drafts.set_mcp_enabled(body["enabled"])))
+            if set(body) == {"enabled"} and type(body["enabled"]) is bool:
+                token = drafts.set_mcp_enabled(body["enabled"])
+            elif (set(body) == {"tool", "enabled"} and type(body["enabled"]) is bool
+                  and isinstance(body["tool"], str) and body["tool"] in {tool["name"] for tool in mcp.TOOLS}):
+                drafts.set_mcp_tool_enabled(body["tool"], body["enabled"])
+                token = drafts.mcp_token()
+            else:
+                raise ValueError("请求体须包含有效的 enabled 和工具名称")
+            self.json(self.mcp_settings(drafts, token))
         elif path == "/api/draft/import":
             self.json(drafts.import_path(body.get("path"), node_id=node_id, note=body.get("note")))
         elif path == "/api/draft/timeline/create":
