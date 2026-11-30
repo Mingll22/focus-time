@@ -192,13 +192,12 @@
 @media(prefers-reduced-transparency:reduce){.app-header,.collection-toolbar{background:var(--panel);backdrop-filter:none;-webkit-backdrop-filter:none}dialog::backdrop{backdrop-filter:none}}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.app-header,.collection-toolbar{background:var(--panel)}}
 
-/* Activity timeline retains readable axes at each container width. */
-#activity-chart {
-  --activity-plot-height:230px;
-  min-height:var(--activity-plot-height);
-}
-.activity-panel{margin-block:20px}.activity-granularity{font-size:12px;color:var(--green);background:var(--green-soft);border-radius:20px;padding:6px 11px;white-space:nowrap}.activity-plot{display:block;width:100%;height:var(--activity-plot-height);overflow:visible;touch-action:pan-y;border-radius:8px}.activity-line{fill:none;stroke:var(--green);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.activity-area{fill:var(--green);opacity:.07}.activity-crosshair{stroke:var(--muted);stroke-dasharray:3 4;opacity:.6;pointer-events:none}.activity-marker{fill:var(--panel);stroke:var(--green);stroke-width:2;pointer-events:none}.range-tabs{flex-shrink:0}.rhythm-panel .panel-head{flex-wrap:wrap}
-@media(max-width:700px){.range-tabs{display:flex;flex-wrap:wrap;width:100%;gap:4px}.range-tabs button{flex:1 0 auto;padding:7px 6px}.activity-granularity{font-size:11px}}
+/* Analysis plots use the same geometry for both chart types. */
+#activity-chart{height:230px;position:relative}
+.activity-panel{margin-block:20px}.analysis-chart-panel>.panel-head{flex-wrap:wrap}
+.duration-plot{display:block;width:100%;height:100%;touch-action:pan-y;border-radius:8px}
+.activity-line{fill:none;stroke:var(--green);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.activity-area{fill:var(--green);opacity:.07}.activity-crosshair{stroke:var(--muted);stroke-dasharray:3 4;opacity:.6;pointer-events:none}.activity-marker{fill:var(--panel);stroke:var(--green);stroke-width:2;pointer-events:none}.range-tabs{flex-shrink:0}.rhythm-panel .panel-head{flex-wrap:wrap}
+@media(max-width:700px){.range-tabs{display:flex;flex-wrap:wrap;width:100%;gap:4px}.range-tabs button{flex:1 0 auto;padding:7px 6px}}
 
 /* Daily records share one destination, and plots keep a one-to-one text scale. */
 #day-records{scroll-margin-top:var(--toolbar-top)}.record-disclosure>summary>span{margin-left:auto;color:var(--muted);font-size:11px}.record-disclosure .collection-toolbar{position:relative;top:auto;box-shadow:none;background:var(--muted-bg)}.day-preview .input-grid{margin-bottom:18px}.day-preview .notice-box{margin-top:18px}.chart-period-time{font-size:10px}.bar-chart text{pointer-events:none}.chart-hit{transition:fill .14s ease-out}.chart-group:is(:hover,:focus,.chart-hovered) .chart-hit{fill:var(--green-soft);fill-opacity:.4}.chart-group:is(:hover,:focus,.chart-hovered) .chart-bar{fill:var(--green)}.chart-tooltip{width:max-content;max-width:220px;white-space:normal;transition:left .1s ease-out,top .1s ease-out}.tooltip-date{display:block;font-size:10px;color:var(--muted);white-space:nowrap}.tooltip-value{display:block;font-size:13px;font-weight:600;margin-top:2px;color:var(--green);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -242,7 +241,7 @@
 .save-feedback:empty {display:none}
 .save-feedback:not(:empty) {margin-top:12px}
 
-.activity-controls,.heatmap-controls{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}.activity-panel>.panel-head{flex-wrap:wrap}.activity-granularity{min-width:100px;text-align:center}
+.heatmap-controls{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}
 
 /* Keep analysis anchors steady while a date filter loads. */
 .analysis-summary .stat-bottom{min-height:1.6em}
@@ -250,7 +249,7 @@
 .heatmap-controls [hidden]{display:none}
 .heatmap-controls .button{min-height:34px;padding-block:6px}
 
-.activity-plot .chart-value-label{paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
+.duration-plot .chart-value-label{paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
 .activity-value-label{fill:var(--green);font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round;pointer-events:none}
 
 #day-records .panel-head {margin-bottom:8px}

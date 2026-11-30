@@ -1,5 +1,4 @@
 import json
-import math
 import sqlite3
 import threading
 from contextlib import closing
@@ -163,31 +162,6 @@ class Tracker:
             self.db.executemany("""INSERT INTO input_events
                 (start,end,kind,count,injected,vk_code,scan_code,key_name,mouse_button,wheel_delta,flags)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?)""", (InputEvent(*event) for event in events))
-
-    def activity(self, start, end, now=None):
-        first, last = parse_range(start, end)
-        now = datetime.now(TZ).timestamp() if now is None else now
-        if last > datetime.fromtimestamp(now, TZ).date():
-            raise ValueError("结束日期不能晚于今天")
-        days = (last - first).days + 1
-        bucket = next(seconds for limit, seconds in
-                      ((1, 60), (3, 300), (7, 900), (31, 3600), (90, 21600), (366, 86400))
-                      if days <= limit)
-        begin, finish = midnight(first), min(midnight(last + timedelta(days=1)), now)
-        kinds = ("key_down", "mouse_left_down", "mouse_right_down", "mouse_middle_down",
-                 "mouse_extra_down", "mouse_wheel", "mouse_wheel_horizontal")
-        # WAL readers must not hold the collector's write/status lock while
-        # aggregating a large event history. Each request owns its connection.
-        with closing(self.read_db()) as db:
-            counts = dict(db.execute(
-                "SELECT CAST((start-?)/? AS INTEGER), SUM(count) FROM input_events "
-                "WHERE start>=? AND start<? AND kind IN (?,?,?,?,?,?,?) GROUP BY 1",
-                (begin, bucket, begin, finish, *kinds)))
-        points = [{"start": begin + i * bucket, "end": min(begin + (i + 1) * bucket, finish),
-                   "count": counts.get(i, 0)} for i in range(math.ceil((finish - begin) / bucket))]
-        return {"start": start, "end": end, "timezone": "Asia/Shanghai",
-                "bucket_seconds": bucket, "points": points,
-                "total_count": sum(point["count"] for point in points)}
 
     def event_summary(self, start, end):
         first, last = parse_range(start, end)

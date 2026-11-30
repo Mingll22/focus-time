@@ -1,15 +1,45 @@
 import unittest
 import tempfile
+import threading
+from datetime import date
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from focus.events import InputEvent, InputEvents, keyboard_details, mouse_details
 from focus.server import Collector
-from focus.tracker import Tracker
+from focus.tracker import Tracker, midnight
 
 
 def event_details(**details):
     return lambda: (0, details)
+
+
+class EventSummaryTests(unittest.TestCase):
+    def test_event_summary_does_not_wait_for_collector_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tracker = Tracker(Path(directory) / "test.sqlite3")
+            try:
+                day = date(2026, 9, 15)
+                at = midnight(day)
+                tracker.add_events([(at, at, "key_down", 2, 0)])
+                completed = threading.Event()
+                results = []
+
+                def read():
+                    try:
+                        results.append(tracker.event_summary(str(day), str(day)))
+                    finally:
+                        completed.set()
+
+                with tracker.lock:
+                    worker = threading.Thread(target=read)
+                    worker.start()
+                    independent = completed.wait(1)
+                worker.join(3)
+                self.assertTrue(independent, "Event aggregation should use an independent WAL reader")
+                self.assertEqual(results, [{"key_down": 2}])
+            finally:
+                tracker.close()
 
 
 class InputEventTests(unittest.TestCase):

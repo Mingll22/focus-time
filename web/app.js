@@ -43,6 +43,8 @@ prefs={
   theme:['system','dark'].includes(prefs?.theme)?prefs.theme:'light',
   palette:prefs?.palette==='clear'?'clear':'soft',
   hour12:prefs?.hour12===true,
+  trendStyle:prefs?.trendStyle==='bar'?'bar':'line',
+  hourStyle:prefs?.hourStyle==='line'?'line':'bar',
 };
 const media=matchMedia('(prefers-color-scheme: dark)');
 function applyPrefs(){
@@ -66,7 +68,7 @@ const settingsSections = [
 const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['draft','camera','截图'],['settings','settings','设置']];
 $('#navigation').innerHTML=navItems.map(([id,symbol,label])=>`<a class="nav-link" href="#${id}" data-route="${id}" aria-label="${label}">${icon(symbol)}<span>${label}</span></a>`).join('');
 
-const model={today:isoToday(),view:'overview',settingsSection:'focus',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,inputSummary:null,events:[],eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
+const model={today:isoToday(),view:'overview',settingsSection:'focus',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,prior:null,todayReport:null,day:null,annual:null,dayReport:null,inputSummary:null,events:[],eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
 let loadGeneration=0,statusGeneration=0,notifyTimer,statusTimer,reportTimer,actionBusy=false,dialogReturn,dialogReturnKey,calendarState,rangeDraft,eventRequest;
 const renderedMarkup = new WeakMap();
 function markup(selector,html){const el=$(selector);if(!el||renderedMarkup.get(el)===html)return;renderedMarkup.set(el,html);const active=document.activeElement;const key=el.contains(active)?active.dataset.focus:null;el.innerHTML=html;if(key){const target=$$('[data-focus]',el).find(n=>n.dataset.focus===key);target?.focus({preventScroll:true});}}
@@ -267,10 +269,13 @@ function paintSettingsSection(main){
   }
 }
 
+function chartStyleControl(key,title){
+  return `<div class="segmented" role="group" aria-label="${title}图表类型">${[['bar','柱形图'],['line','曲线图']].map(([value,label])=>`<button type="button" data-action="chart-style" data-key="${key}" data-value="${value}" aria-pressed="${prefs[key]===value}">${label}</button>`).join('')}</div>`;
+}
 function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
   <section class="panel analysis-summary" aria-label="统计摘要与半年热力图"><div id="statistics"></div><div class="stale-note" id="statistics-note"></div>${heatmapSummary()}</section>
-  <section class="panel activity-panel">${panelHead('活动趋势',`<div class="activity-controls"><div class="segmented" aria-label="活动趋势指标">${[['duration','专注时长'],['count','活动次数']].map(([v,t])=>`<button data-action="activity-metric" data-value="${v}" aria-pressed="${model.activityMetric===v}">${t}</button>`).join('')}</div><span class="activity-granularity" id="activity-granularity"></span></div>`)}<div id="activity-chart"></div><p class="stale-note" id="activity-note"></p></section>
-  <section class="panel workspace-fill">${panelHead('一天中的专注分布','', '所选范围累计')}<div class="hour-chart" id="hour-chart"></div></section>`;}
+  <section class="panel analysis-chart-panel activity-panel">${panelHead('活动趋势',chartStyleControl('trendStyle','活动趋势'))}<div id="activity-chart"></div></section>
+  <section class="panel analysis-chart-panel workspace-fill">${panelHead('一天中的专注分布',chartStyleControl('hourStyle','一天中的专注分布'))}<div class="hour-chart" id="hour-chart"></div></section>`;}
 function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
   <section class="panel behavior-summary workspace-fill">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
@@ -605,38 +610,38 @@ function dayPeriods(report){
   if(!report)return null;
   return ['凌晨','上午','下午','晚上'].map((label,i)=>({label,range:`${String(i*6).padStart(2,'0')}:00–${String((i+1)*6).padStart(2,'0')}:00`,active_seconds:report.hours.slice(i*6,i*6+6).reduce((sum,n)=>sum+n,0)}));
 }
+function shortDateLabel(date){
+  const [,month,day]=date.split('-');
+  return `${Number(month)}/${Number(day)}`;
+}
 function barChart(days,mode,holder){
   if(!days)return emptyState(model.reportError?'图表未能加载':'正在读取数据',model.reportError?'请重试连接或稍后刷新。':'稍后将显示统计结果','chart');
-  const hourly=mode==='hourly';
-  const axisWidth=40,right=8,top=26,bottom=hourly?35:45;
+  const axisWidth=40,right=8,top=26,bottom=45;
   const availableWidth=holder.clientWidth-axisWidth;
-  const width=hourly?availableWidth:Math.max(availableWidth,days.length*38+right);
+  const width=Math.max(availableWidth,days.length*38+right);
   const height=holder.clientHeight-(width>availableWidth?12:0);
   const seconds=days.map(d=>d.active_seconds),maxHours=Math.max(3,Math.ceil(Math.max(...seconds)/3600/3)*3);
   const plotH=height-top-bottom,plotW=width-right,step=plotW/days.length;
-  const tickInterval=hourly?([1,2,3,4,6,8,12].find(hours=>hours*step>=40)??24):1;
-  const showValues=tickInterval===1;
   const ticks=[0,1,2,3].map(i=>({y:top+plotH*(1-i/3),label:`${maxHours*i/3}h`}));
   const grid=ticks.map(({y})=>`<line class="chart-grid" x1="0" x2="${plotW}" y1="${y}" y2="${y}"/>`).join('');
   const axis=ticks.map(({y,label})=>`<text class="chart-label" x="${axisWidth-9}" y="${y+4}" text-anchor="end">${label}</text>`).join('');
   const bars=days.map((d,i)=>{
     const x=i*step,barHeight=d.active_seconds/(maxHours*3600)*plotH;
     const center=x+step/2,barTop=top+plotH-barHeight;
-    const label=mode==='periods'?d.label:hourly?`${String(i).padStart(2,'0')}:00`:`${Number(d.date.slice(5,7))}/${Number(d.date.slice(8))}`;
-    const title=mode==='periods'?`${d.label} · ${d.range}`:hourly?`${label}–${String(i+1).padStart(2,'0')}:00`:dateLabel(d.date)+' '+weekday(d.date);
+    const label=mode==='periods'?d.label:shortDateLabel(d.date);
+    const title=mode==='periods'?`${d.label} · ${d.range}`:dateLabel(d.date)+' '+weekday(d.date);
     const sublabel=mode==='periods'?`${i*6}–${(i+1)*6}时`:mode==='daily'&&days.length<=7?weekday(d.date):'';
     const value=`${(d.active_seconds/3600).toFixed(1)}h`;
     const detail=escapeHTML(fmt(d.active_seconds));
-    const alignFirst=hourly&&i===0&&center<16;
     return `<g class="chart-group" role="button" tabindex="0" ${mode==='daily'?`data-action="select-day" data-day="${d.date}"`:''} data-focus="bar-${mode}-${i}" data-chart-title="${escapeHTML(title)}" data-chart-value="${detail}" aria-label="${escapeHTML(title)}，专注 ${detail}">
       <rect class="chart-hit" x="${x}" y="0" width="${step}" height="${height}" rx="6"/>
       <rect class="chart-bar" x="${x+step*.24}" y="${barTop}" width="${step*.52}" height="${barHeight}" rx="${Math.min(5,step*.1)}"/>
-      ${showValues?`<text class="chart-value-label" x="${center}" y="${barTop-7}" text-anchor="middle" aria-hidden="true">${value}</text>`:''}
-      ${i%tickInterval===0?`<text class="chart-label" x="${alignFirst?0:center}" y="${height-21}" text-anchor="${alignFirst?'start':'middle'}">${label}</text>`:''}
+      <text class="chart-value-label" x="${center}" y="${barTop-7}" text-anchor="middle" aria-hidden="true">${value}</text>
+      <text class="chart-label" x="${center}" y="${height-21}" text-anchor="middle">${label}</text>
       ${sublabel?`<text class="chart-label chart-period-time" x="${center}" y="${height-4}" text-anchor="middle">${sublabel}</text>`:''}
     </g>`;
   }).join('');
-  const name=mode==='periods'?'当天分时段专注时长':mode==='hourly'?'小时分布':'每日专注时长';
+  const name=mode==='periods'?'当天分时段专注时长':'每日专注时长';
   return `<div class="bar-chart-layout">
     <svg class="bar-chart-axis" width="${axisWidth}" height="${height}" aria-hidden="true">${axis}</svg>
     <div class="bar-chart-scroll"><svg class="bar-chart" width="${width}" height="${height}" aria-label="${name}">${grid}${bars}</svg></div>
@@ -650,23 +655,14 @@ function paintBarChart(holder,days,mode){
   if(next&&next!==scroll)next.scrollLeft=mode==='daily'&&followsEnd?next.scrollWidth-next.clientWidth:left;
 }
 function paintCharts(){
-  const daily=$('#daily-chart'),hour=$('#hour-chart');
+  const daily=$('#daily-chart');
   if(daily){
     const periods=model.range==='1';
     paintBarChart(daily,periods?dayPeriods(model.dayReport):model.summary?.days,periods?'periods':'daily');
   }
-  if(hour)paintBarChart(hour,model.summary?.hours.map(active_seconds=>({active_seconds})),'hourly');
+  paintAnalysisCharts();
 }
-// Tick positions belong to the clock, independent of sample count or the current minute.
-function activityTicks(begin,end,width){
-  const target=width<500?3:6,span=Math.max(1,end-begin);
-  const step=[3600,7200,10800,14400,21600,43200,86400,172800,604800,2592000,5184000,7776000,15552000,31536000].find(n=>n>=span/(target-1));
-  const alignment=Math.min(step,86400);
-  const first=Math.ceil((begin+28800)/alignment)*alignment-28800;
-  const ticks=[];for(let at=first;at<=end;at+=step)ticks.push(at);
-  return ticks;
-}
-// Monotone cubic interpolation passes through real counts without overshooting peaks or zero.
+// Monotone cubic interpolation passes through measured values without overshooting.
 function smoothActivityPath(points){
   if(!points.length)return '';
   const slopes=points.slice(1).map((p,i)=>(p.y-points[i].y)/(p.x-points[i].x));
@@ -683,46 +679,30 @@ function smoothActivityPath(points){
   }
   return path;
 }
-let activityIndex=null,activityGeometry=null;
-const bucketLabel=seconds=>seconds<3600?`${seconds/60} 分钟`:seconds<86400?`${seconds/3600} 小时`:'1 天';
-function activityTime(timestamp,withDate=false){return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',...(withDate?{month:'numeric',day:'numeric'}:{}),hour:'2-digit',minute:'2-digit',hour12:prefs.hour12}).format(new Date(timestamp*1000));}
-function dailyActivity(report){
-  if(!report)return null;
-  return {granularity:'day',start:report.days[0]?.date,end:report.days.at(-1)?.date,total:report.total_seconds,
-    points:report.days.map(day=>({date:day.date,start:dayDate(day.date).getTime()/1000,value:day.active_seconds/3600,seconds:day.active_seconds}))};
-}
+const durationPlots=new Map();
 function durationActivity(report,now=Date.now()/1000){
-  if(!report||report.start!==report.end)return dailyActivity(report);
+  if(!report)return null;
+  if(report.start!==report.end){
+    return {granularity:'day',unit:'h',points:report.days.map(day=>({
+      label:shortDateLabel(day.date),
+      title:`${day.date} ${weekday(day.date)}${day.date===model.today?' · 今日累计':''}`,
+      value:day.active_seconds/3600,seconds:day.active_seconds,
+    }))};
+  }
   const begin=dayDate(report.start).getTime()/1000,finish=Math.min(begin+86400,now);
   const count=Math.max(0,Math.min(24,Math.ceil((finish-begin)/3600)));
-  return {granularity:'hour',start:report.start,end:report.end,total:report.total_seconds,
-    points:report.hours.slice(0,count).map((seconds,hour)=>({date:report.start,
-      start:begin+hour*3600,end:Math.min(begin+(hour+1)*3600,finish),
-      value:seconds/60,seconds,partial:begin+(hour+1)*3600>finish}))};
+  const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:prefs.hour12});
+  return {granularity:'hour',unit:'分',points:report.hours.slice(0,count).map((seconds,hour)=>{
+    const start=begin+hour*3600,end=start+3600,partial=end>finish;
+    const label=clock.format(start*1000),last=hour===23?'24:00':clock.format(end*1000);
+    return {label,title:`${report.start} ${label}–${partial?'现在 · 进行中':last}`,value:seconds/60,seconds};
+  })};
 }
-function activitySeries(){return model.activityMetric==='duration'?durationActivity(model.summary):model.activity&&{...model.activity,total:model.activity.total_count,points:model.activity.points.map(p=>({...p,value:p.count}))};}
-function selectActivity(index){
-  const data=activityGeometry?.data,svg=$('#activity-plot');
-  if(!svg||!data?.points.length)return;
-  activityIndex=Math.max(0,Math.min(data.points.length-1,index));
-  const point=data.points[activityIndex],pos=activityGeometry.points[activityIndex];
-  const isDuration=model.activityMetric==='duration';
-  const hourly=isDuration&&data.granularity==='hour';
-  const partial=isDuration?(hourly?point.partial:point.date===model.today):point.end-point.start<data.bucket_seconds;
-  const crossesDay=!isDuration&&Math.floor((point.start+28800)/86400)!==Math.floor((point.end+28800)/86400);
-  const text=hourly?`${point.date} ${activityTime(point.start)} – ${partial?'现在':((point.end+28800)%86400===0?'24:00':activityTime(point.end))}${partial?' · 进行中':''}`:isDuration?`${point.date} ${weekday(point.date)}${partial?' · 今日累计':''}`:`${activityTime(point.start,true)} – ${partial?'现在':activityTime(point.end,crossesDay)}${partial?' · 进行中':''}`;
-  const value=isDuration?fmt(point.seconds):`${formatCount(point.value)} 次`;
-  svg.setAttribute('aria-valuenow',activityIndex);
-  svg.setAttribute('aria-valuetext',`${text}，${value}`);
-  const line=$('#activity-crosshair'),marker=$('#activity-marker');
-  line.setAttribute('x1',pos.x);line.setAttribute('x2',pos.x);
-  marker.setAttribute('cx',pos.x);marker.setAttribute('cy',pos.y);
-  const label=$('#activity-selection');
-  label.textContent=value;
-  const halfWidth=label.getComputedTextLength()/2;
-  label.setAttribute('text-anchor',pos.x<halfWidth?'start':pos.x+halfWidth>activityGeometry.width?'end':'middle');
-  label.setAttribute('x',pos.x);
-  label.setAttribute('y',isDuration&&!hourly?14:pos.y-12);
+const hourLabel=hour=>`${String(hour).padStart(2,'0')}:00`;
+function hourDistribution(report){
+  return report&&{granularity:'clock',unit:'h',points:report.hours.map((seconds,hour)=>({
+    label:hourLabel(hour),title:`${hourLabel(hour)}–${hourLabel(hour+1)}`,value:seconds/3600,seconds,
+  }))};
 }
 function dailyActivityLabelIndices(count,width,minSpacing){
   if(count<2)return count?[0]:[];
@@ -730,60 +710,103 @@ function dailyActivityLabelIndices(count,width,minSpacing){
   const intervals=Math.max(1,Math.floor((count-1)/stride));
   return Array.from({length:intervals+1},(_,i)=>Math.round(i*(count-1)/intervals));
 }
-function paintActivity(){
-  const holder=$('#activity-chart');if(!holder)return;
-  const isDuration=model.activityMetric==='duration',data=activitySeries(),error=isDuration?model.summaryError:model.activityError;
-  const hourly=isDuration&&model.start===model.end,period=hourly?'小时':'日期';
-  activityGeometry=null;
-  $('#activity-note').textContent=error?(data?'更新失败，显示上次获取的活动数据。':'活动数据加载失败，请重试连接。'):'';
-  $('#activity-granularity').textContent=isDuration?(hourly?'每小时 · 分钟':'每天 · 小时'):data?`每 ${bucketLabel(data.bucket_seconds)}一组`:'自动分组';
-  if(!data){markup('#activity-chart',emptyState(error?'活动曲线未能加载':'正在读取活动数据',error?'请使用顶部重试，或稍后刷新。':'按所选日期范围汇总。','chart'));return;}
-  if(!data.points.length){markup('#activity-chart',emptyState('尚无活动记录','记录到活动后，曲线将自动更新。','chart'));return;}
-  const daily=isDuration&&!hourly;
-  const w=Math.max(230,holder.clientWidth),h=230,left=42,right=w-(daily?26:12),top=daily?43:28,bottom=198;
-  const peak=Math.max(...data.points.map(p=>p.value)),step=hourly?15:isDuration?([.25,.5,1,2,2.5,3,6].find(n=>n>=peak/4)||Math.ceil(peak/4)):Math.max(1,Math.ceil(peak/4)),max=step*4;
-  const points=data.points.map((p,i)=>({x:data.points.length===1?(left+right)/2:left+(right-left)*i/(data.points.length-1),y:bottom-p.value/max*(bottom-top)}));
-  activityGeometry={points,left,right,width:w,data};
-  const grid=Array.from({length:5},(_,i)=>{const y=bottom-(bottom-top)*i/4;return `<line class="chart-grid" x1="${left}" x2="${right}" y1="${y}" y2="${y}"/><text class="chart-label" x="${left-9}" y="${y+4}" text-anchor="end">${formatCount(step*i)}</text>`;}).join('');
-  const begin=data.points[0].start,end=data.points.at(-1).start;
-  const dailyIndices=daily?dailyActivityLabelIndices(points.length,right-left,38):[];
-  let tickPoints;
-  if(daily){
-    tickPoints=dailyIndices.map(i=>{
-      const [,month,day]=data.points[i].date.split('-');
-      return {x:points[i].x,label:`${Number(month)}/${Number(day)}`};
-    });
-  }else if(hourly){
-    const interval=Math.max(1,Math.ceil((points.length-1)/(w<500?2:5)));
-    tickPoints=data.points.map((p,i)=>({x:points[i].x,label:activityTime(p.start)}))
-      .filter((p,i)=>i===points.length-1||i%interval===0);
+function durationPlot(data,style,w,h,key){
+  const {points:series,granularity,unit}=data;
+  const left=40,right=w-8,top=38,bottom=h-30;
+  const peak=Math.max(...series.map(p=>p.value));
+  const divisions=granularity==='clock'?3:4;
+  const axisStep=granularity==='hour'?15:granularity==='clock'?Math.max(1,Math.ceil(peak/3))
+    :([.25,.5,1,2,2.5,3,6].find(n=>n>=peak/4)||Math.ceil(peak/4));
+  const spacing=(right-left)/series.length;
+  const points=series.map((p,i)=>({x:left+spacing*(i+.5),y:bottom-p.value/(axisStep*divisions)*(bottom-top)}));
+  const grid=Array.from({length:divisions+1},(_,i)=>{
+    const y=bottom-(bottom-top)*i/divisions;
+    return `<line class="chart-grid" x1="${left}" x2="${right}" y1="${y}" y2="${y}"/><text class="chart-label" x="${left-8}" y="${y+4}" text-anchor="end">${formatCount(axisStep*i)}${unit}</text>`;
+  }).join('');
+  const daily=granularity==='day';
+  const minTimeSpacing=granularity==='hour'&&prefs.hour12?64:40;
+  const tickInterval=[1,2,3,4,6,8,12].find(n=>n*spacing>=minTimeSpacing)??24;
+  const indices=daily?dailyActivityLabelIndices(points.length,(points.length-1)*spacing,38)
+    :series.map((_,i)=>i).filter(i=>i%tickInterval===0);
+  const ticks=indices.map(i=>`<text class="chart-label" x="${points[i].x}" y="${h-9}" text-anchor="middle">${series[i].label}</text>`).join('');
+  const labels=daily||granularity==='clock'&&tickInterval===1
+    ?indices.map(i=>`<text class="chart-value-label" x="${points[i].x}" y="${points[i].y-9}" text-anchor="middle" aria-hidden="true">${series[i].value.toFixed(1)}${daily?'':unit}</text>`).join('')
+    :'';
+  let marks;
+  if(style==='bar'){
+    const barWidth=spacing*.52;
+    marks=points.map(p=>`<rect class="chart-bar" x="${p.x-barWidth/2}" y="${p.y}" width="${barWidth}" height="${bottom-p.y}" rx="${Math.min(5,spacing*.1)}"/>`).join('');
   }else{
-    tickPoints=activityTicks(begin,end,w).map(at=>({
-      x:points.length===1?points[0].x:left+(right-left)*(at-begin)/Math.max(1,end-begin),
-      label:activityTime(at,data.start!==data.end),
-    }));
+    const path=smoothActivityPath(points),first=points[0],last=points.at(-1);
+    marks=`<path class="activity-area" d="${path} L ${last.x} ${bottom} L ${first.x} ${bottom} Z"/><path class="activity-line" d="${path}"/>`+
+      points.map(p=>`<circle class="activity-marker" cx="${p.x}" cy="${p.y}" r="2.5"/>`).join('');
   }
-  const ticks=tickPoints.filter((p,i,a)=>daily||i===a.length-1||a[i+1].x-p.x>60).map(p=>`<text class="chart-label" x="${p.x}" y="222" text-anchor="${daily?'middle':p.x-left<35?'start':right-p.x<35?'end':'middle'}">${p.label}</text>`).join('');
-  const values=dailyIndices.map(i=>`<text class="chart-value-label" x="${points[i].x}" y="${points[i].y-9}" text-anchor="middle" aria-hidden="true">${data.points[i].value.toFixed(1)}</text>`).join('');
-  const path=smoothActivityPath(points),first=points[0],last=points.at(-1);
-  markup('#activity-chart',`<svg id="activity-plot" class="activity-plot" viewBox="0 0 ${w} ${h}" role="slider" tabindex="0" data-focus="activity-plot" aria-label="${isDuration?(hourly?'每小时时长':'每日时长'):'活动次数'}曲线，左右方向键查看相邻${isDuration?period:'分组'}" aria-valuemin="0" aria-valuemax="${points.length-1}" aria-valuenow="0">${grid}<path class="activity-area" d="${path} L ${last.x} ${bottom} L ${first.x} ${bottom} Z"/><path class="activity-line" d="${path}"/>${isDuration?points.map(p=>`<circle class="activity-marker" cx="${p.x}" cy="${p.y}" r="2.5"/>`).join(''):''}${ticks}<line id="activity-crosshair" class="activity-crosshair" y1="${top}" y2="${bottom}"/><circle id="activity-marker" class="activity-marker" r="4"/>${values}<text class="activity-value-label" id="activity-selection" aria-hidden="true"></text></svg>`);
-  selectActivity(activityIndex??data.points.findIndex(p=>p.value===peak));
+  const name=daily?'每日专注时长':granularity==='hour'?'单日每小时专注时长':'一天中的专注分布';
+  const html=`<svg class="duration-plot" data-duration-plot="${key}" viewBox="0 0 ${w} ${h}" role="slider" tabindex="0" data-focus="${key}-plot" aria-label="${name}${style==='bar'?'柱形图':'曲线图'}，左右方向键查看读数" aria-valuemin="0" aria-valuemax="${points.length-1}" aria-valuenow="0">
+    ${grid}${marks}${ticks}${labels}
+    <g class="duration-selection" visibility="hidden" aria-hidden="true"><line class="activity-crosshair" y1="${top}" y2="${bottom}"/><circle class="activity-marker" r="4"/><text class="activity-value-label" y="14"></text></g>
+  </svg>`;
+  return {html,points,series,w,left,spacing,peak};
 }
-function pointActivity(event){
-  const svg=event.target.closest?.('#activity-plot');if(!svg||!activityGeometry)return;
-  const bounds=svg.getBoundingClientRect(),g=activityGeometry;
-  const x=(event.clientX-bounds.left)/bounds.width*g.width;
-  selectActivity(Math.round((x-g.left)/(g.right-g.left)*(g.points.length-1)));
+function selectDuration(svg,index,active){
+  const plot=durationPlots.get(svg.dataset.durationPlot);
+  plot.index=Math.max(0,Math.min(plot.points.length-1,index));
+  plot.active=active;
+  const point=plot.series[plot.index],{x,y}=plot.points[plot.index],value=fmt(point.seconds);
+  svg.setAttribute('aria-valuenow',plot.index);
+  svg.setAttribute('aria-valuetext',`${point.title}，${value}`);
+  const selection=$('.duration-selection',svg);
+  selection.setAttribute('visibility',active?'visible':'hidden');
+  if(!active)return;
+  const line=$('line',selection),marker=$('circle',selection),label=$('text',selection);
+  line.setAttribute('x1',x);line.setAttribute('x2',x);
+  marker.setAttribute('cx',x);marker.setAttribute('cy',y);
+  label.textContent=value;
+  const halfWidth=label.getComputedTextLength()/2;
+  label.setAttribute('text-anchor',x<halfWidth?'start':x+halfWidth>plot.w?'end':'middle');
+  label.setAttribute('x',x);
 }
-document.addEventListener('pointermove',pointActivity);
-document.addEventListener('pointerdown',pointActivity);
-document.addEventListener('keydown',event=>{
-  if(event.target.id!=='activity-plot')return;
-  const index=activityIndex??0,last=(activityGeometry?.points.length||1)-1;
-  const next={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:last,PageUp:index-10,PageDown:index+10}[event.key];
-  if(next!==undefined){event.preventDefault();selectActivity(next);}
+function paintDurationChart(holder,data,style){
+  const key=holder.id,selector='#'+key;
+  if(!data?.points.length){
+    durationPlots.delete(key);
+    const message=data?['尚无活动记录','记录到活动后将自动更新。']
+      :model.summaryError?['图表未能加载','请重试连接或稍后刷新。']:['正在读取数据','稍后将显示统计结果。'];
+    markup(selector,emptyState(...message,'chart'));
+    return;
+  }
+  const previous=durationPlots.get(key);
+  const plot=durationPlot(data,style,holder.clientWidth,holder.clientHeight,key);
+  durationPlots.set(key,plot);
+  markup(selector,plot.html);
+  selectDuration($('.duration-plot',holder),previous?.index??plot.series.findIndex(p=>p.value===plot.peak),previous?.active??false);
+}
+function paintAnalysisCharts(){
+  const trend=$('#activity-chart');if(!trend)return;
+  paintDurationChart(trend,durationActivity(model.summary),prefs.trendStyle);
+  paintDurationChart($('#hour-chart'),hourDistribution(model.summary),prefs.hourStyle);
+}
+function pointDuration(event){
+  const svg=event.target.closest?.('[data-duration-plot]');
+  if(!svg)return;
+  const plot=durationPlots.get(svg.dataset.durationPlot),bounds=svg.getBoundingClientRect();
+  const x=(event.clientX-bounds.left)*plot.w/bounds.width;
+  selectDuration(svg,Math.floor((x-plot.left)/plot.spacing),true);
+}
+document.addEventListener('pointermove',pointDuration);
+document.addEventListener('pointerdown',pointDuration);
+document.addEventListener('focusin',event=>{
+  const svg=event.target,plot=durationPlots.get(svg.dataset?.durationPlot);
+  if(plot?.index!==undefined)selectDuration(svg,plot.index,true);
 });
-window.addEventListener('resize',()=>{paintCharts();if(model.view==='analysis')paintActivity();});
+document.addEventListener('keydown',event=>{
+  const svg=event.target,plot=durationPlots.get(svg.dataset?.durationPlot);
+  if(!plot)return;
+  const index=plot.index,last=plot.points.length-1;
+  const next={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:last,PageUp:index-10,PageDown:index+10}[event.key];
+  if(next!==undefined){event.preventDefault();selectDuration(svg,next,true);}
+});
+window.addEventListener('resize',paintCharts);
 function halfYearRange(year,half){return {first:`${year}-${half===1?'01':'07'}-01`,last:`${year}-${half===1?'06-30':'12-31'}`};}
 function paintHeatmap(){
   const holder=$('#heatmap');if(!holder)return;
@@ -821,7 +844,7 @@ function paintTimeline(){if(!$('#timeline'))return;if(!model.day){markup('#timel
 }
 function paintSegment(){if(!$('#segment-detail')||!model.day)return;const rows=model.day?.intervals||[];if(model.selectedSegment==null||!rows[model.selectedSegment])model.selectedSegment=Math.max(0,rows.findIndex(r=>r.kind==='active'));const r=rows[model.selectedSegment];markup('#segment-detail',r?`<div class="segment-detail"><div class="segment-summary">${dot(r.kind)}${labels[r.kind]}<span class="subtle">${timeText(r.start)} – ${intervalEndText(r.end)}</span></div><div class="segment-duration">${duration(r.end-r.start)}</div><div class="segment-description">${icon('computer')}<div><strong>状态说明</strong>${descriptions[r.kind]}</div></div></div>`:emptyState('尚无片段','请选择一个有记录的日期。'));$('[data-action="segment-prev"]').disabled=!r||model.selectedSegment===0;$('[data-action="segment-next"]').disabled=!r||model.selectedSegment>=rows.length-1;$$('#interval-table tr[data-index]').forEach(el=>el.classList.toggle('selected',Number(el.dataset.index)===model.selectedSegment));}
 function paintDayMetrics(){if(!$('#day-metrics'))return;const r=model.dayReport?.days[0];const goal=model.status?.settings.daily_goal_minutes;const pc=r&&goal?Math.round(r.active_seconds/(goal*60)*100):null;markup('#day-metrics',[[icon('clock')+' 专注总时长',duration(r?.active_seconds),`目标 ${goal?fmt(goal*60):'—'}`],[icon('chart')+' 最长连续专注',duration(r?.longest_seconds),'当日最长连续时间段'],[icon('calendar')+' 专注时段',`<span class="duration">${r?r.sessions:'—'}<small>个</small></span>`,'按连续活跃区间统计'],[icon('target')+' 日目标达成',`<span class="duration">${pc==null?'—':pc}<small>${pc==null?'':'%'}</small></span>`,pc==null?'':pc>=100?'当日目标已达成':`距离目标 ${fmt(goal*60-r.active_seconds)}`]].map(([name,value,sub])=>`<div class="stat"><div class="stat-name">${name}</div>${value}<div class="stat-bottom">${sub}</div></div>`).join(''));$('[data-action="day-next"]').disabled=model.selectedDay>=model.today;}
-function paint(){paintStatus();paintActivity();markup('#statistics',stats());if($('#statistics-note'))$('#statistics-note').textContent=model.reportError?'部分报表未更新，当前显示上次获取的数据。':collectorUnavailable()?'当前为历史数据，重新连接后将更新。':'';paintCharts();paintHeatmap();paintTimeline();if(dialog.open)paintSegment();paintDayMetrics();if($('#input-counts'))markup('#input-counts',inputs(model.view==='behavior'?model.inputSummary:dayInputMetrics(model.day?.input_counts)));markup('#period-label',periodDates());}
+function paint(){paintStatus();markup('#statistics',stats());if($('#statistics-note'))$('#statistics-note').textContent=model.reportError?'部分报表未更新，当前显示上次获取的数据。':'';paintCharts();paintHeatmap();paintTimeline();if(dialog.open)paintSegment();paintDayMetrics();if($('#input-counts'))markup('#input-counts',inputs(model.view==='behavior'?model.inputSummary:dayInputMetrics(model.day?.input_counts)));markup('#period-label',periodDates());}
 
 // The view owns the read plan. One in-flight request per URL; results render
 // independently, and an obsolete range never commits over a newer selection.
@@ -843,12 +866,11 @@ function dataPlan(){
   if(model.view==='analysis'){
     const {first,last}=halfYearRange(model.year,model.half);
     jobs.annual=reportURL(first,last<model.today?last:model.today);
-    if(model.activityMetric==='count')jobs.activity=`/api/activity?start=${model.start}&end=${model.end}`;
   }
   return jobs;
 }
 function updateDataErrors(jobs){
-  model.summaryError=!!dataErrors.get('summary');model.activityError=!!dataErrors.get('activity');
+  model.summaryError=!!dataErrors.get('summary');
   model.reportError=Object.keys(jobs).some(key=>dataErrors.get(key));
 }
 function cancelDataRequests(){
@@ -898,7 +920,6 @@ async function refreshStatus(){
     model.connected=false;
   }
   paintStatus();
-  if($('#statistics-note'))$('#statistics-note').textContent=collectorUnavailable()?'当前为历史数据，重新连接后将更新。':model.reportError?'部分报表未更新，当前显示上次获取的数据。':'';
 }
 async function route(){
   if(dialog.open)dialog.close();hideTip();
@@ -919,12 +940,12 @@ async function route(){
   if(model.view==='overview'){
     model.selectedDay=validDate(day||'')&&day<=model.today?day:model.today;
     model.range='1';model.start=model.selectedDay;model.end=model.selectedDay;
-    model.summary=null;model.prior=null;model.activity=null;activityIndex=null;
+    model.summary=null;model.prior=null;durationPlots.clear();
   }
   if(model.view==='analysis'&&model.range==='1'){
     model.range='7';model.start=addDays(model.today,-6);model.end=model.today;
-    model.summary=null;model.prior=null;model.activity=null;activityIndex=null;
-    model.summaryError=false;model.activityError=false;
+    model.summary=null;model.prior=null;durationPlots.clear();
+    model.summaryError=false;
   }
   cancelEventRequest();
   model.selectedSegment=null;model.events=[];model.day=null;model.dayReport=null;
@@ -1108,7 +1129,7 @@ function applyRange(value,start,end,{preserveDaySelection=false}={}){
   const hadSelection=!!model.analysisRangeBeforeDay;
   if(!preserveDaySelection)model.analysisRangeBeforeDay=null;
   if(model.range===value&&model.start===start&&model.end===end){if(hadSelection)paintHeatmap();return;}
-  model.summaryError=false;model.activity=null;model.activityError=false;activityIndex=null;
+  model.summaryError=false;durationPlots.clear();
   model.range=value;model.start=start;model.end=end;model.summary=null;model.prior=null;
   if(model.view==='analysis'||model.view==='behavior'){
     $$('.range-controls [data-action="range"]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.value===value)));
@@ -1170,7 +1191,7 @@ async function toggle(){
   finally{actionBusy=false;paintStatus();}
 }
 async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify('导出范围须为 1–366 天，结束日期不能晚于今天。',true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await fetch(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('服务未能生成导出文件');const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('CSV 已生成并开始下载');}catch(exc){notify('导出失败：'+exc.message,true);}finally{control.disabled=false;}}
-document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind,changed=model[kind+'Filter']!==el.dataset.value;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else if(changed)void loadEvents(true);}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='activity-metric'){model.activityMetric=el.dataset.value;activityIndex=null;$$('[data-action="activity-metric"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintActivity();void loadData();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='reload-events'){void loadEvents();}});
+document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind,changed=model[kind+'Filter']!==el.dataset.value;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else if(changed)void loadEvents(true);}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='chart-style'){prefs[el.dataset.key]=el.dataset.value;storePrefs();$$('button',el.parentElement).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintAnalysisCharts();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='reload-events'){void loadEvents();}});
 document.addEventListener('input',event=>{
   const input=event.target;
   if(input.id==='record-search'||input.id==='event-search'){

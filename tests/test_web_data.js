@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync('web/app.js','utf8');
-const model={view:'analysis',range:'7',start:'2026-10-17',end:'2026-10-23',today:'2026-10-23',year:2026,half:2,activityMetric:'duration'};
+const model={view:'analysis',range:'7',start:'2026-10-17',end:'2026-10-23',today:'2026-10-23',year:2026,half:2};
 const requests=[],painted=[];
 const context=vm.createContext({model,AbortController,Date,Map,Set,Promise,
   paint:()=>painted.push(model.summary?.tag),
@@ -46,28 +46,22 @@ async function run(){
   assert.equal(model.summary.tag,'new','Slow old result must not overwrite latest selection');
   assert.equal(model.prior.tag,'old');assert.equal(model.annual.tag,'half');
 
-  model.activityMetric='count';const count=context.loadData();
-  assert.equal(requests.length,7);assert(requests[6].url.startsWith('/api/activity'));
-  model.activityMetric='duration';await context.loadData();
-  assert(requests[6].signal.aborted);requests[6].resolve({points:[]});await count;
-  assert.equal(model.activity,null);
-
   const polling=context.loadData({refresh:true});
-  assert.equal(requests.length,8,'Polling should refresh only the current half, not historical selected dates');
-  requests[7].resolve({tag:'live half'});await polling;
+  assert.equal(requests.length,7,'Polling should refresh only the current half, not historical selected dates');
+  requests[6].resolve({tag:'live half'});await polling;
   assert.equal(model.summary.tag,'new');
 
   model.start=model.end='2026-10-20';const failed=context.loadData();
-  requests[8].reject(new Error('summary failed'));requests[9].resolve({tag:'prior ok'});await failed;
+  requests[7].reject(new Error('summary failed'));requests[8].resolve({tag:'prior ok'});await failed;
   assert.equal(model.summary,null);assert.equal(model.summaryError,true);
   assert.equal(model.annual.tag,'live half');
-  const retry=context.loadData();requests[10].resolve({tag:'recovered'});await retry;
+  const retry=context.loadData();requests[9].resolve({tag:'recovered'});await retry;
   assert.equal(model.summaryError,false);assert.equal(model.summary.tag,'recovered');
 
   const refresh=context.loadData({refresh:true});
   const join=context.loadData();
-  assert.equal(requests.length,12,'An interaction must join the existing refresh, not duplicate it');
-  requests[11].resolve({tag:'joined refresh'});await Promise.all([refresh,join]);
+  assert.equal(requests.length,11,'An interaction must join the existing refresh, not duplicate it');
+  requests[10].resolve({tag:'joined refresh'});await Promise.all([refresh,join]);
   assert.equal(model.annual.tag,'joined refresh','A still relevant refresh must not be discarded');
 
   model.view='behavior';
@@ -77,15 +71,15 @@ async function run(){
   const allEvents=context.loadEvents(true);
   model.eventFilter='mouse';
   const mouseEvents=context.loadEvents(true);
-  assert(requests[12].signal.aborted);
-  assert(requests[13].url.endsWith('&view=activity&category=mouse'));
-  requests[13].resolve({items:Array.from({length:100},(_,id)=>({id}))});await mouseEvents;
-  requests[12].resolve({items:[{id:'stale'}]});await allEvents;
+  assert(requests[11].signal.aborted);
+  assert(requests[12].url.endsWith('&view=activity&category=mouse'));
+  requests[12].resolve({items:Array.from({length:100},(_,id)=>({id}))});await mouseEvents;
+  requests[11].resolve({items:[{id:'stale'}]});await allEvents;
   assert.equal(model.events.length,100);
   assert.equal(model.events[0].id,0);
 
   const reload=context.loadEvents();
-  requests[14].resolve({items:[{id:101}]});await reload;
+  requests[13].resolve({items:[{id:101}]});await reload;
   assert.equal(model.events.length,1,'Refreshing replaces the previous results');
   assert.equal(model.events[0].id,101);
   model.view='settings';assert.equal(Object.keys(context.dataPlan()).length,0);
@@ -93,9 +87,9 @@ async function run(){
   model.status={app:'focus-time',settings:{paused:false}};
   const staleStatus=context.refreshStatus();
   const pause=context.toggle();
-  assert.equal(requests[16].url,'/api/pause');
-  requests[16].resolve({app:'focus-time',settings:{paused:true}});await pause;
-  requests[15].resolve({app:'focus-time',settings:{paused:false}});await staleStatus;
+  assert.equal(requests[15].url,'/api/pause');
+  requests[15].resolve({app:'focus-time',settings:{paused:true}});await pause;
+  requests[14].resolve({app:'focus-time',settings:{paused:false}});await staleStatus;
   assert(model.status.settings.paused,'A status read started before pause must not overwrite the new state');
   console.log('Data flow checks passed: scoped reads, progressive rendering, in-flight reuse, race/abort handling, live-only polling and recovery.');
 }
