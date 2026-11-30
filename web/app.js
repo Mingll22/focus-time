@@ -700,7 +700,7 @@ function durationActivity(report,now=Date.now()/1000){
 }
 const hourLabel=hour=>`${String(hour).padStart(2,'0')}:00`;
 function hourDistribution(report){
-  return report&&{granularity:'clock',unit:'分',points:report.hour_average_seconds.map((seconds,hour)=>({
+  return report&&{granularity:'clock',unit:'m',points:report.hour_average_seconds.map((seconds,hour)=>({
     label:hourLabel(hour),title:`${hourLabel(hour)}–${hourLabel(hour+1)}`,value:seconds/60,seconds,
   }))};
 }
