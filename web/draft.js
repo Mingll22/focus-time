@@ -331,8 +331,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
           ${thumb}
           <span class="screenshot-row-text">
             <span class="screenshot-record-heading">
-              <span class="screenshot-sequence" title="#${sequence}">#${sequence}</span>
               <time datetime="${new Date(item.created_at*1000).toISOString()}">${time}</time>
+              <span class="screenshot-sequence" title="#${sequence}">#${sequence}</span>
             </span>
             <span class="screenshot-summary" title="${escapeHTML(summary)}">${escapeHTML(summary)}</span>
           </span>
