@@ -117,7 +117,7 @@ function dayControls(isToday){
 }
 function overviewLayout(){const isToday=model.selectedDay===model.today;return `
   ${pageHeading(isToday?'今天':'当日记录',dayControls(isToday))}
-  <div class="overview-grid">
+  <div class="overview-grid workspace-fill">
     ${isToday?`<section class="panel focus-stage" aria-label="今日专注进度">
       <div class="focus-summary">
         <div class="goal"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle id="goal-arc" class="ring-value" cx="100" cy="100" r="86" stroke-dasharray="0 541"/></svg><div class="ring-content"><span id="goal-total">${duration(null)}</span><small>今日专注时长</small></div></div><div class="goal-foot" id="goal-foot"></div></div>
@@ -159,12 +159,12 @@ const settingsSections = [
 
 function settingsLayout(){
   return `${pageHeading('设置')}
-    <div class="settings-layout">
-      <nav class="panel settings-nav" aria-label="设置分类">
+    <div class="panel settings-layout workspace-fill">
+      <nav class="settings-nav" aria-label="设置分类">
         ${settingsSections.map(([id,label,symbol])=>`<a class="settings-link" href="#settings/${id}" data-settings-link="${id}">${icon(symbol)}<span>${label}</span></a>`).join('')}
       </nav>
-      <div class="settings-grid">
-      <section class="panel" data-settings-panel="focus" hidden>
+      <div class="panel settings-grid">
+      <section data-settings-panel="focus" hidden>
         ${panelHead('专注识别设置',`<button class="button" type="submit" form="settings-form" id="save-settings">${icon('save')}保存设置</button>`)}
         <form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>
           ${settingControl('idle_minutes','离开阈值',1,60,1)}
@@ -172,7 +172,7 @@ function settingsLayout(){
           <p id="settings-feedback" class="save-feedback" aria-live="polite"></p>
         </form>
       </section>
-      <section class="panel" data-settings-panel="screenshot" hidden>
+      <section data-settings-panel="screenshot" hidden>
         ${panelHead('截图',`<button class="button" type="submit" form="hotkey-form" disabled>${icon('save')}保存快捷键</button>`)}
         <form id="hotkey-form">
           <div class="setting-row">
@@ -188,7 +188,7 @@ function settingsLayout(){
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
         </form>
       </section>
-      <section class="panel" id="mcp-settings" data-settings-panel="mcp" hidden>
+      <section id="mcp-settings" data-settings-panel="mcp" hidden>
         ${panelHead('MCP')}
         <div class="setting-row">
           <div>
@@ -220,7 +220,7 @@ function settingsLayout(){
           ${button('mcp-retry','重新读取','refresh','quiet','id="mcp-retry" hidden')}
         </div>
       </section>
-      <section class="panel export-card" data-settings-panel="export" hidden>
+      <section class="export-card" data-settings-panel="export" hidden>
         ${panelHead('数据导出',button('export','导出 CSV','download','soft'))}
         <div class="setting-row export-row">
           <div>
@@ -236,13 +236,13 @@ function settingsLayout(){
           </div>
         </div>
       </section>
-      <section class="panel" data-settings-panel="display" hidden>
+      <section data-settings-panel="display" hidden>
         ${panelHead('界面与显示')}
         <div class="preference-row"><span>主题模式</span>${appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']])}</div>
         <div class="preference-row"><span>时间格式</span>${appearanceOptions('hour12',[[false,'24 小时制'],[true,'12 小时制']])}</div>
         <div class="preference-row"><span>显示鼓励语</span><button class="switch" role="switch" aria-label="显示鼓励语" aria-checked="${prefs.quotes}" data-action="quotes"></button></div>
       </section>
-      <section class="panel" data-settings-panel="about" hidden>
+      <section data-settings-panel="about" hidden>
         ${panelHead('关于')}
         <div class="about-content">
           <div>
@@ -279,10 +279,10 @@ function paintSettingsSection(main){
 function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
   <section class="panel analysis-summary" aria-label="统计摘要与半年热力图"><div id="statistics"></div><div class="stale-note" id="statistics-note"></div>${heatmapSummary()}</section>
   <section class="panel activity-panel">${panelHead('活动趋势',`<div class="activity-controls"><div class="segmented" aria-label="活动趋势指标">${[['duration','专注时长'],['count','活动次数']].map(([v,t])=>`<button data-action="activity-metric" data-value="${v}" aria-pressed="${model.activityMetric===v}">${t}</button>`).join('')}</div><span class="activity-granularity" id="activity-granularity"></span></div>`)}<div id="activity-chart"></div><p class="stale-note" id="activity-note"></p></section>
-  <div class="analysis-charts"><section class="panel">${panelHead('<span id="daily-chart-title">每日专注时长</span>')}<div class="chart" id="daily-chart"></div></section><section class="panel">${panelHead('一天中的专注分布','', '所选范围累计')}<div class="hour-chart" id="hour-chart"></div></section></div>`;}
+  <div class="analysis-charts workspace-fill"><section class="panel">${panelHead('<span id="daily-chart-title">每日专注时长</span>')}<div class="chart" id="daily-chart"></div></section><section class="panel">${panelHead('一天中的专注分布','', '所选范围累计')}<div class="hour-chart" id="hour-chart"></div></section></div>`;}
 function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
-  <section class="panel behavior-summary">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
+  <section class="panel behavior-summary workspace-fill">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
 let screenshotNodes, screenshotTimeline;
 const screenshotButton = (id,label,symbol,attrs='') =>
   arrow('screenshot-'+id,label,symbol,`id="screenshot-${id}" ${tip(label)} ${attrs}`);
@@ -344,7 +344,7 @@ function screenshotLayout(){return `
     <kbd id="screenshot-shortcut" hidden></kbd>
     <span id="screenshot-native-status" class="subtle" hidden></span>
   </div>`)}
-  <div class="panel screenshot-workspace">
+  <div class="panel screenshot-workspace workspace-fill">
     <section class="screenshot-history" id="screenshot-history" aria-label="截图记录">
       <div class="screenshot-bar">
         <div class="screenshot-actions">
