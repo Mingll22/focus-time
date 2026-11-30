@@ -93,7 +93,7 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 
 ## 截图时间轴 MCP
 
-在「设置 → MCP」启用后，客户端使用 Streamable HTTP 连接同一端口的 `/mcp`。设置页提供连接地址和用于 `Authorization` 请求头的授权值。连接通过 `127.0.0.1`，默认关闭。关闭会撤销当前授权值，再次启用时生成新值。
+在「设置 → MCP」启用后，客户端使用 Streamable HTTP 连接同一端口的 `/mcp`。设置页可预览 Codex 的 `config.toml` 配置，授权值以掩码显示。启用后使用「复制配置」，即可将包含当前授权值的完整配置贴入 Codex。连接通过 `127.0.0.1`，默认关闭。关闭会撤销当前授权值，再次启用时生成新值。启用后可在「MCP 工具」查看工具说明并单独开关工具，工具偏好跨服务重启保留。
 
 只读工具 `list_screenshot_timeline` 返回倒序记录。按原样传回 `next_before` 可翻页，翻页时继续传入相同筛选条件。
 

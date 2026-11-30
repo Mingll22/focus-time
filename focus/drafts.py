@@ -325,6 +325,9 @@ class Drafts:
                     id INTEGER PRIMARY KEY CHECK (id = 1), token TEXT
                 );
                 INSERT OR IGNORE INTO mcp_access VALUES (1, NULL);
+                CREATE TABLE IF NOT EXISTS mcp_tool_settings (
+                    name TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+                );
             """)
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -349,6 +352,15 @@ class Drafts:
     def mcp_token(self):
         with closing(self._connect()) as db:
             return db.execute("SELECT token FROM mcp_access WHERE id = 1").fetchone()[0]
+
+    def mcp_tool_settings(self):
+        with closing(self._connect()) as db:
+            return {row["name"]: bool(row["enabled"]) for row in db.execute("SELECT name, enabled FROM mcp_tool_settings")}
+
+    def set_mcp_tool_enabled(self, name, enabled):
+        with closing(self._connect()) as db, db:
+            db.execute("INSERT INTO mcp_tool_settings (name, enabled) VALUES (?, ?) "
+                       "ON CONFLICT(name) DO UPDATE SET enabled = excluded.enabled", (name, int(enabled)))
 
     def set_mcp_enabled(self, enabled):
         if type(enabled) is not bool:

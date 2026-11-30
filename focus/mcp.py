@@ -15,7 +15,8 @@ DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 TIMESTAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]([0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]+))?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
 TOOL = {
     "name": "list_screenshot_timeline",
-    "description": "Read screenshot timeline notes and optionally their images, newest first.",
+    "title": "读取截图时间轴",
+    "description": "按编号或时间范围读取截图和备注，可附带图片，按时间倒序排列。",
     "inputSchema": {
         "type": "object", "additionalProperties": False,
         "properties": {
@@ -29,6 +30,7 @@ TOOL = {
     },
     "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
 }
+TOOLS = [TOOL]
 
 
 def _timestamp(value):
@@ -146,9 +148,10 @@ def handle(message, drafts, url):
     elif method == "ping":
         response["result"] = {}
     elif method == "tools/list":
-        response["result"] = {"tools": [TOOL]}
+        settings = drafts.mcp_tool_settings()
+        response["result"] = {"tools": [tool for tool in TOOLS if settings.get(tool["name"], True)]}
     elif method == "tools/call":
-        if params.get("name") != TOOL["name"]:
+        if params.get("name") != TOOL["name"] or not drafts.mcp_tool_settings().get(TOOL["name"], True):
             response["error"] = {"code": -32602, "message": "Unknown tool"}
         else:
             try:
