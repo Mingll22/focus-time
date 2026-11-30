@@ -34,19 +34,20 @@ const boundScreenshotPoint = (value, min, max) => Math.max(min, Math.min(max, va
 const screenshotSideGrips = [
   [-1, 0, 'ew-resize'], [0, -1, 'ns-resize'], [1, 0, 'ew-resize'], [0, 1, 'ns-resize'],
 ];
-const screenshotBoxGrips = [
+const screenshotCornerGrips = [
   [-1, -1, 'nwse-resize'], [1, -1, 'nesw-resize'], [-1, 1, 'nesw-resize'], [1, 1, 'nwse-resize'],
-  ...screenshotSideGrips,
 ];
+const screenshotBoxGrips = [...screenshotCornerGrips, ...screenshotSideGrips];
 
 function screenshotShapeGrips(tool, points) {
-  if (!isScreenshotBox(tool)) {
+  if (tool !== 'text' && !isScreenshotBox(tool)) {
     return points.map((point, endpoint) => ({...point, endpoint, cursor:'crosshair'}));
   }
   const [a, b] = points;
   const x = [Math.min(a.x, b.x), (a.x + b.x) / 2, Math.max(a.x, b.x)];
   const y = [Math.min(a.y, b.y), (a.y + b.y) / 2, Math.max(a.y, b.y)];
-  const grips = tool === 'rectangle' ? screenshotBoxGrips : screenshotSideGrips;
+  const grips = tool === 'text' ? screenshotCornerGrips :
+    tool === 'rectangle' ? screenshotBoxGrips : screenshotSideGrips;
   return grips.map(([sideX, sideY, cursor]) => ({x:x[sideX + 1], y:y[sideY + 1], sideX, sideY, cursor}));
 }
 
@@ -66,6 +67,23 @@ function adjustScreenshotShape(tool, points, grip, dx, dy, width, height) {
     if (tool === 'line') next = snapScreenshotLine(fixed, next);
     if (next.x === fixed.x && next.y === fixed.y) return null;
     return grip.endpoint === 0 ? [next, fixed] : [fixed, next];
+  }
+
+  if (tool === 'text') {
+    const boxWidth = right - left, boxHeight = bottom - top;
+    const anchorX = grip.sideX < 0 ? right : left, anchorY = grip.sideY < 0 ? bottom : top;
+    const cornerX = grip.sideX * boxWidth, cornerY = grip.sideY * boxHeight;
+    // Project the drag onto the diagonal from the opposite corner.
+    const scale = 1 + (dx * cornerX + dy * cornerY) / (cornerX ** 2 + cornerY ** 2);
+    const maxScale = Math.min(
+      (grip.sideX < 0 ? anchorX : width - anchorX) / boxWidth,
+      (grip.sideY < 0 ? anchorY : height - anchorY) / boxHeight);
+    const factor = boundScreenshotPoint(scale, Math.min(1, 7 / boxHeight), maxScale);
+    const x = anchorX + cornerX * factor, y = anchorY + cornerY * factor;
+    return [
+      {x:Math.min(anchorX, x), y:Math.min(anchorY, y)},
+      {x:Math.max(anchorX, x), y:Math.max(anchorY, y)},
+    ];
   }
 
   return [
@@ -96,8 +114,13 @@ function nearScreenshotSegment(point, a, b, tolerance) {
 }
 
 function hitScreenshotShape(mark, point, scale, interior) {
-  if (!isScreenshotShape(mark.tool)) return false;
   const [a, b] = mark.points;
+  if (mark.tool === 'text') {
+    const inset = 3 * scale;
+    return interior && point.x >= a.x - inset && point.x <= b.x + inset &&
+      point.y >= a.y - inset && point.y <= b.y + inset;
+  }
+  if (!isScreenshotShape(mark.tool)) return false;
   const tolerance = Math.max(5 * scale, mark.weight / 2 + 2 * scale);
   if (!isScreenshotBox(mark.tool)) {
     return nearScreenshotSegment(point, a, b, tolerance) ||
@@ -114,18 +137,30 @@ function hitScreenshotShape(mark, point, scale, interior) {
   return inEllipse(rx + tolerance, ry + tolerance) && (interior || !inEllipse(rx - tolerance, ry - tolerance));
 }
 
+const screenshotTextFont = '"Microsoft YaHei UI", sans-serif';
+const screenshotTextSize = 18;
+const screenshotTextLineHeight = 1.2;
+
+function measureScreenshotText(context, fontSize, text) {
+  context.font = `${fontSize}px ${screenshotTextFont}`;
+  context.textBaseline = 'alphabetic';
+  return context.measureText(text);
+}
+
 function drawScreenshotMark(context, mark) {
   const [start, end] = mark.points;
   context.fillStyle = context.strokeStyle = mark.color;
+  if (mark.tool === 'text') {
+    const height = end.y - start.y;
+    const {fontBoundingBoxAscent, fontBoundingBoxDescent} =
+      measureScreenshotText(context, height / screenshotTextLineHeight, mark.text);
+    const baseline = (height + fontBoundingBoxAscent - fontBoundingBoxDescent) / 2;
+    context.fillText(mark.text, start.x, start.y + baseline);
+    return;
+  }
   context.lineWidth = mark.weight;
   context.lineCap = context.lineJoin = 'round';
   context.beginPath();
-  if (mark.tool === 'text') {
-    context.font = `${mark.fontSize}px "Microsoft YaHei UI", sans-serif`;
-    context.textBaseline = 'top';
-    context.fillText(mark.text, start.x, start.y);
-    return;
-  }
   if (!end) {
     context.arc(start.x, start.y, mark.weight / 2, 0, Math.PI * 2);
     context.fill();
@@ -204,6 +239,8 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   const base = stack.querySelector('.screenshot-editor-base');
   const canvas = stack.querySelector('.screenshot-editor-ink');
   const input = stack.querySelector('input');
+  input.style.fontFamily = screenshotTextFont;
+  input.style.lineHeight = screenshotTextLineHeight;
   const preview = canvas.getContext('2d');
   const marks = [];
   const undoActions = [];
@@ -239,9 +276,14 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
       if (selectedShape) {
         const xScale = image.naturalWidth / stack.clientWidth;
         const yScale = image.naturalHeight / stack.clientHeight;
+        preview.lineWidth = xScale;
+        if (selectedShape.tool === 'text') {
+          const [a, b] = selectedShape.points;
+          preview.strokeStyle = '#9cdab8';
+          preview.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        }
         preview.fillStyle = '#f1f7f4';
         preview.strokeStyle = '#193a2c';
-        preview.lineWidth = xScale;
         for (const {x, y} of screenshotShapeGrips(selectedShape.tool, selectedShape.points)) {
           const left = boundScreenshotPoint(x - 4 * xScale, 0, image.naturalWidth - 8 * xScale);
           const top = boundScreenshotPoint(y - 4 * yScale, 0, image.naturalHeight - 8 * yScale);
@@ -272,6 +314,7 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
         [base.width, base.height] = pixels;
         base.getContext('2d').drawImage(image, 0, 0, base.width, base.height);
       }
+      positionTextInput();
       redraw();
     }
   }
@@ -292,8 +335,11 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
 
   function finishText(accept = true) {
     if (!textMark) return;
-    const text = input.value.trim();
-    if (accept && text) addMark({...textMark, text});
+    const text = input.value;
+    if (accept && text.trim()) {
+      selectedShape = {tool:'text', text, color:textMark.color, points:textMark.points};
+      addMark(selectedShape);
+    }
     textMark = null;
     input.value = '';
     input.hidden = true;
@@ -304,7 +350,28 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   function pointerGeometry() {
     const bounds = canvas.getBoundingClientRect();
     return {left:bounds.left, top:bounds.top, xScale:image.naturalWidth / bounds.width,
-      yScale:image.naturalHeight / bounds.height, height:bounds.height};
+      yScale:image.naturalHeight / bounds.height, width:bounds.width, height:bounds.height};
+  }
+
+  function positionTextInput() {
+    if (!textMark) return;
+    const {width, xScale, yScale} = pointerGeometry();
+    const {origin, fontSize} = textMark;
+    const metrics = measureScreenshotText(preview, fontSize, input.value);
+    const span = Math.max(1, metrics.width, metrics.actualBoundingBoxRight);
+    const scale = Math.min(1, image.naturalWidth / span,
+      image.naturalHeight / (fontSize * screenshotTextLineHeight));
+    const textWidth = span * scale;
+    const height = fontSize * scale * screenshotTextLineHeight;
+    const x = Math.min(origin.x, image.naturalWidth - textWidth);
+    const y = Math.min(origin.y, Math.max(0, image.naturalHeight - height));
+    textMark.points = [{x, y}, {x:x + textWidth, y:y + height}];
+    const left = x / xScale;
+    input.style.left = left + 'px';
+    input.style.top = y / yScale + 'px';
+    input.style.width = Math.min(Math.max(220, textWidth / xScale + 1), width - left) + 'px';
+    input.style.fontSize = fontSize * scale / xScale + 'px';
+    input.style.height = height / yScale + 'px';
   }
 
   const point = (event, geometry = pointer) => ({
@@ -326,6 +393,8 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   }
 
   function findShape(at, scale) {
+    if (selectedShape?.tool === 'text' && hitScreenshotShape(selectedShape, at, scale, true)) return selectedShape;
+    if (tool === 'text') return marks.findLast(mark => mark.tool === 'text' && hitScreenshotShape(mark, at, scale, true));
     const strokeHit = marks.findLast(mark => hitScreenshotShape(mark, at, scale, false));
     if (strokeHit) return strokeHit;
     if (selectedShape && hitScreenshotShape(selectedShape, at, scale, true)) return selectedShape;
@@ -348,11 +417,15 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
     if (selectedShape) {
       pointer = {...geometry, id:event.pointerId, start, grip, mark:selectedShape, before:selectedShape.points};
     } else if (tool === 'text') {
-      textMark = {tool, color, weight:weight * geometry.xScale, points:[start], fontSize:Math.round(18 * geometry.xScale)};
-      input.style.left = Math.min(start.x / image.naturalWidth * 100, 76) + '%';
-      input.style.top = boundScreenshotPoint(start.y / geometry.yScale, 0, geometry.height - 35) + 'px';
+      // The canvas's default mouse action would take focus back from the editor.
+      event.preventDefault();
+      start.x = Math.min(start.x, Math.max(0, geometry.width - 80) * geometry.xScale);
+      start.y = Math.min(start.y, Math.max(0, geometry.height - 24) * geometry.yScale);
+      textMark = {color, origin:start, fontSize:screenshotTextSize * geometry.xScale};
+      input.style.color = color;
+      positionTextInput();
       input.hidden = false;
-      input.focus();
+      input.focus({preventScroll:true});
     } else if (tool !== 'select') {
       stroke = {tool, color, weight:weight * geometry.xScale, points:[start]};
       pointer = {...geometry, id:event.pointerId};
@@ -427,7 +500,10 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   canvas.addEventListener('pointercancel', cancelPointer);
   canvas.addEventListener('lostpointercapture', cancelPointer);
 
-  input.addEventListener('input', paintTools);
+  input.addEventListener('input', () => {
+    positionTextInput();
+    paintTools();
+  });
   input.addEventListener('blur', () => finishText());
   input.addEventListener('keydown', event => {
     if (event.isComposing || event.key !== 'Enter' && event.key !== 'Escape') return;
