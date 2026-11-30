@@ -13,10 +13,12 @@ import time
 import uuid
 import zlib
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from html import escape
 from pathlib import Path, PureWindowsPath
 from urllib.parse import unquote, urlsplit
+
+from .tracker import midnight
 
 
 MAX_IMAGE_BYTES = 24 * 1024 * 1024
@@ -265,7 +267,8 @@ def _legacy_notes(db):
 
 _TIMELINE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS timeline (
-        id TEXT PRIMARY KEY NOT NULL,
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
         image_id TEXT UNIQUE REFERENCES images(id) ON DELETE SET NULL,
         created_at REAL NOT NULL,
         note TEXT NOT NULL,
@@ -274,7 +277,7 @@ _TIMELINE_SCHEMA = """
     )
 """
 _NODE_COLUMNS = """
-    timeline.id, coalesce(images.name, '文字记录') AS name, images.mime, timeline.created_at, timeline.note,
+    timeline.id, timeline.sequence, coalesce(images.name, '文字记录') AS name, images.mime, timeline.created_at, timeline.note,
     coalesce(image_versions.version, '0') AS version
 """
 _NODE_JOIN = """
@@ -341,14 +344,16 @@ class Drafts:
     @staticmethod
     def _migrate_timeline(db):
         columns = {column["name"] for column in db.execute("PRAGMA table_info(timeline)")}
-        old_schema = columns and "id" not in columns
+        old_schema = columns and "sequence" not in columns
         if old_schema:
             db.execute("ALTER TABLE timeline RENAME TO legacy_timeline")
         db.execute(_TIMELINE_SCHEMA)
         if old_schema:
-            db.execute("""
+            id_column = "id" if "id" in columns else "image_id"
+            db.execute(f"""
                 INSERT INTO timeline (id, image_id, created_at, note, deleting)
-                SELECT image_id, image_id, created_at, note, deleting FROM legacy_timeline
+                SELECT {id_column}, image_id, created_at, note, deleting FROM legacy_timeline
+                ORDER BY created_at, {id_column}
             """)
             db.execute("DROP TABLE legacy_timeline")
         db.execute("""
@@ -364,14 +369,17 @@ class Drafts:
         if not old_images:
             return
         legacy_notes = _legacy_notes(db)
+        dated_images = []
         for image in old_images:
             try:
                 created_at = self._managed_file(image).stat().st_mtime
             except (OSError, DraftImageMissing):
                 created_at = 0.0
-            note = "\n".join(row["text"] for row in legacy_notes.get(image["id"], []))
+            dated_images.append((created_at, image["id"]))
+        for created_at, image_id in sorted(dated_images):
+            note = "\n".join(row["text"] for row in legacy_notes.get(image_id, []))
             db.execute("INSERT INTO timeline (id, image_id, created_at, note) VALUES (?, ?, ?, ?)",
-                       (image["id"], image["id"], created_at, note))
+                       (image_id, image_id, created_at, note))
 
     @staticmethod
     def _effective_mime(image):
@@ -392,7 +400,7 @@ class Drafts:
     def _metadata(self, image):
         if image["mime"] is None:
             return {
-                "id": image["id"], "name": image["name"], "url": None, "path": None, "windows_path": None,
+                "id": image["id"], "sequence": image["sequence"], "name": image["name"], "url": None, "path": None, "windows_path": None,
                 "created_at": image["created_at"], "note": image["note"],
             }
         file = self._image_file(image)
@@ -411,7 +419,7 @@ class Drafts:
         if image["version"] != ORIGINAL_VERSION:
             url += f'?v={image["version"]}'
         return {
-            "id": image["id"], "name": image["name"], "url": url,
+            "id": image["id"], "sequence": image["sequence"], "name": image["name"], "url": url,
             "path": path, "windows_path": windows_path, "created_at": image["created_at"], "note": image["note"],
         }
 
@@ -451,12 +459,13 @@ class Drafts:
                 db.execute("INSERT INTO images VALUES (?, ?, ?, ?)", (image["id"], image["name"], mime, screenshot))
                 db.execute("INSERT INTO timeline (id, image_id, created_at, note) VALUES (?, ?, ?, ?)",
                            (image["id"], image["id"], image["created_at"], image["note"]))
+                node = self._get_node(db, image["id"])
         except Exception:
             temporary.unlink(missing_ok=True)
             if installed:
                 file.unlink(missing_ok=True)
             raise
-        return self._metadata(image)
+        return self._metadata(node)
 
     def _attach_image(self, node_id, data, name, mime, note):
         image = {"id": node_id, "mime": mime, "version": ORIGINAL_VERSION}
@@ -588,10 +597,26 @@ class Drafts:
                 raise DraftImageMissing("找不到草稿图片")
             return self._read_image(image), self._effective_mime(image)
 
-    def timeline(self, before=None, limit=30):
+    def timeline(self, before=None, limit=30, start=None, end=None, q=None):
         if not 1 <= limit <= MAX_TIMELINE_PAGE:
             raise ValueError(f"每页须为 1 至 {MAX_TIMELINE_PAGE} 条记录")
-        boundary, args = "", ()
+        filters, args = [], []
+        if start is not None or end is not None:
+            if (not isinstance(start, str) or not isinstance(end, str)
+                    or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", start)
+                    or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", end)):
+                raise ValueError("日期范围须同时提供 YYYY-MM-DD 格式的开始和结束日期")
+            first, last = date.fromisoformat(start), date.fromisoformat(end)
+            if last < first:
+                raise ValueError("结束日期不能早于开始日期")
+            # Add seconds to the timestamp so 9999-12-31 remains a valid end date.
+            filters.append("timeline.created_at >= ? AND timeline.created_at < ?")
+            args.extend((midnight(first), midnight(last) + 86400))
+        if q is not None:
+            q = _note(q.strip())
+            if q:
+                filters.append("instr(lower(timeline.note), lower(?)) > 0")
+                args.append(q)
         if before is not None:
             timestamp, _, node_id = before.partition("~")
             try:
@@ -601,10 +626,12 @@ class Drafts:
                     raise ValueError
             except ValueError as exc:
                 raise ValueError("截图时间轴分页游标无效") from exc
-            boundary, args = "AND (created_at, timeline.id) < (?, ?)", (created_at, node_id)
+            filters.append("(timeline.created_at, timeline.id) < (?, ?)")
+            args.extend((created_at, node_id))
+        conditions = "".join(f" AND {condition}" for condition in filters)
         with closing(self._connect()) as db:
             rows = db.execute(f"""
-                SELECT {_NODE_COLUMNS} {_NODE_JOIN} WHERE deleting = 0 {boundary}
+                SELECT {_NODE_COLUMNS} {_NODE_JOIN} WHERE deleting = 0 {conditions}
                 ORDER BY created_at DESC, timeline.id DESC LIMIT ?
             """, (*args, limit + 1)).fetchall()
             has_legacy_text = db.execute(f"SELECT 1 FROM blocks WHERE {_LEGACY_TEXT_FILTER} LIMIT 1").fetchone()

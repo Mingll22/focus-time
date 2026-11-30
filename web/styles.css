@@ -276,7 +276,7 @@
   --rail-center:13px;--rail-width:2.25px;--rail-color:var(--muted);
   --timeline-inset:calc(var(--toolbar-height) / 2 - var(--rail-center));
   --record-inset:calc(clamp(10px,1.6vw,20px) + 27px);
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);
+  display:grid;grid-template-columns:minmax(228px,1fr) minmax(0,3fr);
   block-size:max(360px,calc(100dvh - 184px));padding:0;overflow:hidden
 }
 .screenshot-history,.screenshot-detail,.screenshot-detail-content {min-width:0;min-height:0}
@@ -311,6 +311,29 @@
 .screenshot-bar .icon-button:focus-visible {outline-offset:1px}
 .screenshot-bar .icon-button:is(:hover:not(:disabled),[aria-pressed=true]) {background:var(--blue-soft);color:var(--blue)}
 .screenshot-bar .icon-button:disabled {opacity:.38}
+#screenshot-picked {white-space:nowrap}
+.screenshot-list-menu {position:static}
+.screenshot-list-menu > summary.icon-button {padding:0}
+.screenshot-list-menu > summary .icon {display:block}
+.screenshot-list-menu[open] > summary,
+.screenshot-list-menu > summary[data-active] {background:var(--blue-soft);color:var(--blue)}
+.screenshot-list-menu .filter-options {
+  inset-inline-end:var(--toolbar-edge);top:calc(100% + 4px);
+  width:min(236px,calc(100% - 2 * var(--toolbar-edge)));min-width:0
+}
+.screenshot-list-menu .filter-options .icon {visibility:visible}
+.screenshot-filter-options #screenshot-range {
+  display:grid;grid-template-columns:14px minmax(0,1fr) 14px;gap:8px
+}
+.screenshot-filter-options small {
+  display:block;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums
+}
+.screenshot-filter-options #screenshot-range-clear {color:var(--blue)}
+.screenshot-search-options {display:flex;align-items:center;gap:4px}
+.screenshot-search-options .search-field {padding-inline:6px}
+.screenshot-search-options .search-field .icon {flex:none}
+.screenshot-search-options input::-webkit-search-cancel-button {appearance:none}
+.screenshot-search-options .icon-button {width:30px;min-width:30px;padding:0;justify-content:center}
 .screenshot-bar :is(#screenshot-select,#screenshot-refresh) {border:1px solid var(--line);color:var(--blue)}
 .screenshot-bar :is(#screenshot-select,#screenshot-refresh)[aria-pressed=true] {
   border-color:var(--blue);background:var(--blue);color:var(--on-accent,#fff)
@@ -386,7 +409,7 @@
 }
 .screenshot-record {
   min-width:0;width:100%;height:100%;display:grid;
-  grid-template-columns:min(clamp(72.3px,7.08vw,99.4px),calc(100% - 44px)) minmax(0,1fr);
+  grid-template-columns:min(clamp(72.3px,7.08vw,99.4px),calc(100% - 98px)) minmax(0,1fr);
   grid-template-rows:minmax(0,1fr);align-items:center;gap:8px;
   padding:5px 9px 5px 5px;background:transparent;text-align:start;border-radius:8px
 }
@@ -402,7 +425,12 @@
 .screenshot-row.is-new .screenshot-record {color:var(--blue);font-size:13px}
 .screenshot-row.is-new .screenshot-text-thumb {color:var(--blue);background:var(--blue-soft);border-color:transparent}
 .screenshot-row-text {min-width:0;display:grid;gap:1px}
-.screenshot-row-text time,#screenshot-detail-time {font-variant-numeric:tabular-nums}
+.screenshot-record-heading {display:flex;align-items:baseline;gap:6px;white-space:nowrap}
+.screenshot-record-heading time {flex:none}
+.screenshot-sequence {
+  min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:11px
+}
+.screenshot-sequence,.screenshot-row-text time,#screenshot-detail-time {font-variant-numeric:tabular-nums}
 .screenshot-row-text time {font-size:12px;font-weight:650;color:var(--ink)}
 .screenshot-summary {min-height:1.6em;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .screenshot-history-foot {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -487,7 +515,7 @@
 .editor-divider {height:19px;margin-inline:1px;border-inline-start:1px solid var(--line)}
 .screenshot-editor-error:empty {display:none}
 .screenshot-editor-error {color:var(--red);font-size:12px;margin-inline:6px}
-@media (min-width:761px) and (max-width:900px) {
+@media (min-width:761px) and (max-width:1100px) {
   .screenshot-history {--bar-button-size:26px}
   .screenshot-history :is(.screenshot-bar,.screenshot-actions) {gap:3px}
   .screenshot-history .screenshot-bar .icon-button {height:28px}

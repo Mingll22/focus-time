@@ -60,10 +60,13 @@ function screenshotDraftTransaction(database, mode, operation) {
   });
 }
 
-function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText, icon, confirmAction}) {
+function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText, icon, confirmAction, openDateRange}) {
   const elements = new Map([...root.querySelectorAll('[id^=screenshot-]')].map(element => [element.id, element]));
   const get = id => elements.get('screenshot-' + id);
   const list = get('list');
+  const search = get('search');
+  const searchMenu = get('search-menu');
+  const filterMenu = get('filter-menu');
   const detail = get('detail');
   const detailScroll = detail.querySelector('.screenshot-detail-scroll');
   const mobile = matchMedia('(max-width:760px)');
@@ -75,10 +78,16 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const draftDatabase = openScreenshotDraftDatabase();
   let records = new Map();
   let active;
+  let excludedActive;
+  let dateRange = null;
+  let query = '';
+  let searchTimer;
   let sheetOpen = false;
   let nextBefore = null;
   let loadedExtra = false;
   let pendingPage;
+  let pageController;
+  let listReadFailed = false;
   let loadingOlder = false;
   let olderPageFailed = false;
   let mutation = 0;
@@ -103,6 +112,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const dayName = item => screenshotDay.format(item.created_at * 1000);
   const labelTime = item => dayName(item) + ' · ' + timeText(item.created_at);
   const ordered = () => [...records.values()].sort((a,b) => b.created_at-a.created_at);
+  const recordFor = id => records.get(id) ?? (excludedActive?.id === id ? excludedActive : undefined);
   const isForeground = () => list.isConnected && !document.hidden && document.hasFocus();
   const viewer = mountScreenshotViewer(get('viewer'), {confirmAction, onSave: async (item, png) => {
     const params = new URLSearchParams({
@@ -114,9 +124,25 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     updateMedia(saved);
   }});
 
+  function storeSavedRecord(item) {
+    if (excludedActive?.id === item.id) excludedActive = undefined;
+    const day = dateRange && dayName(item);
+    // Match SQLite's literal substring search, which folds ASCII letters.
+    const fold = value => value.replace(/[A-Z]/g, letter => letter.toLowerCase());
+    if ((!dateRange || day >= dateRange.start && day <= dateRange.end) &&
+        (!query || fold(item.note).includes(fold(query)))) {
+      records.set(item.id, item);
+    } else {
+      records.delete(item.id);
+      picked.delete(item.id);
+      if (active === item.id) excludedActive = item;
+    }
+  }
+
   function updateMedia({id, name, url, path, windows_path}) {
     mutation++;
-    if (records.has(id)) records.set(id, {...records.get(id), name, url, path, windows_path});
+    const record = recordFor(id);
+    if (record) storeSavedRecord({...record, name, url, path, windows_path});
     paint();
   }
 
@@ -218,8 +244,16 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     button.toggleAttribute('data-paused', autoRefresh && !isForeground());
   }
 
+  function paintFilters() {
+    get('range-value').textContent = dateRange ? dateRange.start + ' 至 ' + dateRange.end : '全部日期';
+    get('range-clear').hidden = !dateRange;
+    get('filter-toggle').toggleAttribute('data-active', Boolean(dateRange));
+    get('search-toggle').toggleAttribute('data-active', Boolean(query));
+    get('search-clear').disabled = !search.value;
+  }
+
   function paintActions() {
-    const item = records.get(active);
+    const item = recordFor(active);
     const showBatch = selecting || picked.size > 0;
     get('select').setAttribute('aria-pressed', selecting);
     paintRefresh();
@@ -249,9 +283,12 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('save').disabled = writing || importBusy || !isNew || !hasNewDraft();
     get('save-attachment').hidden = !item || !attachment;
     get('save-attachment').disabled = writing || importBusy || !attachment;
-    get('pagination').hidden = nextBefore == null;
-    get('retry').hidden = !olderPageFailed;
+    const retryList = listReadFailed && !records.size;
+    get('pagination').hidden = nextBefore == null && !retryList;
+    get('retry').hidden = !olderPageFailed && !retryList;
     get('retry').disabled = Boolean(pendingPage);
+    get('retry').setAttribute('aria-label', retryList ? '重试加载记录' : '重试加载更早记录');
+    paintFilters();
     const pageStatus = get('page-status');
     const message = loadingOlder ? '正在加载更早记录…' : olderPageFailed ? '更早记录加载失败' : '';
     if (pageStatus.textContent !== message) pageStatus.textContent = message;
@@ -283,6 +320,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       }
       const id = escapeHTML(item.id);
       const time = escapeHTML(timeText(item.created_at));
+      const sequence = escapeHTML(item.sequence);
       const summary = item.note.split(/\r?\n/).find(line => line.trim())?.trim() || '';
       const thumb = item.url
         ? `<img src="${escapeHTML(item.url)}" alt="" loading="lazy">`
@@ -294,14 +332,19 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         <button type="button" class="screenshot-record" data-node="${id}" data-focus="node-${id}" ${selectionState}>
           ${thumb}
           <span class="screenshot-row-text">
-            <time datetime="${new Date(item.created_at*1000).toISOString()}">${time}</time>
+            <span class="screenshot-record-heading">
+              <span class="screenshot-sequence" title="#${sequence}">#${sequence}</span>
+              <time datetime="${new Date(item.created_at*1000).toISOString()}">${time}</time>
+            </span>
             <span class="screenshot-summary" title="${escapeHTML(summary)}">${escapeHTML(summary)}</span>
           </span>
         </button>
       </li>`;
     }
     if (date) markup += '</ul></section>';
-    else if (!pendingPage) markup += emptyState('暂无记录','','camera');
+    else if (!pendingPage && !listReadFailed) {
+      markup += emptyState(dateRange || query ? '没有匹配的记录' : '暂无记录','','camera');
+    }
     if (renderedList === markup) return;
     renderedList = markup;
     const scrollTop = scroll.scrollTop;
@@ -311,7 +354,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function paintDetail() {
-    const item = records.get(active);
+    const item = recordFor(active);
     const isNew = active === newNode;
     const visible = Boolean(item || isNew);
     get('detail-empty').hidden = visible;
@@ -359,7 +402,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintList();
     paintDetail();
     paintActions();
-    const open = mobile.matches && sheetOpen && (active === newNode || records.has(active));
+    const open = mobile.matches && sheetOpen && (active === newNode || Boolean(recordFor(active)));
     detail.classList.toggle('is-sheet-open', open);
     detail.inert = mobile.matches && !open;
     get('history').inert = open;
@@ -367,7 +410,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function openRecord(id) {
-    if (active !== id) void saveNote(active);
+    if (active !== id) {
+      void saveNote(active);
+      excludedActive = undefined;
+    }
     active = id;
     sheetOpen = mobile.matches;
     paint();
@@ -381,7 +427,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     void saveNote(id);
     detail.classList.remove('is-dropping');
     if (mobile.matches) sheetOpen = false;
-    else active = null;
+    if (!mobile.matches || excludedActive) active = null;
+    excludedActive = undefined;
     paint();
     const row = [...list.querySelectorAll('[data-node]')].find(button => button.dataset.node === id);
     (row && !row.disabled ? row : get('select')).focus({preventScroll:true});
@@ -408,9 +455,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       }
       if (isNew) {
         mutation++;
-        records.set(item.id, item);
         clearEdit(id);
         if (active === id) active = item.id;
+        storeSavedRecord(item);
         notify('记录已保存');
       } else {
         setAttachment(id, undefined);
@@ -447,8 +494,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         method:'POST', body:JSON.stringify({id, note:value}), keepalive:true,
       });
       mutation++;
-      const record = records.get(id);
-      if (record) records.set(id, {...record, note:saved.note});
+      const record = recordFor(id);
+      if (record) storeSavedRecord({...record, note:saved.note});
       if (edit.note === saved.note) delete edit.note;
     } catch (error) {
       if (edits.get(id) === edit && edit.note === value) {
@@ -466,6 +513,24 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
+  function applyCriteria(range, text) {
+    if (dateRange?.start === range?.start && dateRange?.end === range?.end && query === text) return;
+    void saveNote(active);
+    dateRange = range;
+    query = text;
+    pageController?.abort();
+    pageController = null;
+    pendingPage = null;
+    records = new Map();
+    excludedActive = undefined;
+    nextBefore = null;
+    loadedExtra = listReadFailed = olderPageFailed = false;
+    picked.clear();
+    scroll.scrollTop = 0;
+    void loadPage();
+    paint();
+  }
+
   function loadOlderAtEnd() {
     if (pendingPage || nextBefore == null || olderPageFailed || !scroll.isConnected || get('history').inert) return;
     const remaining = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
@@ -478,28 +543,51 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const listState = get('list-state');
     if (!more && !records.size) listState.textContent = '正在读取记录…';
     loadingOlder = more;
-    const url = '/api/draft/timeline' + (more ? '?before=' + encodeURIComponent(nextBefore) : '');
+    const params = new URLSearchParams();
+    if (dateRange) {
+      params.set('start', dateRange.start);
+      params.set('end', dateRange.end);
+    }
+    if (query) params.set('q', query);
+    if (more) params.set('before', nextBefore);
+    const url = '/api/draft/timeline' + (params.size ? '?' + params : '');
+    const controller = new AbortController();
+    pageController = controller;
     const requestedMutation = mutation;
-    pendingPage = request(url).then(data => {
-      if (requestedMutation !== mutation) return;
+    let stale = false;
+    pendingPage = request(url, {}, controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      stale = requestedMutation !== mutation;
+      if (stale) return;
       records = mergeScreenshotPage(records, data, {more, retainOlder:loadedExtra});
       if (more || !loadedExtra || data.next_before == null) nextBefore = data.next_before;
       if (more || nextBefore == null) olderPageFailed = false;
       loadedExtra = (more || loadedExtra) && records.size > data.items.length;
+      if (excludedActive && records.has(excludedActive.id)) excludedActive = undefined;
+      if (typeof active === 'string' && active !== newNode && !recordFor(active)) active = undefined;
       selectDefaultRecord();
-      if (typeof active === 'string' && active !== newNode && !records.has(active)) active = null;
       for (const id of picked) if (!records.has(id)) picked.delete(id);
       const archive = get('legacy');
       archive.hidden = !data.legacy_text_url;
       if (data.legacy_text_url) archive.href = data.legacy_text_url;
       showNative(data.native);
-      if (!more) listState.textContent = '';
+      if (!more) {
+        listReadFailed = false;
+        listState.textContent = '';
+      }
     }).catch(error => {
+      if (controller.signal.aborted) return;
       if (more) olderPageFailed = true;
-      else listState.textContent = '记录读取失败。' + error.message;
+      else {
+        listReadFailed = true;
+        listState.textContent = '记录读取失败。' + error.message;
+      }
     }).finally(() => {
+      if (pageController !== controller) return;
+      pageController = null;
       loadingOlder = false;
       pendingPage = null;
+      if (stale && !more && list.isConnected) void loadPage();
       paint();
     });
     paintActions();
@@ -597,7 +685,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function stagePicture(id, file, path) {
-    if (saving === id || deleting === id || (id !== newNode && (!records.has(id) || records.get(id).url))) return;
+    const item = recordFor(id);
+    if (saving === id || deleting === id || (id !== newNode && (!item || item.url))) return;
     try {
       if (file) pictureType(file);
       const name = file?.name || path.split(/[\\/]/).at(-1).replace(/"$/, '');
@@ -631,7 +720,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (!active) return;
     const id = active;
     const edit = edits.get(id) ?? {};
-    const previous = records.get(id)?.note ?? '';
+    const previous = recordFor(id)?.note ?? '';
     edit.note = note.value === previous && !edit.noteWriting && !edit.noteError ? undefined : note.value;
     delete edit.noteError;
     if (id === newNode) delete edit.error;
@@ -673,6 +762,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       const visible = ordered();
       const index = visible.findIndex(item => item.id === id);
       records.delete(id);
+      if (excludedActive?.id === id) excludedActive = undefined;
       picked.delete(id);
       clearEdit(id);
       if (active === id) active = visible[index + 1]?.id ?? visible[index - 1]?.id ?? null;
@@ -682,7 +772,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     } finally {
       deleting = null;
       paint();
-      if (records.has(id)) void saveNote(id);
+      if (recordFor(id)) void saveNote(id);
     }
   }
 
@@ -702,7 +792,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   get('export').addEventListener('click', () => void runSelection([...picked], 'export'));
   for (const id of ['expand', 'preview-open', 'annotate']) {
     get(id).addEventListener('click', () => {
-      const item = records.get(active);
+      const item = recordFor(active);
       if (item?.url) viewer.open(item, id === 'annotate', labelTime(item));
     });
   }
@@ -713,7 +803,58 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   });
   scroll.addEventListener('scroll', loadOlderAtEnd, {passive:true});
   new ResizeObserver(loadOlderAtEnd).observe(scroll);
-  get('retry').addEventListener('click', () => void loadPage(true));
+  get('retry').addEventListener('click', () => void loadPage(!(listReadFailed && !records.size)));
+
+  function applySearch() {
+    clearTimeout(searchTimer);
+    applyCriteria(dateRange, search.value.trim());
+  }
+
+  function scheduleSearch(composing = false) {
+    paintFilters();
+    clearTimeout(searchTimer);
+    if (!composing) searchTimer = setTimeout(() => {
+      if (list.isConnected) applySearch();
+    }, 250);
+  }
+
+  search.addEventListener('input', event => scheduleSearch(event.isComposing));
+  search.addEventListener('compositionend', () => scheduleSearch());
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) applySearch();
+  });
+  get('search-clear').addEventListener('click', () => {
+    search.value = '';
+    search.focus({preventScroll:true});
+    applySearch();
+    paintFilters();
+  });
+  get('search-toggle').addEventListener('click', () => {
+    if (!searchMenu.open) filterMenu.open = false;
+  });
+  get('filter-toggle').addEventListener('click', () => {
+    if (!filterMenu.open) searchMenu.open = false;
+  });
+  searchMenu.addEventListener('toggle', () => {
+    if (searchMenu.open) search.focus({preventScroll:true});
+  });
+  get('history').addEventListener('keydown', event => {
+    const menu = event.target.closest('.screenshot-list-menu[open]');
+    if (event.key !== 'Escape' || !menu) return;
+    event.preventDefault();
+    menu.open = false;
+    menu.querySelector('summary').focus({preventScroll:true});
+  });
+  get('range').addEventListener('click', () => {
+    filterMenu.open = false;
+    get('filter-toggle').focus({preventScroll:true});
+    openDateRange(dateRange, range => applyCriteria(range, query));
+  });
+  get('range-clear').addEventListener('click', () => {
+    filterMenu.open = false;
+    get('filter-toggle').focus({preventScroll:true});
+    applyCriteria(null, query);
+  });
   get('attach').addEventListener('click', () => {
     attachmentId = active;
     get('files').click();
@@ -794,7 +935,12 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   detail.inert = mobile.matches;
   void restoreNewDraft();
   void loadPage();
-  return {refresh:loadPage, refreshVisible, refreshDateLabels:paintList, showNative};
+  function refresh() {
+    if (search.value.trim() !== query) applySearch();
+    else return loadPage();
+  }
+
+  return {refresh, refreshVisible, refreshDateLabels:paintList, showNative};
 }
 
 function mountHotkeySettings(form, {request, onUpdate}) {

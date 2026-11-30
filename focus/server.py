@@ -182,7 +182,10 @@ class Handler(BaseHTTPRequestHandler):
             params = parse_qs(query, keep_blank_values=True)
             before = params.get("before", [None])[0]
             limit = int(params.get("limit", ["30"])[0])
-            self.json({**drafts.timeline(before=before, limit=limit), "native": self.native_status()})
+            self.json({**drafts.timeline(before=before, limit=limit,
+                                         start=params.get("start", [None])[0],
+                                         end=params.get("end", [None])[0],
+                                         q=params.get("q", [None])[0]), "native": self.native_status()})
         elif path == "/api/draft/timeline/legacy-text":
             self.send_bytes(drafts.legacy_text().encode(), "text/plain; charset=utf-8",
                             filename="focus-time-legacy-draft.txt", same_origin=True)

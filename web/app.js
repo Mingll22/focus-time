@@ -239,6 +239,22 @@ function screenshotLayout(){return `
         <div class="screenshot-actions">
           ${screenshotButton('copy-batch','复制所选','copy','disabled hidden')}
           ${screenshotButton('export','导出所选','download','disabled hidden')}
+          <details id="screenshot-search-menu" class="filter-menu screenshot-list-menu">
+            <summary id="screenshot-search-toggle" class="icon-button" aria-label="搜索备注" ${tip('搜索备注')}>${icon('search')}</summary>
+            <div class="filter-options screenshot-search-options">
+              <label class="search-field">${icon('search')}<input id="screenshot-search" type="search" aria-label="搜索备注" placeholder="搜索备注" maxlength="2000"></label>
+              ${screenshotButton('search-clear','清除搜索','close','disabled')}
+            </div>
+          </details>
+          <details id="screenshot-filter-menu" class="filter-menu screenshot-list-menu">
+            <summary id="screenshot-filter-toggle" class="icon-button" aria-label="筛选" ${tip('筛选')}>${icon('filter')}</summary>
+            <div class="filter-options screenshot-filter-options">
+              <button id="screenshot-range" type="button" aria-haspopup="dialog">
+                ${icon('calendar')}<span>日期范围<small id="screenshot-range-value">全部日期</small></span>${icon('chevron')}
+              </button>
+              <button id="screenshot-range-clear" type="button" hidden>清除日期范围</button>
+            </div>
+          </details>
           ${screenshotButton('refresh','自动刷新时间轴','refresh','aria-pressed="false" aria-controls="screenshot-list"')}
         </div>
       </div>
@@ -308,7 +324,13 @@ function renderShell(){
     if(!screenshotNodes){
       main.innerHTML=screenshotLayout();
       screenshotNodes=[...main.childNodes];
-      screenshotTimeline=mountScreenshotTimeline(main,{request,notify,escapeHTML,emptyState,timeText,icon,confirmAction});
+      screenshotTimeline=mountScreenshotTimeline(main,{
+        request,notify,escapeHTML,emptyState,timeText,icon,confirmAction,
+        openDateRange:(selected,onApply)=>openRange({
+          initial:selected??{start:model.today,end:model.today}, showPresets:false, maxDays:Infinity,
+          apply:(_range,start,end)=>onApply({start,end}),
+        }),
+      });
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...screenshotNodes);
       void screenshotTimeline.refresh();
@@ -765,7 +787,10 @@ dialog.addEventListener('close',()=>{
   rangeDraft=null;
   calendarState=null;
   const target=dialogReturnKey?$$('[data-focus]').find(el=>el.dataset.focus===dialogReturnKey):dialogReturn;
-  (target?.isConnected?target:$('#main')).focus({preventScroll:true});
+  const focused=document.activeElement;
+  if(focused===document.body||focused===dialogReturn||dialog.contains(focused)){
+    (target?.isConnected?target:$('#main')).focus({preventScroll:true});
+  }
 });
 dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
 function presetRange(range){
@@ -773,9 +798,10 @@ function presetRange(range){
   const start=range==='year'?`${end.slice(0,4)}-01-01`:addDays(end,1-Number(range));
   return {range,start,end};
 }
-function openRange(){
-  rangeDraft={range:model.range,start:model.start,end:model.end};
-  const presets=model.view==='overview'?'':rangeTabs({selected:rangeDraft.range});
+function openRange({initial=model,showPresets=model.view!=='overview',maxDays=366,apply=applyRange}={}){
+  const {range,start,end}=initial;
+  rangeDraft={range,start,end,maxDays,apply};
+  const presets=showPresets?rangeTabs({selected:rangeDraft.range}):'';
   const fields=[['start','开始日期'],['end','结束日期']].map(([key,title])=>`
     <button type="button" class="date-button range-field" id="range-${key}" data-action="range-field" data-field="${key}" aria-controls="calendar">
       ${icon('calendar')}<span><span class="subtle">${title}</span><time datetime="${rangeDraft[key]}">${rangeDraft[key]}</time></span>
@@ -811,12 +837,24 @@ function paintRangeEditor(){
 function chooseRange(trigger){
   const range=trigger.dataset.value;
   if(trigger.closest('#range-form')){
-    rangeDraft=presetRange(range);
+    Object.assign(rangeDraft,presetRange(range));
     showRangeField(calendarState.target);
   }else if(range!=='custom'){
     const {start,end}=presetRange(range);
     applyRange(range,start,end);
   }else openRange();
+}
+function submitRange(){
+  const {range,start,end,maxDays,apply}=rangeDraft;
+  const days=(dayDate(end)-dayDate(start))/86400000+1;
+  if(days<1||end>model.today||days>maxDays){
+    $('#range-error').textContent=Number.isFinite(maxDays)
+      ? '范围须为 1–366 天，结束日期须在开始日期当天或之后，且不晚于今天。'
+      : '结束日期须在开始日期当天或之后，且不晚于今天。';
+    return;
+  }
+  dialog.close();
+  apply(range,start,end);
 }
 function validDate(value){return /^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(dayDate(value).getTime())&&addDays(value,0)===value;}
 function applyRange(value,start,end,{preserveDaySelection=false}={}){
@@ -887,7 +925,7 @@ async function toggle(){
 async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify('导出范围须为 1–366 天，结束日期不能晚于今天。',true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await fetch(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('服务未能生成导出文件');const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('CSV 已生成并开始下载');}catch(exc){notify('导出失败：'+exc.message,true);}finally{control.disabled=false;}}
 document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind,changed=model[kind+'Filter']!==el.dataset.value;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else if(changed)void loadEvents(true);}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='activity-metric'){model.activityMetric=el.dataset.value;activityIndex=null;$$('[data-action="activity-metric"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintActivity();void loadData();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='quotes'){prefs.quotes=!prefs.quotes;el.setAttribute('aria-checked',String(prefs.quotes));storePrefs();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='reload-events'){void loadEvents();}});
 document.addEventListener('input',event=>{const input=event.target;if(input.id==='record-search'||input.id==='event-search'){const kind=input.id.split('-')[0];model[kind+'Query']=input.value;if(kind==='record')paintRecordTable();else paintEvents();return;}if(input.matches('[data-sync]')){$('#'+input.dataset.sync).value=input.value;}else if(['idle_minutes','daily_goal_minutes'].includes(input.id)){$(`[data-sync="${input.id}"]`).value=input.value;}if(input.closest('#settings-form')){input.closest('#settings-form').dataset.dirty='true';$('#settings-feedback').textContent='有未保存的更改';$('#settings-feedback').classList.remove('error');}});
-document.addEventListener('submit',async event=>{event.preventDefault();if(event.target.id==='range-form'){const {range,start,end}=rangeDraft;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){$('#range-error').textContent='范围须为 1–366 天，结束日期须在开始日期当天或之后，且不晚于今天。';return;}dialog.close();applyRange(range,start,end);}else if(event.target.id==='settings-form'){const idle=Number($('#idle_minutes').value),goal=Number($('#daily_goal_minutes').value);const feedback=$('#settings-feedback');if(!Number.isInteger(idle)||idle<1||idle>60||!Number.isInteger(goal)||goal<15||goal>1440){feedback.textContent='离开阈值须为 1–60，目标为 15–1440 分钟。';notify('请检查设置数值。',true);return;}const save=$('#save-settings');save.disabled=true;try{const settings=await request('/api/settings',{method:'POST',body:JSON.stringify({idle_minutes:idle,daily_goal_minutes:goal})});if(model.status)model.status.settings=settings;feedback.textContent='设置已保存';delete event.target.dataset.dirty;event.target.dataset.initialized='true';notify('设置已保存，将用于后续记录');}catch(exc){feedback.textContent='保存失败，输入已保留。';notify(exc.message,true);}finally{save.disabled=false;}}});
+document.addEventListener('submit',async event=>{event.preventDefault();if(event.target.id==='range-form'){submitRange();}else if(event.target.id==='settings-form'){const idle=Number($('#idle_minutes').value),goal=Number($('#daily_goal_minutes').value);const feedback=$('#settings-feedback');if(!Number.isInteger(idle)||idle<1||idle>60||!Number.isInteger(goal)||goal<15||goal>1440){feedback.textContent='离开阈值须为 1–60，目标为 15–1440 分钟。';notify('请检查设置数值。',true);return;}const save=$('#save-settings');save.disabled=true;try{const settings=await request('/api/settings',{method:'POST',body:JSON.stringify({idle_minutes:idle,daily_goal_minutes:goal})});if(model.status)model.status.settings=settings;feedback.textContent='设置已保存';delete event.target.dataset.dirty;event.target.dataset.initialized='true';notify('设置已保存，将用于后续记录');}catch(exc){feedback.textContent='保存失败，输入已保留。';notify(exc.message,true);}finally{save.disabled=false;}}});
 let tipTarget=null;
 function showTip(target){
   const text=target?.dataset.tip,title=target?.dataset.chartTitle;if(!text&&!title)return;
