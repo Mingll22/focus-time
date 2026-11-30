@@ -39,6 +39,7 @@ try {
         $env:FOCUS_TIME_DRAFT_SOURCE
         (Join-Path $sourceDirectory 'windows_selection.cs')
         (Join-Path $sourceDirectory 'windows_capture_toolbar.cs')
+        (Join-Path $sourceDirectory 'windows_clipboard_confirmation.cs')
     )
     Add-Type -LiteralPath $sources -ReferencedAssemblies @(
         'System.dll', 'System.Core.dll', 'System.Drawing.dll',

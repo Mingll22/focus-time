@@ -70,8 +70,6 @@ namespace FocusTimeDraft
             new Dictionary<float, CaptureToolbar.IconButton>();
         private readonly CaptureToolbar.IconButton undoButton;
         private readonly CaptureToolbar.IconButton noteButton;
-        private readonly CaptureToolbar.IconButton pinButton;
-        private readonly CaptureToolbar.IconButton confirmButton;
         private readonly CapturePanel notePanel;
         private readonly TextBox noteInput;
         private readonly Font noteFont = new Font("Microsoft YaHei UI", 10);
@@ -149,10 +147,10 @@ namespace FocusTimeDraft
             undoButton = toolbar.AddButton(CaptureIcon.Undo, "撤销", Undo);
             undoButton.Enabled = false;
             noteButton = toolbar.AddButton(CaptureIcon.Note, "截图备注", ToggleNote);
-            pinButton = toolbar.AddButton(CaptureIcon.Pin, "置顶截图", () => CompleteCapture(pin: true));
+            toolbar.AddButton(CaptureIcon.Pin, "置顶截图", () => CompleteCapture(pin: true));
             toolbar.AddSeparator();
-            toolbar.AddButton(CaptureIcon.Cancel, "取消", () => DialogResult = DialogResult.Cancel);
-            confirmButton = toolbar.AddButton(CaptureIcon.Confirm, "完成", () => CompleteCapture(pin: false));
+            toolbar.AddButton(CaptureIcon.Cancel, "取消（Esc）", CancelCapture);
+            toolbar.AddButton(CaptureIcon.Confirm, "完成（Enter）", () => CompleteCapture(pin: false));
             Controls.Add(toolbar);
 
             annotationPanel = new CaptureToolbar(PaintBackdrop, "标注颜色和笔画粗细", 34);
@@ -314,7 +312,7 @@ namespace FocusTimeDraft
             base.OnMouseDown(args);
             if (args.Button != MouseButtons.Left)
                 return;
-            FinishText(true);
+            FinishText();
             ActiveControl = null;
             start = args.Location;
             gestureOrigin = Selection;
@@ -727,7 +725,7 @@ namespace FocusTimeDraft
 
         private void SelectTool(Tool next)
         {
-            FinishText(true);
+            FinishText();
             toolButtons[tool].SetActive(false);
             tool = tool == next && openPanel == ToolbarPanel.Annotation ? Tool.Selection : next;
             toolButtons[tool].SetActive(true);
@@ -739,7 +737,7 @@ namespace FocusTimeDraft
 
         private void SelectColor(Color color)
         {
-            FinishText(true);
+            FinishText();
             swatches[inkColor].SetActive(false);
             inkColor = color;
             swatches[inkColor].SetActive(true);
@@ -747,7 +745,7 @@ namespace FocusTimeDraft
 
         private void SelectWidth(float width)
         {
-            FinishText(true);
+            FinishText();
             widthButtons[inkWidth].SetActive(false);
             inkWidth = width;
             widthButtons[inkWidth].SetActive(true);
@@ -755,7 +753,7 @@ namespace FocusTimeDraft
 
         private void ToggleNote()
         {
-            FinishText(true);
+            FinishText();
             SetToolbarPanel(openPanel == ToolbarPanel.Note ? ToolbarPanel.None : ToolbarPanel.Note);
             if (openPanel == ToolbarPanel.Note)
                 noteInput.Focus();
@@ -786,14 +784,14 @@ namespace FocusTimeDraft
             input.Focus();
         }
 
-        private void FinishText(bool keep)
+        private void FinishText()
         {
             if (textInput == null)
                 return;
             TextBox input = textInput;
             textInput = null;
             string value = input.Text.Trim();
-            if (keep && value.Length != 0)
+            if (value.Length != 0)
             {
                 AddAnnotation(new Annotation(value, inkColor, textBounds));
                 Invalidate(textBounds);
@@ -820,7 +818,7 @@ namespace FocusTimeDraft
         {
             if (gesture != Gesture.None)
                 return;
-            FinishText(true);
+            FinishText();
             if (undoActions.Count == 0)
                 return;
             undoActions.Pop()();
@@ -830,26 +828,21 @@ namespace FocusTimeDraft
 
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
         {
-            if (keyData == Keys.Enter)
+            if (keyData == Keys.Enter && !noteInput.Focused)
             {
+                // Holding Enter after placing text must not also finish the screenshot.
+                const long PreviousKeyState = 1L << 30;
+                if ((message.LParam.ToInt64() & PreviousKeyState) != 0)
+                    return true;
                 if (textInput != null && textInput.Focused)
-                {
-                    FinishText(true);
-                    return true;
-                }
-                if (pinButton.Focused)
-                    pinButton.PerformClick();
-                else if (confirmButton.Focused)
-                    confirmButton.PerformClick();
-                if (!noteInput.Focused)
-                    return true;
+                    FinishText();
+                else
+                    CompleteCapture(pin: false);
+                return true;
             }
             if (keyData == Keys.Escape)
             {
-                if (textInput != null)
-                    FinishText(false);
-                else
-                    DialogResult = DialogResult.Cancel;
+                CancelCapture();
                 return true;
             }
             if (keyData == (Keys.Control | Keys.Z) && textInput == null && !noteInput.Focused)
@@ -860,11 +853,16 @@ namespace FocusTimeDraft
             return base.ProcessCmdKey(ref message, keyData);
         }
 
+        private void CancelCapture()
+        {
+            DialogResult = DialogResult.Cancel;
+        }
+
         private void CompleteCapture(bool pin)
         {
             if (!selected || gesture != Gesture.None)
                 return;
-            FinishText(true);
+            FinishText();
             Pin = pin;
             DialogResult = DialogResult.OK;
         }
