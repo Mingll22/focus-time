@@ -324,13 +324,14 @@ function screenshotLayout(){return `
         <div class="screenshot-actions">
           ${screenshotButton('copy-batch','复制所选','copy','disabled hidden')}
           ${screenshotButton('export','导出所选','download','disabled hidden')}
-          <details id="screenshot-search-menu" class="filter-menu screenshot-list-menu">
-            <summary id="screenshot-search-toggle" class="icon-button" aria-label="搜索备注" ${tip('搜索备注')}>${icon('search')}</summary>
-            <div class="filter-options screenshot-search-options">
-              <label class="search-field">${icon('search')}<input id="screenshot-search" type="search" aria-label="搜索备注" placeholder="搜索备注" maxlength="2000"></label>
-              ${screenshotButton('search-clear','清除搜索','close','disabled')}
+          <div id="screenshot-search-slot" class="screenshot-search-slot">
+            <div class="screenshot-search-control">
+              <label id="screenshot-search-field" class="search-field" hidden>
+                <input id="screenshot-search" type="text" role="searchbox" inputmode="search" aria-label="搜索备注" placeholder="搜索备注" maxlength="2000">
+              </label>
+              ${screenshotButton('search-toggle','搜索备注','search','aria-expanded="false" aria-controls="screenshot-search-field"')}
             </div>
-          </details>
+          </div>
           <details id="screenshot-filter-menu" class="filter-menu screenshot-list-menu">
             <summary id="screenshot-filter-toggle" class="icon-button" aria-label="筛选" ${tip('筛选')}>${icon('filter')}</summary>
             <div class="filter-options screenshot-filter-options">
