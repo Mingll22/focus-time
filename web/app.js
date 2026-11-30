@@ -168,12 +168,14 @@ function settingsLayout(){
         <form id="hotkey-form">
           <div class="setting-row">
             <div>
-              <h3><label for="screenshot-hotkey">截图快捷键</label></h3>
+              <h3 id="hotkey-title">截图快捷键</h3>
               <p id="hotkey-current" class="section-description">正在读取快捷键…</p>
             </div>
             <div>
-              <input id="screenshot-hotkey" class="hotkey-input" maxlength="48" placeholder="Ctrl+Alt+S"
-                aria-describedby="hotkey-current hotkey-feedback" spellcheck="false" autocomplete="off" required disabled>
+              <button type="button" class="button outline hotkey-input hotkey-capture" id="screenshot-hotkey"
+                aria-labelledby="hotkey-capture-label hotkey-title" aria-describedby="hotkey-current hotkey-feedback" disabled>
+                ${icon('keyboard')}<span id="hotkey-capture-label">录入组合键</span>
+              </button>
             </div>
           </div>
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
