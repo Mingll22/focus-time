@@ -42,11 +42,24 @@ assert.match(narrowChart,/class="bar-chart" width="274"/);
 assert.deepEqual(barLabels(context.barChart(groups,'periods',wideChart)),['0.3h','0.8h','1.4h','2.0h']);
 const hourlyBars=Array.from({length:24},(_,i)=>({active_seconds:i*3600}));
 assert.deepEqual(barLabels(context.barChart(hourlyBars,'hourly',wideChart)),hourlyBars.map((_,i)=>`${i}.0h`));
-console.log('Bar label checks passed: all daily, period and hourly bars keep one decimal at any width, with precise tooltips.');
+const narrowHourly=context.barChart(hourlyBars,'hourly',{clientWidth:254,clientHeight:205});
+assert.match(narrowHourly,/class="bar-chart" width="214" height="205"/);
+assert.equal([...narrowHourly.matchAll(/class="chart-bar"/g)].length,24);
+assert.match(narrowHourly,/data-chart-title="23:00–24:00" data-chart-value="82800秒"/);
+assert.deepEqual(barLabels(narrowHourly),[]);
+console.log('Bar checks passed: hour bars fit the narrow plot with all 24 precise readings.');
 
 vm.runInContext(`const dayDate=value=>new Date(value+'T00:00:00+08:00');\n`+
   source.slice(source.indexOf('function dailyActivity('),source.indexOf('function activitySeries('))+
+  source.slice(source.indexOf('function dailyActivityLabelIndices('),source.indexOf('function paintActivity('))+
   source.slice(source.indexOf('function halfYearRange('),source.indexOf('function paintHeatmap(')),context);
+assert.deepEqual(Array.from(context.dailyActivityLabelIndices(7,266,38)),[0,1,2,3,4,5,6]);
+for(const [count,width] of [[7,180],[30,275],[31,1107],[366,1107]]){
+  const indices=Array.from(context.dailyActivityLabelIndices(count,width,38));
+  assert.equal(indices[0],0);
+  assert.equal(indices.at(-1),count-1);
+  assert(indices.slice(1).every((index,i)=>(index-indices[i])*width/(count-1)>=38));
+}
 assert.equal(context.dailyActivity(null),null);
 const daily=context.dailyActivity({total_seconds:7200,days:[
   {date:'2026-10-21',active_seconds:0},

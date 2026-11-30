@@ -270,7 +270,7 @@ function paintSettingsSection(main){
 function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
   <section class="panel analysis-summary" aria-label="统计摘要与半年热力图"><div id="statistics"></div><div class="stale-note" id="statistics-note"></div>${heatmapSummary()}</section>
   <section class="panel activity-panel">${panelHead('活动趋势',`<div class="activity-controls"><div class="segmented" aria-label="活动趋势指标">${[['duration','专注时长'],['count','活动次数']].map(([v,t])=>`<button data-action="activity-metric" data-value="${v}" aria-pressed="${model.activityMetric===v}">${t}</button>`).join('')}</div><span class="activity-granularity" id="activity-granularity"></span></div>`)}<div id="activity-chart"></div><p class="stale-note" id="activity-note"></p></section>
-  <div class="analysis-charts workspace-fill"><section class="panel">${panelHead('<span id="daily-chart-title">每日专注时长</span>')}<div class="chart" id="daily-chart"></div></section><section class="panel">${panelHead('一天中的专注分布','', '所选范围累计')}<div class="hour-chart" id="hour-chart"></div></section></div>`;}
+  <section class="panel workspace-fill">${panelHead('一天中的专注分布','', '所选范围累计')}<div class="hour-chart" id="hour-chart"></div></section>`;}
 function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
   <section class="panel behavior-summary workspace-fill">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
@@ -607,28 +607,32 @@ function dayPeriods(report){
 }
 function barChart(days,mode,holder){
   if(!days)return emptyState(model.reportError?'图表未能加载':'正在读取数据',model.reportError?'请重试连接或稍后刷新。':'稍后将显示统计结果','chart');
-  const axisWidth=40,right=8,top=26,bottom=mode==='hourly'?35:45;
+  const hourly=mode==='hourly';
+  const axisWidth=40,right=8,top=26,bottom=hourly?35:45;
   const availableWidth=holder.clientWidth-axisWidth;
-  const width=Math.max(availableWidth,days.length*38+right);
+  const width=hourly?availableWidth:Math.max(availableWidth,days.length*38+right);
   const height=holder.clientHeight-(width>availableWidth?12:0);
   const seconds=days.map(d=>d.active_seconds),maxHours=Math.max(3,Math.ceil(Math.max(...seconds)/3600/3)*3);
   const plotH=height-top-bottom,plotW=width-right,step=plotW/days.length;
+  const tickInterval=hourly?([1,2,3,4,6,8,12].find(hours=>hours*step>=40)??24):1;
+  const showValues=tickInterval===1;
   const ticks=[0,1,2,3].map(i=>({y:top+plotH*(1-i/3),label:`${maxHours*i/3}h`}));
   const grid=ticks.map(({y})=>`<line class="chart-grid" x1="0" x2="${plotW}" y1="${y}" y2="${y}"/>`).join('');
   const axis=ticks.map(({y,label})=>`<text class="chart-label" x="${axisWidth-9}" y="${y+4}" text-anchor="end">${label}</text>`).join('');
   const bars=days.map((d,i)=>{
     const x=i*step,barHeight=d.active_seconds/(maxHours*3600)*plotH;
     const center=x+step/2,barTop=top+plotH-barHeight;
-    const label=mode==='periods'?d.label:mode==='hourly'?`${String(i).padStart(2,'0')}:00`:`${Number(d.date.slice(5,7))}/${Number(d.date.slice(8))}`;
-    const title=mode==='periods'?`${d.label} · ${d.range}`:mode==='hourly'?`${String(i).padStart(2,'0')}:00–${String(i+1).padStart(2,'0')}:00`:dateLabel(d.date)+' '+weekday(d.date);
+    const label=mode==='periods'?d.label:hourly?`${String(i).padStart(2,'0')}:00`:`${Number(d.date.slice(5,7))}/${Number(d.date.slice(8))}`;
+    const title=mode==='periods'?`${d.label} · ${d.range}`:hourly?`${label}–${String(i+1).padStart(2,'0')}:00`:dateLabel(d.date)+' '+weekday(d.date);
     const sublabel=mode==='periods'?`${i*6}–${(i+1)*6}时`:mode==='daily'&&days.length<=7?weekday(d.date):'';
     const value=`${(d.active_seconds/3600).toFixed(1)}h`;
     const detail=escapeHTML(fmt(d.active_seconds));
+    const alignFirst=hourly&&i===0&&center<16;
     return `<g class="chart-group" role="button" tabindex="0" ${mode==='daily'?`data-action="select-day" data-day="${d.date}"`:''} data-focus="bar-${mode}-${i}" data-chart-title="${escapeHTML(title)}" data-chart-value="${detail}" aria-label="${escapeHTML(title)}，专注 ${detail}">
       <rect class="chart-hit" x="${x}" y="0" width="${step}" height="${height}" rx="6"/>
       <rect class="chart-bar" x="${x+step*.24}" y="${barTop}" width="${step*.52}" height="${barHeight}" rx="${Math.min(5,step*.1)}"/>
-      <text class="chart-value-label" x="${center}" y="${barTop-7}" text-anchor="middle" aria-hidden="true">${value}</text>
-      <text class="chart-label" x="${center}" y="${height-21}" text-anchor="middle">${label}</text>
+      ${showValues?`<text class="chart-value-label" x="${center}" y="${barTop-7}" text-anchor="middle" aria-hidden="true">${value}</text>`:''}
+      ${i%tickInterval===0?`<text class="chart-label" x="${alignFirst?0:center}" y="${height-21}" text-anchor="${alignFirst?'start':'middle'}">${label}</text>`:''}
       ${sublabel?`<text class="chart-label chart-period-time" x="${center}" y="${height-4}" text-anchor="middle">${sublabel}</text>`:''}
     </g>`;
   }).join('');
@@ -647,9 +651,10 @@ function paintBarChart(holder,days,mode){
 }
 function paintCharts(){
   const daily=$('#daily-chart'),hour=$('#hour-chart');
-  if(daily){const periods=model.view==='overview'&&model.range==='1'||model.view==='analysis'&&model.start===model.end;
-    if(model.view==='analysis')$('#daily-chart-title').textContent=periods?'当天的节奏':'每日专注时长';
-    paintBarChart(daily,periods?dayPeriods(model.view==='overview'?model.dayReport:model.summary):model.summary?.days,periods?'periods':'daily');}
+  if(daily){
+    const periods=model.range==='1';
+    paintBarChart(daily,periods?dayPeriods(model.dayReport):model.summary?.days,periods?'periods':'daily');
+  }
   if(hour)paintBarChart(hour,model.summary?.hours.map(active_seconds=>({active_seconds})),'hourly');
 }
 // Tick positions belong to the clock, independent of sample count or the current minute.
@@ -717,7 +722,13 @@ function selectActivity(index){
   const halfWidth=label.getComputedTextLength()/2;
   label.setAttribute('text-anchor',pos.x<halfWidth?'start':pos.x+halfWidth>activityGeometry.width?'end':'middle');
   label.setAttribute('x',pos.x);
-  label.setAttribute('y',pos.y-12);
+  label.setAttribute('y',isDuration&&!hourly?14:pos.y-12);
+}
+function dailyActivityLabelIndices(count,width,minSpacing){
+  if(count<2)return count?[0]:[];
+  const stride=Math.ceil((count-1)*minSpacing/width);
+  const intervals=Math.max(1,Math.floor((count-1)/stride));
+  return Array.from({length:intervals+1},(_,i)=>Math.round(i*(count-1)/intervals));
 }
 function paintActivity(){
   const holder=$('#activity-chart');if(!holder)return;
@@ -728,16 +739,34 @@ function paintActivity(){
   $('#activity-granularity').textContent=isDuration?(hourly?'每小时 · 分钟':'每天 · 小时'):data?`每 ${bucketLabel(data.bucket_seconds)}一组`:'自动分组';
   if(!data){markup('#activity-chart',emptyState(error?'活动曲线未能加载':'正在读取活动数据',error?'请使用顶部重试，或稍后刷新。':'按所选日期范围汇总。','chart'));return;}
   if(!data.points.length){markup('#activity-chart',emptyState('尚无活动记录','记录到活动后，曲线将自动更新。','chart'));return;}
-  const w=Math.max(230,holder.clientWidth),h=230,left=42,right=w-12,top=28,bottom=198;
+  const daily=isDuration&&!hourly;
+  const w=Math.max(230,holder.clientWidth),h=230,left=42,right=w-(daily?26:12),top=daily?43:28,bottom=198;
   const peak=Math.max(...data.points.map(p=>p.value)),step=hourly?15:isDuration?([.25,.5,1,2,2.5,3,6].find(n=>n>=peak/4)||Math.ceil(peak/4)):Math.max(1,Math.ceil(peak/4)),max=step*4;
   const points=data.points.map((p,i)=>({x:data.points.length===1?(left+right)/2:left+(right-left)*i/(data.points.length-1),y:bottom-p.value/max*(bottom-top)}));
   activityGeometry={points,left,right,width:w,data};
   const grid=Array.from({length:5},(_,i)=>{const y=bottom-(bottom-top)*i/4;return `<line class="chart-grid" x1="${left}" x2="${right}" y1="${y}" y2="${y}"/><text class="chart-label" x="${left-9}" y="${y+4}" text-anchor="end">${formatCount(step*i)}</text>`;}).join('');
   const begin=data.points[0].start,end=data.points.at(-1).start;
-  const tickPoints=isDuration?data.points.map((p,i)=>({x:points[i].x,label:hourly?activityTime(p.start):dateLabel(p.date)})).filter((p,i)=>i===data.points.length-1||i%Math.max(1,Math.ceil((data.points.length-1)/(w<500?2:5)))===0):activityTicks(begin,end,w).map(at=>({x:points.length===1?points[0].x:left+(right-left)*(at-begin)/Math.max(1,end-begin),label:activityTime(at,data.start!==data.end)}));
-  const ticks=tickPoints.filter((p,i,a)=>i===a.length-1||a[i+1].x-p.x>60).map(p=>`<text class="chart-label" x="${p.x}" y="222" text-anchor="${p.x-left<35?'start':right-p.x<35?'end':'middle'}">${p.label}</text>`).join('');
+  const dailyIndices=daily?dailyActivityLabelIndices(points.length,right-left,38):[];
+  let tickPoints;
+  if(daily){
+    tickPoints=dailyIndices.map(i=>{
+      const [,month,day]=data.points[i].date.split('-');
+      return {x:points[i].x,label:`${Number(month)}/${Number(day)}`};
+    });
+  }else if(hourly){
+    const interval=Math.max(1,Math.ceil((points.length-1)/(w<500?2:5)));
+    tickPoints=data.points.map((p,i)=>({x:points[i].x,label:activityTime(p.start)}))
+      .filter((p,i)=>i===points.length-1||i%interval===0);
+  }else{
+    tickPoints=activityTicks(begin,end,w).map(at=>({
+      x:points.length===1?points[0].x:left+(right-left)*(at-begin)/Math.max(1,end-begin),
+      label:activityTime(at,data.start!==data.end),
+    }));
+  }
+  const ticks=tickPoints.filter((p,i,a)=>daily||i===a.length-1||a[i+1].x-p.x>60).map(p=>`<text class="chart-label" x="${p.x}" y="222" text-anchor="${daily?'middle':p.x-left<35?'start':right-p.x<35?'end':'middle'}">${p.label}</text>`).join('');
+  const values=dailyIndices.map(i=>`<text class="chart-value-label" x="${points[i].x}" y="${points[i].y-9}" text-anchor="middle" aria-hidden="true">${data.points[i].value.toFixed(1)}</text>`).join('');
   const path=smoothActivityPath(points),first=points[0],last=points.at(-1);
-  markup('#activity-chart',`<svg id="activity-plot" class="activity-plot" viewBox="0 0 ${w} ${h}" role="slider" tabindex="0" data-focus="activity-plot" aria-label="${isDuration?(hourly?'每小时时长':'每日时长'):'活动次数'}曲线，左右方向键查看相邻${isDuration?period:'分组'}" aria-valuemin="0" aria-valuemax="${points.length-1}" aria-valuenow="0">${grid}<path class="activity-area" d="${path} L ${last.x} ${bottom} L ${first.x} ${bottom} Z"/><path class="activity-line" d="${path}"/>${isDuration?points.map(p=>`<circle class="activity-marker" cx="${p.x}" cy="${p.y}" r="2.5"/>`).join(''):''}${ticks}<line id="activity-crosshair" class="activity-crosshair" y1="${top}" y2="${bottom}"/><circle id="activity-marker" class="activity-marker" r="4"/><text class="activity-value-label" id="activity-selection" aria-hidden="true"></text></svg>`);
+  markup('#activity-chart',`<svg id="activity-plot" class="activity-plot" viewBox="0 0 ${w} ${h}" role="slider" tabindex="0" data-focus="activity-plot" aria-label="${isDuration?(hourly?'每小时时长':'每日时长'):'活动次数'}曲线，左右方向键查看相邻${isDuration?period:'分组'}" aria-valuemin="0" aria-valuemax="${points.length-1}" aria-valuenow="0">${grid}<path class="activity-area" d="${path} L ${last.x} ${bottom} L ${first.x} ${bottom} Z"/><path class="activity-line" d="${path}"/>${isDuration?points.map(p=>`<circle class="activity-marker" cx="${p.x}" cy="${p.y}" r="2.5"/>`).join(''):''}${ticks}<line id="activity-crosshair" class="activity-crosshair" y1="${top}" y2="${bottom}"/><circle id="activity-marker" class="activity-marker" r="4"/>${values}<text class="activity-value-label" id="activity-selection" aria-hidden="true"></text></svg>`);
   selectActivity(activityIndex??data.points.findIndex(p=>p.value===peak));
 }
 function pointActivity(event){

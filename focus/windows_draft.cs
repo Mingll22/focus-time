@@ -209,7 +209,7 @@ namespace FocusTimeDraft
                 {
                     try
                     {
-                        NativeClipboard.Copy(Handle, new[] { new DraftBlock { Image = command.Image } });
+                        NativeClipboard.Copy(Handle, command.Blocks);
                     }
                     catch (Exception failure)
                     {
@@ -360,7 +360,6 @@ namespace FocusTimeDraft
         public uint Modifiers { get; set; }
         public uint VirtualKey { get; set; }
         public DraftBlock[] Blocks { get; set; }
-        public DraftImage Image { get; set; }
         public string Error { get; set; }
     }
 

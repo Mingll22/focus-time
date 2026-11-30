@@ -204,11 +204,13 @@ class WindowsDrafts:
             self._send({"Kind": "finish_capture", "Error": f"截图保存失败。{reason}"})
             return
         try:
-            image = self._native_image(image)
+            blocks = [{"Image": self._native_image(image)}]
         except RuntimeError as exc:
             self._send({"Kind": "finish_capture", "Error": f"截图已保存，复制失败。{exc}"})
             return
-        self._send({"Kind": "finish_capture", "Image": image})
+        if image["note"].strip():
+            blocks.append({"Text": image["note"]})
+        self._send({"Kind": "finish_capture", "Blocks": blocks})
 
     def _receive(self):
         process = self._process
