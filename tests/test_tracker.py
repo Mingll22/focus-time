@@ -169,12 +169,37 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(report["active_day_average_seconds"], 4)
         self.assertEqual(report["average_seconds"], 4)
         self.assertEqual(report["longest_seconds"], 8)
+        self.assertEqual(report["hour_average_seconds"][0], 4)
+        self.assertEqual(report["hour_average_seconds"][23], 4)
+
+    def test_hourly_average_uses_dates_with_focus_in_each_hour(self):
+        begin = midnight(date(2026, 9, 15))
+        intervals = [
+            (0, 9, 0, 10, "active"),
+            (0, 9, 20, 10, "active"),
+            (0, 10, 15, 30, "active"),
+            (1, 9, 0, 40, "active"),
+            (1, 10, 0, 30, "away"),
+            (2, 10, 0, 60, "active"),
+        ]
+        with self.tracker.db:
+            for day, hour, minute, duration, kind in intervals:
+                start = begin + day * 86400 + hour * 3600 + minute * 60
+                self.tracker.db.execute("INSERT INTO intervals(start,end,kind) VALUES (?,?,?)",
+                                        (start, start + duration * 60, kind))
+        report = self.tracker.report("2026-09-15", "2026-09-18")
+        self.assertEqual(report["active_days"], 3)
+        self.assertEqual(report["hours"][9:11], [3600, 5400])
+        self.assertEqual(report["hour_average_seconds"], [0]*9 + [1800, 2700] + [0]*13)
+        single = self.tracker.report("2026-09-15", "2026-09-15")
+        self.assertEqual(single["hour_average_seconds"], single["hours"])
 
     def test_average_is_zero_when_no_days_have_focus_time(self):
         report = self.tracker.report("2026-09-15", "2026-09-17")
         self.assertEqual(report["active_days"], 0)
         self.assertEqual(report["average_seconds"], 0)
         self.assertEqual(report["active_day_average_seconds"], 0)
+        self.assertEqual(report["hour_average_seconds"], [0]*24)
 
     def test_error_does_not_count_as_active(self):
         self.tick(0, error="probe unavailable")

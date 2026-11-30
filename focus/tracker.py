@@ -268,13 +268,15 @@ class Tracker:
                                     "sessions": 0, "longest_seconds": 0}
             day += timedelta(days=1)
         hours = [0] * 24
+        hour_dates = [set() for _ in hours]
         for row in rows:
             pos, end_at = max(row["start"], midnight(first)), min(row["end"], midnight(last + timedelta(days=1)))
             while pos < end_at:
                 moment = datetime.fromtimestamp(pos, TZ)
-                stop = min(end_at, midnight(moment.date() + timedelta(days=1)))
+                day = moment.date()
+                stop = min(end_at, midnight(day + timedelta(days=1)))
                 duration = stop - pos
-                entry = days[moment.date().isoformat()]
+                entry = days[day.isoformat()]
                 if row["kind"] not in ("offline", "unknown"):
                     entry["observed_seconds"] += duration
                 if row["kind"] == "active":
@@ -286,6 +288,7 @@ class Tracker:
                         current = datetime.fromtimestamp(hour_pos, TZ)
                         hour_end = min(stop, (current.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)).timestamp())
                         hours[current.hour] += hour_end - hour_pos
+                        hour_dates[current.hour].add(day)
                         hour_pos = hour_end
                 pos = stop
         active_days = sum(d["active_seconds"] > 0 for d in days.values())
@@ -297,7 +300,9 @@ class Tracker:
                 "average_seconds": average, "active_day_average_seconds": average,
                 "active_days": active_days, "longest_seconds": round(longest),
                 "days": [{k: round(v) if isinstance(v, float) else v for k, v in d.items()} for d in days.values()],
-                "hours": [round(x) for x in hours]}
+                "hours": [round(x) for x in hours],
+                "hour_average_seconds": [round(seconds / len(dates)) if dates else 0
+                                         for seconds, dates in zip(hours, hour_dates)]}
 
     def day(self, value, now):
         day = date.fromisoformat(value)

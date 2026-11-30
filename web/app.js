@@ -700,8 +700,8 @@ function durationActivity(report,now=Date.now()/1000){
 }
 const hourLabel=hour=>`${String(hour).padStart(2,'0')}:00`;
 function hourDistribution(report){
-  return report&&{granularity:'clock',unit:'h',points:report.hours.map((seconds,hour)=>({
-    label:hourLabel(hour),title:`${hourLabel(hour)}–${hourLabel(hour+1)}`,value:seconds/3600,seconds,
+  return report&&{granularity:'clock',unit:'分',points:report.hour_average_seconds.map((seconds,hour)=>({
+    label:hourLabel(hour),title:`${hourLabel(hour)}–${hourLabel(hour+1)}`,value:seconds/60,seconds,
   }))};
 }
 function dailyActivityLabelIndices(count,width,minSpacing){
@@ -714,16 +714,14 @@ function durationPlot(data,style,w,h,key){
   const {points:series,granularity,unit}=data;
   const left=40,right=w-8,top=38,bottom=h-30;
   const peak=Math.max(...series.map(p=>p.value));
-  const divisions=granularity==='clock'?3:4;
-  const axisStep=granularity==='hour'?15:granularity==='clock'?Math.max(1,Math.ceil(peak/3))
-    :([.25,.5,1,2,2.5,3,6].find(n=>n>=peak/4)||Math.ceil(peak/4));
+  const daily=granularity==='day',divisions=4;
+  const axisStep=daily?([.25,.5,1,2,2.5,3,6].find(n=>n>=peak/divisions)||Math.ceil(peak/divisions)):15;
   const spacing=(right-left)/series.length;
   const points=series.map((p,i)=>({x:left+spacing*(i+.5),y:bottom-p.value/(axisStep*divisions)*(bottom-top)}));
   const grid=Array.from({length:divisions+1},(_,i)=>{
     const y=bottom-(bottom-top)*i/divisions;
     return `<line class="chart-grid" x1="${left}" x2="${right}" y1="${y}" y2="${y}"/><text class="chart-label" x="${left-8}" y="${y+4}" text-anchor="end">${formatCount(axisStep*i)}${unit}</text>`;
   }).join('');
-  const daily=granularity==='day';
   const minTimeSpacing=granularity==='hour'&&prefs.hour12?64:40;
   const tickInterval=[1,2,3,4,6,8,12].find(n=>n*spacing>=minTimeSpacing)??24;
   const indices=daily?dailyActivityLabelIndices(points.length,(points.length-1)*spacing,38)

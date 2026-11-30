@@ -56,16 +56,22 @@ assert.deepEqual(dailyBar.points,dailyLine.points);
 assert.match(dailyLine.html,/class="activity-line"/);
 assert.deepEqual(barLabels(dailyLine.html),['0.0','0.5','1.5']);
 assert.equal([...dailyBar.html.matchAll(/class="chart-bar"/g)].length,3);
-const hourlyData=context.hourDistribution({hours:Array.from({length:24},(_,i)=>i*3600)});
+const hourlyData=context.hourDistribution({
+  hours:Array.from({length:24},(_,i)=>i*3600),
+  hour_average_seconds:Array.from({length:24},(_,i)=>i*60),
+});
 assert.equal(hourlyData.points[23].title,'23:00–24:00');
-assert.equal(hourlyData.points[23].seconds,82800);
+assert.equal(hourlyData.points[23].seconds,1380);
+assert.equal(hourlyData.points[23].value,23);
 const narrowHourly=context.durationPlot(hourlyData,'bar',254,205,'hours');
 const narrowLine=context.durationPlot(hourlyData,'line',254,205,'hours');
 assert.match(narrowHourly.html,/viewBox="0 0 254 205"/);
 assert.equal([...narrowHourly.html.matchAll(/class="chart-bar"/g)].length,24);
 assert.deepEqual(narrowHourly.points,narrowLine.points);
 assert.deepEqual(barLabels(narrowHourly.html),[]);
-assert.equal(barLabels(context.durationPlot(hourlyData,'bar',1024,205,'hours').html).length,24);
+const wideHourly=context.durationPlot(hourlyData,'bar',1024,205,'hours').html;
+assert.deepEqual(barLabels(wideHourly),Array.from({length:24},(_,i)=>`${i}.0分`));
+assert.match(wideHourly,/>60分<\/text>/);
 for(const [year,half,days] of [[2024,1,182],[2025,1,181],[2026,2,184]]){
   const {first,last}=context.halfYearRange(year,half);
   assert.equal((Date.parse(last)-Date.parse(first))/86400000+1,days);
