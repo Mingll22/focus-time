@@ -70,6 +70,11 @@ namespace FocusTimeDraft
         private IconButton helpTarget;
         private int nextX = PaddingX;
 
+        internal static void DrawCheck(Graphics graphics, Pen pen)
+        {
+            graphics.DrawLines(pen, new[] { new Point(2, 8), new Point(6, 12), new Point(14, 4) });
+        }
+
         internal static void DrawPin(Graphics graphics, Pen pen)
         {
             GraphicsState state = graphics.Save();
@@ -332,7 +337,7 @@ namespace FocusTimeDraft
                         graphics.DrawLine(pen, 13.5f, 2.5f, 2.5f, 13.5f);
                         break;
                     case CaptureIcon.Confirm:
-                        graphics.DrawLines(pen, new[] { new Point(2, 8), new Point(6, 12), new Point(14, 4) });
+                        DrawCheck(graphics, pen);
                         break;
                 }
             }

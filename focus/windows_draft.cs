@@ -28,6 +28,8 @@ namespace FocusTimeDraft
         private string activeHotkey;
         private bool capturePending;
         private SelectionOverlay overlay;
+        private Screen confirmationScreen;
+        private ClipboardConfirmation clipboardConfirmation;
         private readonly List<PinnedScreenshot> pinned = new List<PinnedScreenshot>();
 
         private DesktopHost(string hotkeyPath)
@@ -53,6 +55,8 @@ namespace FocusTimeDraft
             {
                 host.Start(registerHotkey, hotkey, modifiers, virtualKey);
                 Application.Run();
+                if (host.clipboardConfirmation != null)
+                    host.clipboardConfirmation.Close();
                 foreach (PinnedScreenshot window in host.pinned.ToArray())
                     window.Close();
                 if (host.activeHotkeyId != 0)
@@ -198,6 +202,8 @@ namespace FocusTimeDraft
             else if (command.Kind == "finish_capture")
             {
                 capturePending = false;
+                Screen screen = confirmationScreen;
+                confirmationScreen = null;
                 string error = command.Error;
                 if (error == null)
                 {
@@ -213,6 +219,12 @@ namespace FocusTimeDraft
                 Send(new { type = "capture_result", error = error });
                 if (error != null)
                     ShowWarning(error);
+                else if (screen != null)
+                {
+                    clipboardConfirmation = new ClipboardConfirmation(screen.WorkingArea);
+                    clipboardConfirmation.FormClosed += (sender, args) => clipboardConfirmation = null;
+                    clipboardConfirmation.Show();
+                }
             }
         }
 
@@ -228,6 +240,8 @@ namespace FocusTimeDraft
             capturePending = true;
             try
             {
+                if (clipboardConfirmation != null)
+                    clipboardConfirmation.Close();
                 Rectangle desktop = SystemInformation.VirtualScreen;
                 using (Bitmap snapshot = DesktopImage.Capture(desktop))
                 using (var selection = new SelectionOverlay(desktop, snapshot))
@@ -245,8 +259,12 @@ namespace FocusTimeDraft
                     {
                         overlay = null;
                     }
+                    Rectangle selectedArea = selection.Selection;
+                    selectedArea.Offset(desktop.Location);
                     using (Bitmap cropped = selection.RenderSelection())
                     {
+                        if (!selection.Pin)
+                            confirmationScreen = Screen.FromRectangle(selectedArea);
                         Send(new
                         {
                             type = "screenshot",
@@ -254,14 +272,14 @@ namespace FocusTimeDraft
                             note = selection.Note,
                         });
                         if (selection.Pin)
-                            ShowPinnedScreenshot(cropped, new Point(desktop.Left + selection.Selection.X,
-                                desktop.Top + selection.Selection.Y));
+                            ShowPinnedScreenshot(cropped, selectedArea.Location);
                     }
                 }
             }
             catch (Exception failure)
             {
                 capturePending = false;
+                confirmationScreen = null;
                 string error = "截图失败。" + failure.Message;
                 Send(new { type = "capture_result", error = error });
                 ShowWarning(error);
