@@ -65,7 +65,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const get = id => elements.get('screenshot-' + id);
   const list = get('list');
   const search = get('search');
-  const searchMenu = get('search-menu');
+  const searchSlot = get('search-slot');
   const filterMenu = get('filter-menu');
   const detail = get('detail');
   const detailScroll = detail.querySelector('.screenshot-detail-scroll');
@@ -249,7 +249,6 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('range-clear').hidden = !dateRange;
     get('filter-toggle').toggleAttribute('data-active', Boolean(dateRange));
     get('search-toggle').toggleAttribute('data-active', Boolean(query));
-    get('search-clear').disabled = !search.value;
   }
 
   function paintActions() {
@@ -823,20 +822,25 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   search.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.isComposing) applySearch();
   });
-  get('search-clear').addEventListener('click', () => {
-    search.value = '';
-    search.focus({preventScroll:true});
-    applySearch();
-    paintFilters();
-  });
-  get('search-toggle').addEventListener('click', () => {
-    if (!searchMenu.open) filterMenu.open = false;
-  });
+  function showSearch(open) {
+    searchSlot.toggleAttribute('data-open', open);
+    get('search-field').hidden = !open;
+    get('search-toggle').setAttribute('aria-expanded', String(open));
+    if (open) {
+      filterMenu.open = false;
+      search.focus({preventScroll:true});
+    }
+  }
+
+  get('search-toggle').addEventListener('click', () => showSearch(!searchSlot.hasAttribute('data-open')));
   get('filter-toggle').addEventListener('click', () => {
-    if (!filterMenu.open) searchMenu.open = false;
+    if (!filterMenu.open) showSearch(false);
   });
-  searchMenu.addEventListener('toggle', () => {
-    if (searchMenu.open) search.focus({preventScroll:true});
+  searchSlot.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !searchSlot.hasAttribute('data-open')) return;
+    event.preventDefault();
+    showSearch(false);
+    get('search-toggle').focus({preventScroll:true});
   });
   get('history').addEventListener('keydown', event => {
     const menu = event.target.closest('.screenshot-list-menu[open]');
