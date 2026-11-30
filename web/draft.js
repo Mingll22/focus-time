@@ -253,11 +253,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function paintActions() {
     const item = recordFor(active);
-    const showBatch = selecting || picked.size > 0;
     get('select').setAttribute('aria-pressed', selecting);
     paintRefresh();
-    get('picked').hidden = !showBatch;
-    get('copy-batch').hidden = get('export').hidden = !showBatch;
+    get('picked').hidden = !selecting;
+    get('copy-batch').hidden = get('export').hidden = !selecting;
     get('picked').textContent = picked.size + ' 条';
     get('copy-batch').disabled = !picked.size || !native.available || selectionBusy;
     get('export').disabled = !picked.size || selectionBusy;
@@ -332,8 +331,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
           ${thumb}
           <span class="screenshot-row-text">
             <span class="screenshot-record-heading">
-              <span class="screenshot-sequence" title="#${sequence}">#${sequence}</span>
               <time datetime="${new Date(item.created_at*1000).toISOString()}">${time}</time>
+              <span class="screenshot-sequence" title="#${sequence}">#${sequence}</span>
             </span>
             <span class="screenshot-summary" title="${escapeHTML(summary)}">${escapeHTML(summary)}</span>
           </span>
@@ -784,6 +783,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   get('copy').addEventListener('click', () => void runSelection([active], 'copy'));
   get('select').addEventListener('click', () => {
     selecting = !selecting;
+    if (!selecting) picked.clear();
     paintList();
     paintActions();
   });
@@ -833,8 +833,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   get('search-toggle').addEventListener('click', () => showSearch(!searchSlot.hasAttribute('data-open')));
-  get('filter-toggle').addEventListener('click', () => {
-    if (!filterMenu.open) showSearch(false);
+  searchSlot.addEventListener('focusout', event => {
+    if (!searchSlot.hasAttribute('data-open') || searchSlot.contains(event.relatedTarget) || search.value.trim()) return;
+    showSearch(false);
+    applySearch();
   });
   searchSlot.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !searchSlot.hasAttribute('data-open')) return;
