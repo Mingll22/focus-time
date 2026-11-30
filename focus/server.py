@@ -1,5 +1,6 @@
 import argparse
 import csv
+import hmac
 import io
 import json
 import logging
@@ -17,6 +18,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .drafts import MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing, Drafts
 from .events import InputEvents
+from . import mcp
 from .native import WindowsActivity
 from .tracker import Tracker, TZ
 from .windows_draft import HOTKEY_TEXT, WindowsDrafts
@@ -122,7 +124,10 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(10)
 
     def log_message(self, fmt, *args):
-        logging.info(fmt, *args)
+        if urlparse(getattr(self, "path", "")).path in ("/mcp", "/api/draft/mcp"):
+            logging.info("MCP endpoint request completed")
+        else:
+            logging.info(fmt, *args)
 
     def send_bytes(self, body, content_type="application/json; charset=utf-8", status=200,
                    filename=None, same_origin=False):
@@ -147,8 +152,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Host") != expected:
             self.json({"error": "请使用本机 127.0.0.1 地址访问"}, 403)
             return False
-        origin = self.headers.get("Origin")
-        if origin and origin != f"http://{expected}":
+        if self.headers.get_all("Origin", []) not in ([], [f"http://{expected}"]):
             self.json({"error": "拒绝跨站请求"}, 403)
             return False
         return True
@@ -174,6 +178,58 @@ class Handler(BaseHTTPRequestHandler):
                 "hotkey_configurable": False,
                 "error": "Windows 桌面剪贴板不可用"}
 
+    def mcp_settings(self, token):
+        return {"enabled": token is not None, "url": f"http://127.0.0.1:{self.server.server_port}/mcp", "token": token}
+
+    def mcp_request(self, method):
+        drafts = self.draft_store()
+        if drafts is None:
+            return
+        token = drafts.mcp_token()
+        if token is None:
+            self.json({"error": "未找到"}, 404)
+            return
+        authorization = self.headers.get("Authorization", "")
+        if not authorization.isascii() or not hmac.compare_digest(authorization, "Bearer " + token):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", "Bearer")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        version = self.headers.get("MCP-Protocol-Version")
+        if version is not None and version not in mcp.VERSIONS:
+            self.json({"error": "不支持的 MCP 协议版本"}, 400)
+            return
+        if method in ("GET", "DELETE"):
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            self.json({"error": "仅接受 application/json"}, 415)
+            return
+        try:
+            body = json.loads(self.read_body(32 * 1024))
+        except (ValueError, UnicodeDecodeError):
+            self.json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
+            return
+        status, result = mcp.handle(body, drafts, f"http://127.0.0.1:{self.server.server_port}")
+        if result is None:
+            self.send_bytes(b"", status=status)
+        else:
+            self.json(result, status)
+
+    def do_DELETE(self):
+        if not self.safe_host():
+            return
+        if urlparse(self.path).path == "/mcp":
+            self.mcp_request("DELETE")
+        else:
+            self.json({"error": "未找到"}, 404)
+
     def get_draft(self, path, query):
         drafts = self.draft_store()
         if drafts is None:
@@ -191,6 +247,8 @@ class Handler(BaseHTTPRequestHandler):
                             filename="focus-time-legacy-draft.txt", same_origin=True)
         elif path == "/api/draft/hotkey":
             self.json(self.native_status())
+        elif path == "/api/draft/mcp":
+            self.json(self.mcp_settings(drafts.mcp_token()))
         elif path.startswith("/api/draft/images/"):
             data, mime = drafts.read_image(path.removeprefix("/api/draft/images/"))
             self.send_bytes(data, mime, same_origin=True)
@@ -202,6 +260,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             path = urlparse(self.path)
+            if path.path == "/mcp":
+                self.mcp_request("GET")
+                return
             if path.path == "/api/draft" or path.path.startswith("/api/draft/"):
                 self.get_draft(path.path, path.query)
                 return
@@ -314,7 +375,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         body_limits = {"/api/draft/hotkey": 4096, "/api/draft/import": 1024 * 1024}
         body = self.read_json(body_limits.get(path, 32 * 1024))
-        if path == "/api/draft/import":
+        if path == "/api/draft/mcp":
+            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+                raise ValueError("请求体须为 {enabled: 布尔值}")
+            self.json(self.mcp_settings(drafts.set_mcp_enabled(body["enabled"])))
+        elif path == "/api/draft/import":
             self.json(drafts.import_path(body.get("path"), node_id=node_id, note=body.get("note")))
         elif path == "/api/draft/timeline/create":
             self.json(drafts.create_note(body.get("note", "")))
@@ -357,6 +422,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             path = urlparse(self.path)
+            if path.path == "/mcp":
+                self.mcp_request("POST")
+                return
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if path.path == "/api/draft" or path.path.startswith("/api/draft/"):
                 self.post_draft(path.path, path.query, content_type)

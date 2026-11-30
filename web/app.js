@@ -179,6 +179,38 @@ function settingsLayout(){
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
         </form>
       </section>
+      <section class="panel" id="mcp-settings">
+        ${panelHead('MCP')}
+        <div class="setting-row">
+          <div>
+            <h3 id="mcp-switch-label">允许读取截图时间轴</h3>
+            <p class="section-description">开启后，持有授权值的本机客户端可读取截图和备注。</p>
+          </div>
+          <button type="button" class="switch" id="mcp-switch" role="switch" aria-labelledby="mcp-switch-label"
+            aria-describedby="mcp-status" aria-checked="false" disabled></button>
+        </div>
+        <div class="setting-row">
+          <div>
+            <h3><label for="mcp-url">连接地址</label></h3>
+            <p class="section-description">Streamable HTTP</p>
+          </div>
+          <div class="mcp-connection">
+            <input class="hotkey-input" id="mcp-url" type="text" readonly>
+            ${arrow('mcp-copy-url','复制连接地址','copy', 'id="mcp-copy-url" ' + tip('复制连接地址') + ' disabled')}
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <h3>授权</h3>
+            <p class="section-description">在客户端的 Authorization 请求头中填写授权值。</p>
+          </div>
+          <div>${button('mcp-copy-auth','复制授权值','copy','outline','id="mcp-copy-auth" disabled')}</div>
+        </div>
+        <div class="mcp-feedback">
+          <p id="mcp-status" class="save-feedback" role="status">正在读取 MCP 设置…</p>
+          ${button('mcp-retry','重新读取','refresh','quiet','id="mcp-retry" hidden')}
+        </div>
+      </section>
       <section class="panel export-card">
         ${panelHead('数据导出',button('export','导出 CSV','download','soft'))}
         <div class="setting-row export-row">
@@ -224,6 +256,59 @@ function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
 let screenshotNodes, screenshotTimeline;
 const screenshotButton = (id,label,symbol,attrs='') =>
   arrow('screenshot-'+id,label,symbol,`id="screenshot-${id}" ${tip(label)} ${attrs}`);
+function mountMcpSettings(panel){
+  const toggle=$('#mcp-switch',panel), url=$('#mcp-url',panel), status=$('#mcp-status',panel);
+  const copyURL=$('#mcp-copy-url',panel), copyAuth=$('#mcp-copy-auth',panel), retry=$('#mcp-retry',panel);
+  let settings, pending=false;
+
+  function paintMcp(){
+    toggle.setAttribute('aria-checked',String(Boolean(settings?.enabled)));
+    toggle.disabled=copyURL.disabled=pending||!settings;
+    copyAuth.disabled=pending||!settings?.enabled;
+    retry.disabled=pending;
+    url.value=settings?.url??'';
+  }
+
+  function feedback(message,error=false){
+    status.textContent=message;
+    status.classList.toggle('error',error);
+  }
+
+  async function update(enabled){
+    pending=true;
+    const saving=enabled!==undefined;
+    paintMcp();
+    feedback(saving?'正在保存 MCP 设置…':'正在读取 MCP 设置…');
+    try{
+      const options=saving?{method:'POST',body:JSON.stringify({enabled})}:{};
+      settings=await request('/api/draft/mcp',options);
+      retry.hidden=true;
+      feedback(settings.enabled?'已启用':'未启用');
+    }catch(error){
+      retry.hidden=false;
+      feedback((saving?'MCP 设置保存失败。':'MCP 设置读取失败。')+error.message,true);
+    }finally{
+      pending=false;
+      paintMcp();
+    }
+  }
+
+  async function copy(value,message){
+    try{
+      await navigator.clipboard.writeText(value);
+      feedback(message);
+    }catch{
+      feedback('复制失败，请检查浏览器剪贴板权限。',true);
+    }
+  }
+
+  toggle.addEventListener('click',()=>void update(!settings.enabled));
+  retry.addEventListener('click',()=>void update());
+  copyURL.addEventListener('click',()=>void copy(settings.url,'连接地址已复制'));
+  copyAuth.addEventListener('click',()=>void copy('Bearer '+settings.token,'授权值已复制'));
+  void update();
+}
+
 function screenshotLayout(){return `
   ${pageHeading('截图时间轴',`<div class="screenshot-actions">
     <kbd id="screenshot-shortcut" hidden></kbd>
@@ -342,6 +427,7 @@ function renderShell(){
     main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
     if(model.view==='settings'){
       mountHotkeySettings($('#hotkey-form'),{request,onUpdate:status=>screenshotTimeline?.showNative(status)});
+      mountMcpSettings($('#mcp-settings'));
     }
   }
   main.dataset.view=model.view;

@@ -4,6 +4,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import sqlite3
 import stat
 import struct
@@ -320,6 +321,10 @@ class Drafts:
                     PRIMARY KEY (node_id, version)
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS image_versions_active ON image_versions (node_id) WHERE active = 1;
+                CREATE TABLE IF NOT EXISTS mcp_access (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), token TEXT
+                );
+                INSERT OR IGNORE INTO mcp_access VALUES (1, NULL);
             """)
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -340,6 +345,20 @@ class Drafts:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         return db
+
+    def mcp_token(self):
+        with closing(self._connect()) as db:
+            return db.execute("SELECT token FROM mcp_access WHERE id = 1").fetchone()[0]
+
+    def set_mcp_enabled(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("enabled 须为布尔值")
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            token = db.execute("SELECT token FROM mcp_access WHERE id = 1").fetchone()[0]
+            token = (token or secrets.token_urlsafe(32)) if enabled else None
+            db.execute("UPDATE mcp_access SET token = ? WHERE id = 1", (token,))
+        return token
 
     @staticmethod
     def _migrate_timeline(db):
@@ -597,10 +616,17 @@ class Drafts:
                 raise DraftImageMissing("找不到草稿图片")
             return self._read_image(image), self._effective_mime(image)
 
-    def timeline(self, before=None, limit=30, start=None, end=None, q=None):
+    def timeline(self, before=None, limit=30, start=None, end=None, q=None, *,
+                 sequence=None, timestamp_start=None, timestamp_end=None):
         if not 1 <= limit <= MAX_TIMELINE_PAGE:
             raise ValueError(f"每页须为 1 至 {MAX_TIMELINE_PAGE} 条记录")
         filters, args = [], []
+        if sequence is not None:
+            filters.append("timeline.sequence = ?")
+            args.append(sequence)
+        if timestamp_start is not None:
+            filters.append("timeline.created_at >= ? AND timeline.created_at <= ?")
+            args.extend((timestamp_start, timestamp_end))
         if start is not None or end is not None:
             if (not isinstance(start, str) or not isinstance(end, str)
                     or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", start)
