@@ -67,6 +67,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const search = get('search');
   const searchSlot = get('search-slot');
   const filterMenu = get('filter-menu');
+  const noteFilters = [...filterMenu.querySelectorAll('[data-has-note]')];
   const detail = get('detail');
   const detailScroll = detail.querySelector('.screenshot-detail-scroll');
   const mobile = matchMedia('(max-width:760px)');
@@ -81,6 +82,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let excludedActive;
   let dateRange = null;
   let query = '';
+  let noteFilter = '';
   let searchTimer;
   let sheetOpen = false;
   let nextBefore = null;
@@ -131,7 +133,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     // Match SQLite's literal substring search, which folds ASCII letters.
     const fold = value => value.replace(/[A-Z]/g, letter => letter.toLowerCase());
     if ((!dateRange || day >= dateRange.start && day <= dateRange.end) &&
-        (!query || fold(item.note).includes(fold(query)))) {
+        (!query || fold(item.note).includes(fold(query))) &&
+        (!noteFilter || String(Boolean(item.note.trim())) === noteFilter)) {
       records.set(item.id, item);
     } else {
       records.delete(item.id);
@@ -247,7 +250,15 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   function paintFilters() {
     get('range-value').textContent = dateRange ? dateRange.start + ' 至 ' + dateRange.end : '全部日期';
     get('range-clear').hidden = !dateRange;
-    get('filter-toggle').toggleAttribute('data-active', Boolean(dateRange));
+    let filterLabel = dateRange ? '筛选，已选日期范围' : '筛选';
+    for (const option of noteFilters) {
+      const selected = option.dataset.hasNote === noteFilter;
+      option.setAttribute('aria-pressed', String(selected));
+      if (selected && noteFilter) filterLabel += '，' + option.textContent.trim();
+    }
+    const toggle = get('filter-toggle');
+    toggle.toggleAttribute('data-active', Boolean(dateRange || noteFilter));
+    toggle.setAttribute('aria-label', filterLabel);
     get('search-toggle').toggleAttribute('data-active', Boolean(query));
   }
 
@@ -342,7 +353,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     if (date) markup += '</ul></section>';
     else if (!pendingPage && !listReadFailed) {
-      markup += emptyState(dateRange || query ? '没有匹配的记录' : '暂无记录','','camera');
+      markup += emptyState(dateRange || query || noteFilter ? '没有匹配的记录' : '暂无记录','','camera');
     }
     if (renderedList === markup) return;
     renderedList = markup;
@@ -518,11 +529,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
-  function applyCriteria(range, text) {
-    if (dateRange?.start === range?.start && dateRange?.end === range?.end && query === text) return;
+  function applyCriteria(range, text, presence = noteFilter) {
+    if (dateRange?.start === range?.start && dateRange?.end === range?.end &&
+        query === text && noteFilter === presence) return;
     void saveNote(active);
     dateRange = range;
     query = text;
+    noteFilter = presence;
     pageController?.abort();
     pageController = null;
     pendingPage = null;
@@ -554,6 +567,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       params.set('end', dateRange.end);
     }
     if (query) params.set('q', query);
+    if (noteFilter) params.set('has_note', noteFilter);
     if (more) params.set('before', nextBefore);
     const url = '/api/draft/timeline' + (params.size ? '?' + params : '');
     const controller = new AbortController();
@@ -881,6 +895,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('filter-toggle').focus({preventScroll:true});
     applyCriteria(null, query);
   });
+  for (const option of noteFilters) {
+    option.addEventListener('click', () => {
+      filterMenu.open = false;
+      get('filter-toggle').focus({preventScroll:true});
+      applyCriteria(dateRange, query, option.dataset.hasNote);
+    });
+  }
   get('attach').addEventListener('click', () => {
     attachmentId = active;
     get('files').click();

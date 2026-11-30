@@ -388,7 +388,8 @@
   inset-inline-end:var(--toolbar-edge);top:calc(100% + 4px);
   width:min(236px,calc(100% - 2 * var(--toolbar-edge)));min-width:0
 }
-.screenshot-list-menu .filter-options .icon {visibility:visible}
+.screenshot-filter-options #screenshot-range .icon {visibility:visible}
+.screenshot-note-filters {margin-block-start:4px;padding-block-start:4px;border-block-start:1px solid var(--line)}
 .screenshot-filter-options #screenshot-range {
   display:grid;grid-template-columns:14px minmax(0,1fr) 14px;gap:8px
 }

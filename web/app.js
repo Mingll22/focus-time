@@ -388,6 +388,11 @@ function screenshotLayout(){return `
                 ${icon('calendar')}<span>日期范围<small id="screenshot-range-value">全部日期</small></span>${icon('chevron')}
               </button>
               <button id="screenshot-range-clear" type="button" hidden>清除日期范围</button>
+              <div class="screenshot-note-filters" role="group" aria-label="是否有备注">
+                <button type="button" data-has-note="" aria-pressed="true">不限备注${icon('check')}</button>
+                <button type="button" data-has-note="true" aria-pressed="false">有备注${icon('check')}</button>
+                <button type="button" data-has-note="false" aria-pressed="false">无备注${icon('check')}</button>
+              </div>
             </div>
           </details>
           ${screenshotButton('refresh','自动刷新时间轴','refresh','aria-pressed="false" aria-controls="screenshot-list"')}

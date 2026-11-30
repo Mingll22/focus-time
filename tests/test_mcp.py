@@ -159,6 +159,7 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual(tool["name"], "list_screenshot_timeline")
         self.assertEqual(tool["title"], "读取截图时间轴")
         self.assertIn("keyword", tool["inputSchema"]["properties"])
+        self.assertEqual(tool["inputSchema"]["properties"]["has_note"]["type"], "boolean")
         self.assertTrue(tool["annotations"]["readOnlyHint"])
         self.assertEqual(self.rpc(token, "unknown")[1]["error"]["code"], -32601)
         self.assertEqual(self.rpc(token, "tools/call", {"name": "wrong"})[1]["error"]["code"], -32602)
@@ -331,6 +332,27 @@ class McpHttpTests(unittest.TestCase):
         for bad in (None, 42, ["Q4"], "q" * 2001, "bad\0value"):
             with self.subTest(keyword=bad):
                 self.assertTrue(self.call(token, {"keyword": bad})["isError"])
+
+    def test_note_presence_uses_the_same_filter_as_the_web_timeline(self):
+        token = self.enable()
+        now = datetime(2024, 3, 2, 12, tzinfo=timezone.utc).timestamp()
+        with_note = self.drafts.create_note("会议纪要", created_at=now)
+        blank = self.drafts.import_bytes(png(), "blank.png", "image/png", note="\t\u3000\n", created_at=now + 1)
+        for has_note, expected in ((True, with_note), (False, blank)):
+            with self.subTest(has_note=has_note):
+                args = {"start": "2024-03-02", "end": "2024-03-02", "limit": 1}
+                result = self.call(token, {**args, "has_note": has_note})["structuredContent"]
+                self.assertEqual([item["sequence"] for item in result["items"]], [expected["sequence"]])
+                self.assertIsNone(result["next_before"])
+                query = f"/api/draft/timeline?has_note={str(has_note).lower()}&start=2024-03-02&end=2024-03-02"
+                code, body, _ = self.request("GET", query)
+                self.assertEqual(code, 200)
+                self.assertEqual([item["sequence"] for item in json.loads(body)["items"]], [expected["sequence"]])
+        conflicting = self.call(token, {"has_note": False, "keyword": "会议", "sequence": blank["sequence"]})
+        self.assertEqual(conflicting["structuredContent"]["items"], [])
+        for bad in (None, "true", 1):
+            with self.subTest(has_note=bad):
+                self.assertTrue(self.call(token, {"has_note": bad})["isError"])
 
     def test_image_size_cap_and_missing_image_fallback(self):
         token = self.enable()

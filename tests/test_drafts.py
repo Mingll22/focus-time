@@ -228,6 +228,31 @@ class DraftApiTests(unittest.TestCase):
             with self.subTest(params=params):
                 self.assertEqual(self.request("GET", "/api/draft/timeline?" + urlencode(params))[0], 400)
 
+    def test_timeline_filters_note_presence_before_paging_and_after_an_edit(self):
+        now = datetime(2024, 3, 2, 12, tzinfo=timezone.utc).timestamp()
+        earlier = self.drafts.import_bytes(png(), "old.png", "image/png", note="", created_at=now - 86400)
+        missing = self.drafts.import_bytes(png(), "empty.png", "image/png", note="", created_at=now)
+        text = self.drafts.create_note("项目纪要", created_at=now + 1)
+        blank = self.drafts.import_bytes(png(), "blank.png", "image/png", note="\t\u3000\n", created_at=now + 2)
+        self.assertEqual(self.timeline()["items"], [blank, text, missing, earlier])
+
+        params = {"start": "2024-03-02", "end": "2024-03-02", "has_note": "false", "limit": 1}
+        page = self.timeline("?" + urlencode(params))
+        self.assertEqual(page["items"], [blank])
+        next_page = self.timeline("?" + urlencode({**params, "before": page["next_before"]}))
+        self.assertEqual(next_page["items"], [missing])
+        self.assertIsNone(next_page["next_before"])
+
+        status, body, _ = self.request("POST", "/api/draft/timeline/note", {"id": blank["id"], "note": "补上项目备注"})
+        self.assertEqual(status, 200, body)
+        params.update(has_note="true", q="项目", limit=10)
+        self.assertEqual(self.timeline("?" + urlencode(params))["items"], [json.loads(body), text])
+        params["has_note"] = "false"
+        self.assertEqual(self.timeline("?" + urlencode(params))["items"], [])
+        for value in ("", "1", "null", "true&has_note=false"):
+            with self.subTest(value=value):
+                self.assertEqual(self.request("GET", "/api/draft/timeline?has_note=" + value)[0], 400)
+
     def test_sequence_migration_and_no_reuse_after_deletion(self):
         first = self.new_note("第一条")
         second = self.drafts.add_screenshot(png(), note="第二条")
