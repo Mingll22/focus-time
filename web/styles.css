@@ -314,6 +314,7 @@
 #screenshot-picked {white-space:nowrap}
 .screenshot-list-menu {position:static}
 .screenshot-list-menu > summary.icon-button {padding:0}
+.screenshot-list-menu > summary .icon {display:block}
 .screenshot-list-menu[open] > summary,
 .screenshot-list-menu > summary[data-active] {background:var(--blue-soft);color:var(--blue)}
 .screenshot-list-menu .filter-options {
