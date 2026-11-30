@@ -183,35 +183,22 @@ function settingsLayout(){
       </section>
       <section class="panel" id="mcp-settings">
         ${panelHead('MCP')}
-        <div class="setting-row">
-          <div>
-            <h3 id="mcp-switch-label">允许读取截图时间轴</h3>
-            <p class="section-description">开启后，持有授权值的本机客户端可读取截图和备注。</p>
-          </div>
+        <div class="setting-row mcp-switch-row">
+          <h3 id="mcp-switch-label">开启 MCP</h3>
           <button type="button" class="switch" id="mcp-switch" role="switch" aria-labelledby="mcp-switch-label"
-            aria-describedby="mcp-status" aria-checked="false" disabled></button>
+            aria-checked="false" disabled></button>
         </div>
-        <div class="setting-row">
-          <div>
-            <h3><label for="mcp-url">连接地址</label></h3>
-            <p class="section-description">Streamable HTTP</p>
-          </div>
-          <div class="mcp-connection">
-            <input class="hotkey-input" id="mcp-url" type="text" readonly>
-            ${arrow('mcp-copy-url','复制连接地址','copy', 'id="mcp-copy-url" ' + tip('复制连接地址') + ' disabled')}
-          </div>
+        <div class="mcp-config-head">
+          <h3 id="mcp-config-label">config.toml</h3>
+          ${arrow('mcp-copy-config','复制配置','copy','id="mcp-copy-config" '+tip('复制配置')+' disabled')}
+          ${arrow('mcp-retry','重新读取','refresh','id="mcp-retry" '+tip('重新读取')+' hidden')}
         </div>
-        <div class="setting-row">
-          <div>
-            <h3>授权</h3>
-            <p class="section-description">在客户端的 Authorization 请求头中填写授权值。</p>
-          </div>
-          <div>${button('mcp-copy-auth','复制授权值','copy','outline','id="mcp-copy-auth" disabled')}</div>
-        </div>
-        <div class="mcp-feedback">
-          <p id="mcp-status" class="save-feedback" role="status">正在读取 MCP 设置…</p>
-          ${button('mcp-retry','重新读取','refresh','quiet','id="mcp-retry" hidden')}
-        </div>
+        <pre class="mcp-config" aria-labelledby="mcp-config-label"><code id="mcp-config"></code></pre>
+        <section class="mcp-tools" id="mcp-tools" aria-labelledby="mcp-tools-label" hidden>
+          <h3 id="mcp-tools-label">MCP 工具</h3>
+          <div class="mcp-tool-columns" aria-hidden="true"><span>名称</span><span>描述</span><span>启用</span></div>
+          <ul id="mcp-tool-list" aria-labelledby="mcp-tools-label"></ul>
+        </section>
       </section>
       <section class="panel export-card">
         ${panelHead('数据导出',button('export','导出 CSV','download','soft'))}
@@ -258,56 +245,85 @@ function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
 let screenshotNodes, screenshotTimeline;
 const screenshotButton = (id,label,symbol,attrs='') =>
   arrow('screenshot-'+id,label,symbol,`id="screenshot-${id}" ${tip(label)} ${attrs}`);
+function formatMcpConfig(url, token){
+  return [
+    '[mcp_servers.focus_time]',
+    'url = ' + JSON.stringify(url),
+    'http_headers = { Authorization = ' + JSON.stringify('Bearer ' + token) + ' }',
+    '',
+  ].join('\n');
+}
+
 function mountMcpSettings(panel){
-  const toggle=$('#mcp-switch',panel), url=$('#mcp-url',panel), status=$('#mcp-status',panel);
-  const copyURL=$('#mcp-copy-url',panel), copyAuth=$('#mcp-copy-auth',panel), retry=$('#mcp-retry',panel);
-  let settings, pending=false;
+  const toggle=$('#mcp-switch',panel), preview=$('#mcp-config',panel);
+  const copy=$('#mcp-copy-config',panel), retry=$('#mcp-retry',panel);
+  const toolSection=$('#mcp-tools',panel), toolList=$('#mcp-tool-list',panel);
+  let settings, pending=false, failed=false;
+
+  function paintTools(){
+    const tools=settings?.enabled ? settings.tools : [];
+    toolSection.hidden=!tools.length;
+    markup('#mcp-tool-list',tools.map(({name,title,description},index)=>`<li class="mcp-tool">
+      <div class="mcp-tool-identity">
+        <strong id="mcp-tool-${index}">${escapeHTML(title||name)}</strong>
+        <code class="mcp-tool-name">${escapeHTML(name)}</code>
+      </div>
+      <p class="mcp-tool-description" id="mcp-description-${index}">${escapeHTML(description)}</p>
+      <button class="switch" type="button" role="switch" data-mcp-tool="${escapeHTML(name)}"
+        aria-labelledby="mcp-tool-${index}" aria-describedby="mcp-description-${index}"></button>
+    </li>`).join(''));
+    $$('[data-mcp-tool]',toolList).forEach((control,index)=>{
+      control.setAttribute('aria-checked',String(tools[index].enabled));
+      control.disabled=pending||failed;
+    });
+  }
 
   function paintMcp(){
+    panel.setAttribute('aria-busy',String(pending));
     toggle.setAttribute('aria-checked',String(Boolean(settings?.enabled)));
-    toggle.disabled=copyURL.disabled=pending||!settings;
-    copyAuth.disabled=pending||!settings?.enabled;
+    toggle.disabled=pending||failed||!settings;
+    copy.disabled=pending||!settings?.enabled;
+    copy.hidden=failed;
+    retry.hidden=!failed;
     retry.disabled=pending;
-    url.value=settings?.url??'';
+    preview.textContent=formatMcpConfig(settings?.url??new URL('/mcp',location.origin).href,'••••••••');
+    paintTools();
   }
 
-  function feedback(message,error=false){
-    status.textContent=message;
-    status.classList.toggle('error',error);
-  }
-
-  async function update(enabled){
+  async function update(changes,control){
+    const restoreFocus=control===document.activeElement;
     pending=true;
-    const saving=enabled!==undefined;
+    const saving=changes!==undefined;
     paintMcp();
-    feedback(saving?'正在保存 MCP 设置…':'正在读取 MCP 设置…');
     try{
-      const options=saving?{method:'POST',body:JSON.stringify({enabled})}:{};
+      const options=saving?{method:'POST',body:JSON.stringify(changes)}:{};
       settings=await request('/api/draft/mcp',options);
-      retry.hidden=true;
-      feedback(settings.enabled?'已启用':'未启用');
+      failed=false;
     }catch(error){
-      retry.hidden=false;
-      feedback((saving?'MCP 设置保存失败。':'MCP 设置读取失败。')+error.message,true);
+      failed=true;
+      notify((saving?'MCP 设置保存失败。':'MCP 设置读取失败。')+error.message,true);
     }finally{
       pending=false;
       paintMcp();
+      if(restoreFocus&&control.isConnected&&!control.disabled&&document.activeElement===document.body)control.focus({preventScroll:true});
     }
   }
 
-  async function copy(value,message){
-    try{
-      await navigator.clipboard.writeText(value);
-      feedback(message);
-    }catch{
-      feedback('复制失败，请检查浏览器剪贴板权限。',true);
-    }
-  }
-
-  toggle.addEventListener('click',()=>void update(!settings.enabled));
+  toggle.addEventListener('click',()=>void update({enabled:!settings.enabled},toggle));
+  toolList.addEventListener('click',event=>{
+    const control=event.target.closest('[data-mcp-tool]');
+    if(!control||control.disabled)return;
+    void update({tool:control.dataset.mcpTool,enabled:control.getAttribute('aria-checked')!=='true'},control);
+  });
   retry.addEventListener('click',()=>void update());
-  copyURL.addEventListener('click',()=>void copy(settings.url,'连接地址已复制'));
-  copyAuth.addEventListener('click',()=>void copy('Bearer '+settings.token,'授权值已复制'));
+  copy.addEventListener('click',async ()=>{
+    try{
+      await navigator.clipboard.writeText(formatMcpConfig(settings.url,settings.token));
+      notify('配置已复制');
+    }catch{
+      notify('复制失败，请检查浏览器剪贴板权限。',true);
+    }
+  });
   void update();
 }
 
