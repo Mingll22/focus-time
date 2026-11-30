@@ -53,7 +53,7 @@ const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div 
 const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['draft','camera','截图'],['settings','settings','设置']];
 $('#navigation').innerHTML=navItems.map(([id,symbol,label])=>`<a class="nav-link" href="#${id}" data-route="${id}" aria-label="${label}">${icon(symbol)}<span>${label}</span></a>`).join('');
 
-const model={today:isoToday(),view:'overview',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,inputSummary:null,events:[],eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
+const model={today:isoToday(),view:'overview',settingsSection:'focus',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,inputSummary:null,events:[],eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
 let loadGeneration=0,statusGeneration=0,notifyTimer,statusTimer,reportTimer,actionBusy=false,dialogReturn,dialogReturnKey,calendarState,rangeDraft,eventRequest;
 const renderedMarkup = new WeakMap();
 function markup(selector,html){const el=$(selector);if(!el||renderedMarkup.get(el)===html)return;renderedMarkup.set(el,html);const active=document.activeElement;const key=el.contains(active)?active.dataset.focus:null;el.innerHTML=html;if(key){const target=$$('[data-focus]',el).find(n=>n.dataset.focus===key);target?.focus({preventScroll:true});}}
@@ -152,10 +152,19 @@ function settingControl(key,title,min,max,step){
   </div>`;
 }
 function appearanceOptions(key,options){return `<div class="segmented" aria-label="${key==='theme'?'主题模式':'时间显示格式'}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
+const settingsSections = [
+  ['focus','专注','target'], ['screenshot','截图','camera'], ['mcp','MCP','link'],
+  ['export','导出','download'], ['display','显示','computer'], ['about','关于','info'],
+];
+
 function settingsLayout(){
   return `${pageHeading('设置')}
-    <div class="stack settings-grid">
-      <section class="panel">
+    <div class="settings-layout">
+      <nav class="panel settings-nav" aria-label="设置分类">
+        ${settingsSections.map(([id,label,symbol])=>`<a class="settings-link" href="#settings/${id}" data-settings-link="${id}">${icon(symbol)}<span>${label}</span></a>`).join('')}
+      </nav>
+      <div class="settings-grid">
+      <section class="panel" data-settings-panel="focus" hidden>
         ${panelHead('专注识别设置',`<button class="button" type="submit" form="settings-form" id="save-settings">${icon('save')}保存设置</button>`)}
         <form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>
           ${settingControl('idle_minutes','离开阈值',1,60,1)}
@@ -163,7 +172,7 @@ function settingsLayout(){
           <p id="settings-feedback" class="save-feedback" aria-live="polite"></p>
         </form>
       </section>
-      <section class="panel">
+      <section class="panel" data-settings-panel="screenshot" hidden>
         ${panelHead('截图',`<button class="button" type="submit" form="hotkey-form" disabled>${icon('save')}保存快捷键</button>`)}
         <form id="hotkey-form">
           <div class="setting-row">
@@ -179,7 +188,7 @@ function settingsLayout(){
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
         </form>
       </section>
-      <section class="panel" id="mcp-settings">
+      <section class="panel" id="mcp-settings" data-settings-panel="mcp" hidden>
         ${panelHead('MCP')}
         <div class="setting-row">
           <div>
@@ -211,7 +220,7 @@ function settingsLayout(){
           ${button('mcp-retry','重新读取','refresh','quiet','id="mcp-retry" hidden')}
         </div>
       </section>
-      <section class="panel export-card">
+      <section class="panel export-card" data-settings-panel="export" hidden>
         ${panelHead('数据导出',button('export','导出 CSV','download','soft'))}
         <div class="setting-row export-row">
           <div>
@@ -227,13 +236,13 @@ function settingsLayout(){
           </div>
         </div>
       </section>
-      <section class="panel">
-        ${panelHead(icon('computer')+' 界面与显示')}
+      <section class="panel" data-settings-panel="display" hidden>
+        ${panelHead('界面与显示')}
         <div class="preference-row"><span>主题模式</span>${appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']])}</div>
         <div class="preference-row"><span>时间格式</span>${appearanceOptions('hour12',[[false,'24 小时制'],[true,'12 小时制']])}</div>
         <div class="preference-row"><span>显示鼓励语</span><button class="switch" role="switch" aria-label="显示鼓励语" aria-checked="${prefs.quotes}" data-action="quotes"></button></div>
       </section>
-      <section class="panel">
+      <section class="panel" data-settings-panel="about" hidden>
         ${panelHead('关于')}
         <div class="about-content">
           <div>
@@ -244,8 +253,29 @@ function settingsLayout(){
         </div>
       </section>
       ${quote()}
+      </div>
     </div>`;
 }
+
+function paintSettingsSection(main){
+  const section=model.settingsSection;
+  for(const link of $$('[data-settings-link]',main)){
+    if(link.dataset.settingsLink===section)link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  for(const panel of $$('[data-settings-panel]',main)){
+    panel.hidden=panel.dataset.settingsPanel!==section;
+  }
+  const panel=$(`[data-settings-panel="${section}"]`,main);
+  if(panel.dataset.mounted)return;
+  panel.dataset.mounted='true';
+  if(section==='screenshot'){
+    mountHotkeySettings($('#hotkey-form',panel),{request,onUpdate:status=>screenshotTimeline?.showNative(status)});
+  }else if(section==='mcp'){
+    mountMcpSettings(panel);
+  }
+}
+
 function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
   <section class="panel analysis-summary" aria-label="统计摘要与半年热力图"><div id="statistics"></div><div class="stale-note" id="statistics-note"></div>${heatmapSummary()}</section>
   <section class="panel activity-panel">${panelHead('活动趋势',`<div class="activity-controls"><div class="segmented" aria-label="活动趋势指标">${[['duration','专注时长'],['count','活动次数']].map(([v,t])=>`<button data-action="activity-metric" data-value="${v}" aria-pressed="${model.activityMetric===v}">${t}</button>`).join('')}</div><span class="activity-granularity" id="activity-granularity"></span></div>`)}<div id="activity-chart"></div><p class="stale-note" id="activity-note"></p></section>
@@ -423,12 +453,11 @@ function renderShell(){
     }else{
       screenshotTimeline.refreshDateLabels();
     }
+  }else if(model.view==='settings'){
+    if(main.dataset.view!=='settings')main.innerHTML=settingsLayout();
+    paintSettingsSection(main);
   }else{
-    main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
-    if(model.view==='settings'){
-      mountHotkeySettings($('#hotkey-form'),{request,onUpdate:status=>screenshotTimeline?.showNative(status)});
-      mountMcpSettings($('#mcp-settings'));
-    }
+    main.innerHTML=({overview:overviewLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
   }
   main.dataset.view=model.view;
   $$('.nav-link').forEach(el=>{
@@ -751,8 +780,16 @@ async function refreshStatus(){
 async function route(){
   if(dialog.open)dialog.close();hideTip();
   if(location.hash==='#main'){$('#main').focus();return;}
-  window.scrollTo(0,0);
   const [raw,day]=location.hash.slice(1).split('/');
+  if(raw==='settings'){
+    model.settingsSection=settingsSections.some(([id])=>id===day)?day:'focus';
+    const main=$('#main');
+    if(model.view==='settings'&&main.dataset.view==='settings'){
+      paintSettingsSection(main);
+      return;
+    }
+  }
+  window.scrollTo(0,0);
   if(raw==='records'){location.replace(`#overview/${validDate(day||'')&&day<=model.today?day:model.today}`);return;}
   model.view=navItems.some(([id])=>id===raw)?raw:'overview';
   if(model.view!=='analysis')model.analysisRangeBeforeDay=null;
