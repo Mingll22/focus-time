@@ -7,7 +7,7 @@ Windows 本机后台采集 + HTTP 统计服务。Python 3.10+，仅使用标准�
 
 - Windows 当前登录会话的键鼠事件日志、空闲与锁屏状态采集。
 - 持久化原始事件和状态观测，派生工作时间段；支持按原规则或新阈值重算。
-- 每日时间、日均时间、活跃日均、最长连续时间、小时分布、年度热力图数据、每日时间轴。
+- 每日时间、日均时间、最长连续时间、小时分布、年度热力图数据、每日时间轴。
 - Windows 全局框选截图、持久化图片与本地截图时间轴。
 - 暂停/恢复、设置、CSV 汇总导出、完整 JSONL.GZ 日志导出、SQLite 一致性备份。
 - 仅监听 `127.0.0.1:8765`；数据不上传，无账号、云依赖或遥测。
@@ -130,7 +130,7 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 3. 锁屏、断开登录会话、手动暂停、采集异常均不计为活跃。手动暂停期间停止保存键鼠详情，今天页的本次专注计时冻结。暂停未达到离开阈值且期间采样连续、电脑仍处于活跃状态时，继续记录会保留原开始时间并从已累计的专注时长续计。时间轴保留独立的暂停片段。
 4. 两次采样相隔超过 10 秒或时钟异常，间隔标为未记录，不推断为工作。重启不补记停机时间。
 5. 锁屏/解锁在下一次采样生效，通常误差不超过约 2 秒；不能声称具有毫秒级工作时间精度。
-6. 按 `Asia/Shanghai` 固定时区拆分跨午夜记录，日均包含范围内零记录日；另外返回仅活跃日的平均值。
+6. 按 `Asia/Shanghai` 固定时区拆分跨午夜记录，日均专注时长等于范围总专注时长除以专注时长大于 0 的天数，全部为 0 时返回 0。
 7. 设置变更仅影响后续采集，历史需显式重算到新文件。
 8. 当前观测标记为 `grace-backdate-keys-buttons-wheel-v2`；历史旧观测的 idle 值可能包含鼠标移动。现有 replay 使用已保存观测，不会自动把旧历史改成新的输入口径。
 
@@ -185,7 +185,7 @@ python -m focus.manage replay --idle-minutes 10 --output .\data\replayed-10min.s
 | --- | --- |
 | `GET /api/status` | 服务标识、实时状态、采样新鲜度、错误、当前设置。`state_since` 是状态片段起点，`session_started_at` 和 `session_seconds` 是本次专注的起点及累计活跃秒数 |
 | `GET /api/input-summary?start=...&end=...` | 所选日期范围的键盘按下、鼠标点击、滚轮事件次数，分别由 `keyboard`、`clicks`、`wheel` 返回 |
-| `GET /api/report?start=2026-01-01&end=2026-09-29` | 总计、两种日均、最长时段、每日热力图数据、24 小时分布；可加 `inputs=1` 获取输入次数 |
+| `GET /api/report?start=2026-01-01&end=2026-09-29` | 总计、日均、最长时段、每日热力图数据、24 小时分布。日均字段 `average_seconds` 和 `active_day_average_seconds` 返回相同结果。可加 `inputs=1` 获取输入次数 |
 | `GET /api/day?date=2026-09-29` | 当日各状态时间段与输入次数；采集空白明确为 `offline` |
 | `GET /api/export?start=...&end=...` | 每日 CSV 汇总 |
 | `GET /api/events?start=...&end=...&view=activity&category=all` | 活动页面的 `items`，按时间倒序最多 100 条，可按 `keyboard` 或 `mouse` 筛选 |

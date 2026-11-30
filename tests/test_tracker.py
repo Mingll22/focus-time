@@ -160,15 +160,21 @@ class TrackingTests(unittest.TestCase):
         self.tick(4002)
         self.assertEqual(self.active(), 4)
 
-    def test_midnight_split_and_zero_day_average(self):
+    def test_midnight_split_and_average_excludes_zero_days(self):
         self.base = midnight(date(2026, 9, 16)) - 4
         for sec in range(0, 9, 2):
             self.tick(sec)
         report = self.tracker.report("2026-09-15", "2026-09-17")
         self.assertEqual([d["active_seconds"] for d in report["days"]], [4, 4, 0])
         self.assertEqual(report["active_day_average_seconds"], 4)
-        self.assertEqual(report["average_seconds"], 3)
+        self.assertEqual(report["average_seconds"], 4)
         self.assertEqual(report["longest_seconds"], 8)
+
+    def test_average_is_zero_when_no_days_have_focus_time(self):
+        report = self.tracker.report("2026-09-15", "2026-09-17")
+        self.assertEqual(report["active_days"], 0)
+        self.assertEqual(report["average_seconds"], 0)
+        self.assertEqual(report["active_day_average_seconds"], 0)
 
     def test_error_does_not_count_as_active(self):
         self.tick(0, error="probe unavailable")

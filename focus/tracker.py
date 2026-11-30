@@ -290,10 +290,11 @@ class Tracker:
                 pos = stop
         active_days = sum(d["active_seconds"] > 0 for d in days.values())
         total = sum(d["active_seconds"] for d in days.values())
+        average = round(total / active_days) if active_days else 0
         longest = max((min(r["end"], midnight(last + timedelta(days=1))) - max(r["start"], midnight(first))
                        for r in rows if r["kind"] == "active"), default=0)
         return {"start": start, "end": end, "total_seconds": round(total),
-                "average_seconds": round(total / len(days)), "active_day_average_seconds": round(total / active_days) if active_days else 0,
+                "average_seconds": average, "active_day_average_seconds": average,
                 "active_days": active_days, "longest_seconds": round(longest),
                 "days": [{k: round(v) if isinstance(v, float) else v for k, v in d.items()} for d in days.values()],
                 "hours": [round(x) for x in hours]}
