@@ -83,6 +83,8 @@ WSL 可用 `python3 -B -m unittest discover -s tests` 和 `node --test tests/tes
 
 正式服务从自己的工作目录读取网页文件。需要反复改前端或验证后端变更时，在独立源码检出启动预览，使用空闲端口（如 `8766`）、独立 `--data` 路径与 `--no-focus-collector`。使用 Chrome DevTools MCP 联调。真实数据库始终由正式的 Windows 采集进程管理。
 
+按用户要求将改动合入 `dev` 后，验收完成即关闭本次工作对应的预览服务。若本次同时更新正式服务，先验证正式服务 `8765` 已正常采集，再关闭预览。核对预览进程、端口与独立数据目录后，向该预览地址发送 `POST /api/stop`，并确认其端口已停止监听。
+
 Windows 原生截图和 WPS 验收示例：
 
 ```powershell
