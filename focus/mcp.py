@@ -9,7 +9,7 @@ import sqlite3
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 
-from .drafts import IMAGE_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing
+from .drafts import IMAGE_TYPES, MAX_NOTE_CHARS, DraftDeleteError, DraftImageConflict, DraftImageMissing
 from .tracker import TZ
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
@@ -20,13 +20,15 @@ TIMESTAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]([0-9]{2}:[0-9]{2}:[0-9
 TOOL = {
     "name": "list_screenshot_timeline",
     "title": "读取截图时间轴",
-    "description": "按编号或时间范围读取截图和备注，可附带图片，按时间倒序排列。",
+    "description": "可组合日期范围、备注关键词和编号筛选。结果按时间倒序排列，可附带图片。",
     "inputSchema": {
         "type": "object", "additionalProperties": False,
         "properties": {
             "sequence": {"type": "integer", "minimum": 1, "description": "Exact record number."},
             "start": {"type": "string", "description": "Inclusive Beijing date or offset-aware RFC3339 timestamp; pair with end."},
             "end": {"type": "string", "description": "Inclusive Beijing date or offset-aware RFC3339 timestamp; pair with start."},
+            "keyword": {"type": "string", "maxLength": MAX_NOTE_CHARS,
+                        "description": "备注包含的文字，可与日期范围及编号组合，忽略首尾空白。"},
             "before": {"type": "string", "description": "Cursor returned by a prior call with the same filters."},
             "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Default 20, or 5 when including images; maximum 5 with images."},
             "include_images": {"type": "boolean", "default": False},
@@ -114,11 +116,14 @@ def _range(arguments):
 
 
 def list_timeline(drafts, arguments, url):
-    if not isinstance(arguments, dict) or set(arguments) - {"sequence", "start", "end", "before", "limit", "include_images"}:
+    if not isinstance(arguments, dict) or set(arguments) - TOOL["inputSchema"]["properties"].keys():
         raise ValueError("工具参数无效")
     sequence = arguments.get("sequence")
     if "sequence" in arguments:
         sequence = _sequence(sequence)
+    keyword = arguments.get("keyword", "")
+    if not isinstance(keyword, str) or len(keyword) > MAX_NOTE_CHARS:
+        raise ValueError(f"keyword 须为不超过 {MAX_NOTE_CHARS} 个字符的文本")
     include_images = arguments.get("include_images", False)
     if type(include_images) is not bool:
         raise ValueError("include_images 须为布尔值")
@@ -128,7 +133,7 @@ def list_timeline(drafts, arguments, url):
     before = arguments.get("before")
     if "before" in arguments and not isinstance(before, str):
         raise ValueError("before 须为分页游标")
-    result = drafts.timeline(before=before, limit=limit, sequence=sequence, **_range(arguments))
+    result = drafts.timeline(before=before, limit=limit, sequence=sequence, q=keyword, **_range(arguments))
     contents = []
     used = 0
     items = []

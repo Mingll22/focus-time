@@ -109,7 +109,7 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual([item["enabled"] for item in enabled["tools"]], [True, False, False, False])
         self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], enabled["tools"])
         self.assertEqual(tool["title"], "读取截图时间轴")
-        self.assertEqual(tool["description"], "按编号或时间范围读取截图和备注，可附带图片，按时间倒序排列。")
+        self.assertIn("备注关键词", tool["description"])
         self.assertIn("inputSchema", tool)
         self.assertIn("annotations", tool)
         name = tool["name"]
@@ -157,6 +157,8 @@ class McpHttpTests(unittest.TestCase):
         code, body, _ = self.rpc(token, "tools/list")
         tool, = body["result"]["tools"]
         self.assertEqual(tool["name"], "list_screenshot_timeline")
+        self.assertEqual(tool["title"], "读取截图时间轴")
+        self.assertIn("keyword", tool["inputSchema"]["properties"])
         self.assertTrue(tool["annotations"]["readOnlyHint"])
         self.assertEqual(self.rpc(token, "unknown")[1]["error"]["code"], -32601)
         self.assertEqual(self.rpc(token, "tools/call", {"name": "wrong"})[1]["error"]["code"], -32602)
@@ -298,6 +300,37 @@ class McpHttpTests(unittest.TestCase):
                      {"before": "bad"}, {"include_images": 1}, {"unexpected": 1}):
             with self.subTest(args=args):
                 self.assertTrue(self.call(token, args)["isError"])
+
+    def test_timeline_keyword_combines_with_date_and_sequence_before_pagination(self):
+        token = self.enable()
+        morning = datetime(2024, 3, 1, tzinfo=timezone.utc).timestamp()
+        first = self.drafts.create_note("会议纪要 100% Q4", created_at=morning)
+        self.drafts.create_note("独立事项 100x", created_at=morning + 60)
+        latest = self.drafts.create_note("Q4 会议纪要", created_at=morning + 120)
+        previous_day = self.drafts.create_note("Q4 会议纪要", created_at=morning - 86400)
+
+        def page(args):
+            return self.call(token, args)["structuredContent"]
+
+        def numbers(result):
+            return [row["sequence"] for row in result["items"]]
+
+        self.assertEqual(numbers(page({"keyword": "  q4  "})),
+                         [latest["sequence"], first["sequence"], previous_day["sequence"]])
+        self.assertEqual(numbers(page({"keyword": "100%"})), [first["sequence"]])
+        args = {"start": "2024-03-01", "end": "2024-03-01", "keyword": "会议纪要", "limit": 1}
+        first_page = page(args)
+        self.assertEqual(numbers(first_page), [latest["sequence"]])
+        next_page = page({**args, "before": first_page["next_before"]})
+        self.assertEqual(numbers(next_page), [first["sequence"]])
+        self.assertIsNone(next_page["next_before"])
+        self.assertEqual(numbers(page({**args, "sequence": first["sequence"]})), [first["sequence"]])
+        self.assertEqual(numbers(page({**args, "sequence": previous_day["sequence"]})), [])
+        self.assertEqual(numbers(page({**args, "sequence": first["sequence"], "keyword": "待办"})), [])
+        self.assertEqual(page({"keyword": " "}), page({}))
+        for bad in (None, 42, ["Q4"], "q" * 2001, "bad\0value"):
+            with self.subTest(keyword=bad):
+                self.assertTrue(self.call(token, {"keyword": bad})["isError"])
 
     def test_image_size_cap_and_missing_image_fallback(self):
         token = self.enable()

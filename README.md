@@ -95,12 +95,13 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 
 在「设置 → MCP」启用后，客户端使用 Streamable HTTP 连接同一端口的 `/mcp`。设置页可预览 Codex 的 `config.toml` 配置，授权值以掩码显示。启用后使用「复制配置」，即可将包含当前授权值的完整配置贴入 Codex。连接通过 `127.0.0.1`，默认关闭。关闭会撤销当前授权值，再次启用时生成新值。启用后可在「MCP 工具」查看工具说明并单独开关工具，工具偏好跨服务重启保留。
 
-只读工具 `list_screenshot_timeline` 返回倒序记录。按原样传回 `next_before` 可翻页，翻页时继续传入相同筛选条件。
+只读工具「读取截图时间轴」`list_screenshot_timeline` 返回倒序记录。日期范围、备注关键词、编号可单独使用，也可组合取交集。按原样传回 `next_before` 可翻页，翻页时继续传入相同筛选条件。
 
 | 参数 | 用法 |
 | --- | --- |
 | `sequence` | 正整数，匹配界面显示的 `#编号` |
 | `start`、`end` | 成对提供。使用 `YYYY-MM-DD` 时按北京时间含首尾日期，或使用带时区偏移的 RFC 3339 时间戳精确筛选 |
+| `keyword` | 搜索备注中包含的文字，忽略首尾空白和英文大小写，最多 2000 字符。留空时跳过此条件 |
 | `before`、`limit` | 分页游标和每页条数。默认 20 条，最多 50 条 |
 | `include_images` | 默认为 `false`，每条有图记录返回本机图片 URL。设为 `true` 时返回 MCP 图片内容，单页最多 5 条。图片超过内联限制时仍可使用 URL |
 
