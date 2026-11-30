@@ -278,7 +278,7 @@ function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
   <section class="panel analysis-chart-panel workspace-fill">${panelHead('一天中的专注分布',chartStyleControl('hourStyle','一天中的专注分布'))}<div class="hour-chart" id="hour-chart"></div></section>`;}
 function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
-  <section class="panel behavior-summary workspace-fill">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
+  <section class="panel behavior-summary workspace-fill">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'))}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
 let screenshotNodes, screenshotTimeline;
 const screenshotButton = (id,label,symbol,attrs='') =>
   arrow('screenshot-'+id,label,symbol,`id="screenshot-${id}" ${tip(label)} ${attrs}`);
@@ -446,7 +446,7 @@ function screenshotLayout(){return `
               aria-describedby="screenshot-note-status"></textarea>
             <div class="screenshot-actions screenshot-note-actions">
               <span id="screenshot-note-status" class="subtle" role="status"></span>
-              ${button('screenshot-save-attachment','保存图片','','soft','id="screenshot-save-attachment" hidden disabled')}
+              ${button('screenshot-retry-attachment','重试','','soft','id="screenshot-retry-attachment" aria-label="重试保存图片" hidden disabled')}
             </div>
           </div>
         </div>
