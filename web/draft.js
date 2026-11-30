@@ -950,17 +950,23 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 }
 
 function mountHotkeySettings(form, {request, onUpdate}) {
-  const input = form.querySelector('#screenshot-hotkey');
-  const button = document.querySelector('[form="hotkey-form"]');
+  const capture = form.querySelector('#screenshot-hotkey');
+  const label = form.querySelector('#hotkey-capture-label');
   const current = form.querySelector('#hotkey-current');
   const feedback = form.querySelector('#hotkey-feedback');
+  let status, applyingHotkey;
+  let recording = false;
 
-  function showStatus(status) {
-    input.value = status.hotkey;
-    current.textContent = status.hotkey_registered
-      ? '当前生效 · ' + status.hotkey
-      : '当前未注册 · ' + status.hotkey;
-    input.disabled = button.disabled = !status.hotkey_configurable;
+  function paint() {
+    capture.disabled = Boolean(applyingHotkey) || !status?.hotkey_configurable;
+    capture.toggleAttribute('data-recording', recording);
+    label.textContent = recording ? '按下组合键…' : applyingHotkey || '录入组合键';
+  }
+
+  function showStatus(nextStatus) {
+    status = nextStatus;
+    current.textContent = status.hotkey_registered ? '当前生效 · ' + status.hotkey :
+      status.hotkey_configurable ? '快捷键尚未注册' : '';
     onUpdate(status);
   }
 
@@ -969,30 +975,93 @@ function mountHotkeySettings(form, {request, onUpdate}) {
     feedback.classList.toggle('error', error);
   }
 
-  form.addEventListener('submit', async event => {
+  function cancelRecording() {
+    if (!recording) return;
+    recording = false;
+    showFeedback('');
+    paint();
+  }
+
+  capture.addEventListener('click', () => {
+    if (capture.disabled) return;
+    if (recording) {
+      cancelRecording();
+      return;
+    }
+    recording = true;
+    showFeedback('按 Ctrl 或 Alt + 字母、数字或功能键');
+    paint();
+  });
+
+  capture.addEventListener('blur', cancelRecording);
+  capture.addEventListener('keydown', event => {
+    if (!recording) return;
+    if (event.key === 'Tab' || event.key === 'Escape') {
+      if (event.key === 'Escape') event.preventDefault();
+      cancelRecording();
+      return;
+    }
+
+    if (event.isComposing || ['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'].includes(event.key)) return;
     event.preventDefault();
-    const hotkey = input.value;
-    input.disabled = button.disabled = true;
+    if (event.repeat) return;
+    if (!(event.ctrlKey || event.altKey) || event.metaKey || event.getModifierState('AltGraph')) {
+      showFeedback('请使用 Ctrl 或 Alt，可搭配 Shift', true);
+      return;
+    }
+
+    // Shift can change the reported key for a number-row digit to a symbol.
+    const key = event.shiftKey && /^Digit[0-9]$/.test(event.code) && !/^[0-9]$/.test(event.key) ?
+      event.code.at(-1) : event.key;
+    if (key === 'F12') {
+      showFeedback('F12 是系统保留键，请换一个组合键', true);
+      return;
+    }
+    if (event.code.startsWith('Numpad') || !/^(?:[a-zA-Z0-9]|F(?:[1-9]|1[0-9]|2[0-4]))$/.test(key)) {
+      showFeedback('请使用字母、数字或 F1–F24 作为主键', true);
+      return;
+    }
+
+    const modifiers = [];
+    if (event.ctrlKey) modifiers.push('Ctrl');
+    if (event.altKey) modifiers.push('Alt');
+    if (event.shiftKey) modifiers.push('Shift');
+    const hotkey = [...modifiers, key.toUpperCase()].join('+');
+    recording = false;
+    if (status.hotkey_registered && status.hotkey === hotkey) {
+      showFeedback('与当前生效的快捷键相同');
+      paint();
+      return;
+    }
+    void applyHotkey(hotkey);
+  });
+
+  async function applyHotkey(hotkey) {
+    applyingHotkey = hotkey;
+    paint();
     showFeedback('正在应用…');
     try {
-      showStatus(await request('/api/draft/hotkey', {method:'POST', body:JSON.stringify({hotkey})}));
-      showFeedback('已保存并生效');
+      const nextStatus = await request('/api/draft/hotkey', {
+        method:'POST', body:JSON.stringify({hotkey}),
+      });
+      showStatus(nextStatus);
+      showFeedback('快捷键已生效');
     } catch (error) {
-      input.disabled = button.disabled = false;
       showFeedback(error.message, true);
-      input.focus();
+    } finally {
+      applyingHotkey = undefined;
+      paint();
     }
-  });
+  }
 
   void request('/api/draft/hotkey').then(status => {
     showStatus(status);
-    if (!status.hotkey_registered) {
-      showFeedback(status.error || '当前服务未启用截图快捷键', Boolean(status.error));
-    }
+    paint();
+    if (status.error) showFeedback(status.error, true);
   }).catch(error => {
     current.textContent = '无法读取截图快捷键';
     showFeedback(error.message, true);
   });
 }
 
-if (typeof module !== 'undefined') module.exports = {draftPath, mergeScreenshotPage};
+if (typeof module !== 'undefined') module.exports = {draftPath, mergeScreenshotPage, mountHotkeySettings};
