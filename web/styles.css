@@ -212,9 +212,15 @@
 .settings-link[aria-current=page] {background:var(--blue-soft);color:var(--blue);font-weight:650}
 .settings-link:focus-visible {outline-offset:-3px}
 .settings-grid {min-width:0;background:transparent;border:0}
-.settings-grid .panel-title h2 {font-size:20px;font-weight:650;color:var(--ink)}
+.settings-actions {display:flex;justify-content:flex-end;margin-block-end:12px}
+.settings-grid #mcp-settings>.panel-head,
+.settings-grid [data-settings-panel=screenshot]>.panel-head>.panel-title,
+.settings-grid [data-settings-panel=screenshot]>.panel-head:not(:has(>button)) {display:none}
+.settings-grid [data-settings-panel=screenshot]>.panel-head {justify-content:flex-end}
+[data-settings-panel=display]>.preference-row:first-child {margin-block-start:0}
 .settings-grid :is(.setting-row h3,.preference-row>span) {color:var(--muted);font-size:13px;font-weight:650}
 .settings-grid #settings-form>.setting-row:first-child{border-top:0;padding-top:4px}
+#settings-feedback {display:block;min-block-size:1.6em;margin-block-start:8px}
 @media(max-width:760px) {
   .settings-layout {grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
   .settings-nav {

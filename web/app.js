@@ -50,6 +50,11 @@ const tip = text => `data-tip="${escapeHTML(text)}"`;
 const button = (action,text,symbol='',type='soft',extra='') => `<button type="button" class="button ${type}" data-action="${action}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 const arrow = (action,label,symbol='chevron',extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" ${extra}>${icon(symbol)}</button>`;
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
+const settingsSections = [
+  ['focus','专注','target'], ['screenshot','截图','camera'], ['mcp','MCP','link'],
+  ['export','导出','download'], ['display','显示','computer'], ['about','关于','info'],
+];
+
 const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['draft','camera','截图'],['settings','settings','设置']];
 $('#navigation').innerHTML=navItems.map(([id,symbol,label])=>`<a class="nav-link" href="#${id}" data-route="${id}" aria-label="${label}">${icon(symbol)}<span>${label}</span></a>`).join('');
 
@@ -134,7 +139,7 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
   </div>`;}
 function timelineLegend(){return `<div class="timeline-legend">${[['active','专注工作'],['away','离开/锁屏'],['paused','手动暂停'],['offline','未记录']].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
 function settingControl(key,title,min,max,step){
-  const value=model.status?.settings[key]??(key==='idle_minutes'?5:240);
+  const value=queuedFocusSettings.get(key)??applyingFocusSettings?.[key]??model.status?.settings[key]??(key==='idle_minutes'?5:240);
   return `<div class="setting-row">
     <h3><label for="${key}">${title}</label></h3>
     <div class="setting-edit">
@@ -152,11 +157,6 @@ function settingControl(key,title,min,max,step){
   </div>`;
 }
 function appearanceOptions(key,options){return `<div class="segmented" aria-label="${key==='theme'?'主题模式':'时间显示格式'}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
-const settingsSections = [
-  ['focus','专注','target'], ['screenshot','截图','camera'], ['mcp','MCP','link'],
-  ['export','导出','download'], ['display','显示','computer'], ['about','关于','info'],
-];
-
 function settingsLayout(){
   return `${pageHeading('设置')}
     <div class="panel settings-layout workspace-fill">
@@ -165,7 +165,6 @@ function settingsLayout(){
       </nav>
       <div class="panel settings-grid">
       <section data-settings-panel="focus" hidden>
-        ${panelHead('专注识别设置',`<button class="button" type="submit" form="settings-form" id="save-settings">${icon('save')}保存设置</button>`)}
         <form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>
           ${settingControl('idle_minutes','离开阈值',1,60,1)}
           ${settingControl('daily_goal_minutes','每日目标',15,1440,15)}
@@ -221,11 +220,10 @@ function settingsLayout(){
         </div>
       </section>
       <section class="export-card" data-settings-panel="export" hidden>
-        ${panelHead('数据导出',button('export','导出 CSV','download','soft'))}
+        <div class="settings-actions">${button('export','导出 CSV','download','soft')}</div>
         <div class="setting-row export-row">
           <div>
             <h3>日期范围</h3>
-            <p class="section-description">导出每日专注汇总，用于个人备份或进一步分析。</p>
           </div>
           <div>
             <div class="export-dates">
@@ -237,13 +235,11 @@ function settingsLayout(){
         </div>
       </section>
       <section data-settings-panel="display" hidden>
-        ${panelHead('界面与显示')}
         <div class="preference-row"><span>主题模式</span>${appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']])}</div>
         <div class="preference-row"><span>时间格式</span>${appearanceOptions('hour12',[[false,'24 小时制'],[true,'12 小时制']])}</div>
         <div class="preference-row"><span>显示鼓励语</span><button class="switch" role="switch" aria-label="显示鼓励语" aria-checked="${prefs.quotes}" data-action="quotes"></button></div>
       </section>
       <section data-settings-panel="about" hidden>
-        ${panelHead('关于')}
         <div class="about-content">
           <div>
             <div class="about-brand"><img src="/favicon.svg" alt=""><div><strong lang="en">Focus Time</strong><p class="subtle">专注当下，成就更好的自己。</p></div></div>
@@ -474,7 +470,81 @@ function renderShell(){
   if(rangeValue)$('[data-action="range"][aria-pressed="true"]')?.focus({preventScroll:true});
 }
 const collectorUnavailable=()=>!model.connected||!model.status||['offline','unknown'].includes(model.status.state);
-function syncSettingsForm(){const form=$('#settings-form');if(!form||!model.status||form.dataset.initialized||form.dataset.dirty)return;for(const key of ['idle_minutes','daily_goal_minutes']){$('#'+key).value=model.status.settings[key];$(`[data-sync="${key}"]`).value=model.status.settings[key];}form.dataset.initialized='true';}
+function setFocusSettingField(form,key,value){
+  $('#'+key,form).value=value;
+  $(`[data-sync="${key}"]`,form).value=value;
+}
+
+function syncSettingsForm(){
+  const form=$('#settings-form');
+  if(!form||!model.status||form.dataset.initialized)return;
+  for(const key of ['idle_minutes','daily_goal_minutes']){
+    const field=$('#'+key,form);
+    if(field.validity.valid&&!queuedFocusSettings.has(key)&&applyingFocusSettings?.[key]===undefined){
+      setFocusSettingField(form,key,model.status.settings[key]);
+    }
+  }
+  form.dataset.initialized='true';
+}
+
+const queuedFocusSettings=new Map();
+let focusSettingsTimer, applyingFocusSettings;
+
+function focusSettingsFeedback(){
+  const form=$('#settings-form');
+  if(!form)return;
+  const invalid=$('input[type=number]:invalid',form);
+  const feedback=$('#settings-feedback',form);
+  feedback.textContent=invalid?`请输入 ${invalid.min}–${invalid.max} 之间的整数。`:'';
+  feedback.classList.toggle('error',Boolean(invalid));
+}
+
+function queueFocusSetting(input,form){
+  const key=input.dataset.sync||input.id;
+  const field=$('#'+key,form);
+  if(input.dataset.sync)field.value=input.value;
+  if(field.validity.valid){
+    $(`[data-sync="${key}"]`,form).value=field.value;
+    queuedFocusSettings.set(key,field.valueAsNumber);
+  }else{
+    queuedFocusSettings.delete(key);
+  }
+  focusSettingsFeedback();
+  clearTimeout(focusSettingsTimer);
+  focusSettingsTimer=setTimeout(applyFocusSettings,250);
+}
+
+async function applyFocusSettings(){
+  if(applyingFocusSettings||!queuedFocusSettings.size)return;
+  const changes=Object.fromEntries(queuedFocusSettings);
+  queuedFocusSettings.clear();
+  applyingFocusSettings=changes;
+  try{
+    const settings=await request('/api/settings',{method:'POST',body:JSON.stringify(changes)});
+    if(model.status){
+      statusGeneration++;
+      model.status.settings=settings;
+    }else{
+      void refreshStatus();
+    }
+    const form=$('#settings-form');
+    if(form)for(const key of Object.keys(changes)){
+      const field=$('#'+key,form);
+      if(!queuedFocusSettings.has(key)&&field.validity.valid)setFocusSettingField(form,key,settings[key]);
+    }
+  }catch(error){
+    const form=$('#settings-form');
+    const previous=model.status?.settings;
+    if(form&&previous)for(const [key,value] of Object.entries(changes)){
+      if(!queuedFocusSettings.has(key)&&$('#'+key,form).valueAsNumber===value)setFocusSettingField(form,key,previous[key]);
+    }
+    notify('设置未生效。'+error.message,true);
+  }finally{
+    applyingFocusSettings=undefined;
+    focusSettingsFeedback();
+    if(queuedFocusSettings.size)void applyFocusSettings();
+  }
+}
 function paintStatus(){
   syncSettingsForm();
   const s=model.status;
@@ -1048,8 +1118,20 @@ async function toggle(){
 }
 async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify('导出范围须为 1–366 天，结束日期不能晚于今天。',true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await fetch(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('服务未能生成导出文件');const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('CSV 已生成并开始下载');}catch(exc){notify('导出失败：'+exc.message,true);}finally{control.disabled=false;}}
 document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind,changed=model[kind+'Filter']!==el.dataset.value;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else if(changed)void loadEvents(true);}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='activity-metric'){model.activityMetric=el.dataset.value;activityIndex=null;$$('[data-action="activity-metric"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintActivity();void loadData();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='quotes'){prefs.quotes=!prefs.quotes;el.setAttribute('aria-checked',String(prefs.quotes));storePrefs();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='reload-events'){void loadEvents();}});
-document.addEventListener('input',event=>{const input=event.target;if(input.id==='record-search'||input.id==='event-search'){const kind=input.id.split('-')[0];model[kind+'Query']=input.value;if(kind==='record')paintRecordTable();else paintEvents();return;}if(input.matches('[data-sync]')){$('#'+input.dataset.sync).value=input.value;}else if(['idle_minutes','daily_goal_minutes'].includes(input.id)){$(`[data-sync="${input.id}"]`).value=input.value;}if(input.closest('#settings-form')){input.closest('#settings-form').dataset.dirty='true';$('#settings-feedback').textContent='有未保存的更改';$('#settings-feedback').classList.remove('error');}});
-document.addEventListener('submit',async event=>{event.preventDefault();if(event.target.id==='range-form'){submitRange();}else if(event.target.id==='settings-form'){const idle=Number($('#idle_minutes').value),goal=Number($('#daily_goal_minutes').value);const feedback=$('#settings-feedback');if(!Number.isInteger(idle)||idle<1||idle>60||!Number.isInteger(goal)||goal<15||goal>1440){feedback.textContent='离开阈值须为 1–60，目标为 15–1440 分钟。';notify('请检查设置数值。',true);return;}const save=$('#save-settings');save.disabled=true;try{const settings=await request('/api/settings',{method:'POST',body:JSON.stringify({idle_minutes:idle,daily_goal_minutes:goal})});if(model.status)model.status.settings=settings;feedback.textContent='设置已保存';delete event.target.dataset.dirty;event.target.dataset.initialized='true';notify('设置已保存，将用于后续记录');}catch(exc){feedback.textContent='保存失败，输入已保留。';notify(exc.message,true);}finally{save.disabled=false;}}});
+document.addEventListener('input',event=>{
+  const input=event.target;
+  if(input.id==='record-search'||input.id==='event-search'){
+    const kind=input.id.split('-')[0];
+    model[kind+'Query']=input.value;
+    if(kind==='record')paintRecordTable();else paintEvents();
+  }else if(input.form?.id==='settings-form'){
+    queueFocusSetting(input,input.form);
+  }
+});
+document.addEventListener('submit',event=>{
+  event.preventDefault();
+  if(event.target.id==='range-form')submitRange();
+});
 let tipTarget=null;
 function showTip(target){
   const text=target?.dataset.tip,title=target?.dataset.chartTitle;if(!text&&!title)return;
