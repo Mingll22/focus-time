@@ -1,16 +1,20 @@
-"""Stateless, read-only MCP tool for the local screenshot timeline."""
+"""Stateless MCP tools for the local screenshot timeline."""
 import base64
+import binascii
 import json
+import logging
 import math
 import re
+import sqlite3
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 
-from .drafts import DraftImageMissing
+from .drafts import IMAGE_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing
 from .tracker import TZ
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 MAX_INLINE_BYTES = 8 * 1024 * 1024
+MAX_REQUEST_BYTES = 12 * 1024 * 1024
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 TIMESTAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]([0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]+))?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
 TOOL = {
@@ -28,9 +32,40 @@ TOOL = {
             "include_images": {"type": "boolean", "default": False},
         },
     },
-    "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+    "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
 }
-TOOLS = [TOOL]
+CREATE = {
+    "name": "create_screenshot_timeline_node", "title": "新建截图时间轴节点",
+    "description": "新建备注或图片节点，可指定带时区的创建时间。",
+    "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+        "note": {"type": "string", "description": "备注文本，最多 2000 字符。"},
+        "created_at": {"type": "string", "description": "带明确时区偏移的 RFC3339 时间；省略时使用当前时间。"},
+        "image": {"type": "object", "additionalProperties": False, "required": ["mimeType", "data"],
+                  "properties": {"mimeType": {"type": "string", "enum": list(IMAGE_TYPES)},
+                                 "data": {"type": "string", "description": "图片原始字节的 Base64，最多 8 MiB。"}}},
+    }},
+    "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+}
+UPDATE = {
+    "name": "update_screenshot_timeline_note", "title": "修改时间轴备注",
+    "description": "按编号完整替换备注；允许清空备注，图片保持不变。",
+    "inputSchema": {"type": "object", "additionalProperties": False, "required": ["sequence", "note"], "properties": {
+        "sequence": {"type": "integer", "minimum": 1}, "note": {"type": "string", "maxLength": 2000},
+    }},
+    "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
+}
+DELETE = {
+    "name": "delete_screenshot_timeline_node", "title": "删除时间轴节点",
+    "description": "按编号永久删除记录及其受管图片。",
+    "inputSchema": {"type": "object", "additionalProperties": False, "required": ["sequence"],
+                    "properties": {"sequence": {"type": "integer", "minimum": 1}}},
+    "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
+}
+TOOLS = [TOOL, CREATE, UPDATE, DELETE]
+
+
+def tool_enabled(settings, name):
+    return settings.get(name, name == TOOL["name"])
 
 
 def _timestamp(value):
@@ -82,8 +117,8 @@ def list_timeline(drafts, arguments, url):
     if not isinstance(arguments, dict) or set(arguments) - {"sequence", "start", "end", "before", "limit", "include_images"}:
         raise ValueError("工具参数无效")
     sequence = arguments.get("sequence")
-    if "sequence" in arguments and (type(sequence) is not int or sequence < 1 or sequence > 9223372036854775807):
-        raise ValueError("sequence 须为正整数")
+    if "sequence" in arguments:
+        sequence = _sequence(sequence)
     include_images = arguments.get("include_images", False)
     if type(include_images) is not bool:
         raise ValueError("include_images 须为布尔值")
@@ -119,6 +154,74 @@ def list_timeline(drafts, arguments, url):
             "structuredContent": structured}
 
 
+def _sequence(value):
+    if type(value) is not int or not 1 <= value <= 9223372036854775807:
+        raise ValueError("sequence 须为正整数")
+    return value
+
+
+def _node_result(node, url):
+    item = {"sequence": node["sequence"], "created_at": datetime.fromtimestamp(node["created_at"], TZ).isoformat(),
+            "note": node["note"], "image": None if node["url"] is None else {"name": node["name"], "url": url + node["url"]}}
+    return {"content": [{"type": "text", "text": json.dumps(item, ensure_ascii=False)}], "structuredContent": item}
+
+
+def create_timeline_node(drafts, arguments, url):
+    if not isinstance(arguments, dict) or set(arguments) - {"note", "created_at", "image"}:
+        raise ValueError("工具参数无效")
+    note = arguments.get("note", "")
+    if not isinstance(note, str):
+        raise ValueError("备注须为文本")
+    created_at = None
+    if "created_at" in arguments:
+        if not isinstance(arguments["created_at"], str):
+            raise ValueError("创建时间须为带时区的 RFC3339 时间")
+        try:
+            created_at = float(_timestamp(arguments["created_at"]))
+            datetime.fromtimestamp(created_at, TZ)
+        except (OverflowError, OSError) as exc:
+            raise ValueError("创建时间无效") from exc
+    if "image" not in arguments:
+        node = drafts.create_note(note, created_at=created_at)
+    else:
+        image = arguments["image"]
+        if (not isinstance(image, dict) or set(image) != {"mimeType", "data"}
+                or not isinstance(image["mimeType"], str) or image["mimeType"] not in IMAGE_TYPES
+                or not isinstance(image["data"], str)):
+            raise ValueError("图片须包含受支持的 mimeType 和 Base64 data")
+        if len(image["data"]) > ((MAX_INLINE_BYTES + 2) // 3) * 4:
+            raise ValueError("图片超过 8 MiB 限制")
+        try:
+            data = base64.b64decode(image["data"], validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("图片 Base64 无效") from exc
+        if len(data) > MAX_INLINE_BYTES:
+            raise ValueError("图片超过 8 MiB 限制")
+        mime = image["mimeType"]
+        node = drafts.import_bytes(data, "图片" + IMAGE_TYPES[mime], mime, note=note, created_at=created_at)
+    return _node_result(node, url)
+
+
+def update_timeline_note(drafts, arguments, url):
+    if not isinstance(arguments, dict) or set(arguments) != {"sequence", "note"}:
+        raise ValueError("工具参数无效")
+    node_id = drafts.node_id_for_sequence(_sequence(arguments["sequence"]))
+    return _node_result(drafts.update_note(node_id, arguments["note"]), url)
+
+
+def delete_timeline_node(drafts, arguments, url):
+    if not isinstance(arguments, dict) or set(arguments) != {"sequence"}:
+        raise ValueError("工具参数无效")
+    sequence = _sequence(arguments["sequence"])
+    drafts.delete(drafts.node_id_for_sequence(sequence, include_deleting=True))
+    result = {"sequence": sequence, "deleted": True}
+    return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "structuredContent": result}
+
+
+HANDLERS = {TOOL["name"]: list_timeline, CREATE["name"]: create_timeline_node,
+            UPDATE["name"]: update_timeline_note, DELETE["name"]: delete_timeline_node}
+
+
 def handle(message, drafts, url):
     """Return (HTTP status, JSON-RPC response or None)."""
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
@@ -149,15 +252,19 @@ def handle(message, drafts, url):
         response["result"] = {}
     elif method == "tools/list":
         settings = drafts.mcp_tool_settings()
-        response["result"] = {"tools": [tool for tool in TOOLS if settings.get(tool["name"], True)]}
+        response["result"] = {"tools": [tool for tool in TOOLS if tool_enabled(settings, tool["name"])]}
     elif method == "tools/call":
-        if params.get("name") != TOOL["name"] or not drafts.mcp_tool_settings().get(TOOL["name"], True):
+        name = params.get("name")
+        if not isinstance(name, str) or name not in HANDLERS or not tool_enabled(drafts.mcp_tool_settings(), name):
             response["error"] = {"code": -32602, "message": "Unknown tool"}
         else:
             try:
-                response["result"] = list_timeline(drafts, params.get("arguments", {}), url)
-            except (ValueError, TypeError) as exc:
+                response["result"] = HANDLERS[name](drafts, params.get("arguments", {}), url)
+            except (ValueError, TypeError, DraftImageMissing, DraftImageConflict, DraftDeleteError) as exc:
                 response["result"] = {"content": [{"type": "text", "text": str(exc)}], "isError": True}
+            except (OSError, sqlite3.Error):
+                logging.exception("MCP 时间轴操作失败")
+                response["result"] = {"content": [{"type": "text", "text": "操作失败，请查看本机服务日志"}], "isError": True}
     else:
         response["error"] = {"code": -32601, "message": "Method not found"}
     return 200, response

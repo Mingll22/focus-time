@@ -106,6 +106,16 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 
 每条记录含数据库序号、北京时间、完整备注及图片信息。备注保留原文，图片与记录通过结构化结果中的 `content_index` 关联。
 
+写入工具默认关闭，需在「设置 → MCP → MCP 工具」逐项启用。各开关独立保存；关闭 MCP 后再开启仍保留工具选择。使用同一授权值的客户端可调用已启用的工具：
+
+| 工具 | 参数与行为 |
+| --- | --- |
+| `create_screenshot_timeline_node` | `note` 为备注；`created_at` 可选，须为带明确时区偏移的 RFC 3339 时间，省略时使用当前时间；`image` 可选，为 `{"mimeType":"image/png","data":"<Base64>"}` 形式的单张图片。备注和图片至少提供一项。图片支持 PNG、JPEG、GIF、BMP，解码后最多 8 MiB，经验证后保存为受管副本；不读取客户端路径或 URL |
+| `update_screenshot_timeline_note` | `sequence` 和完整 `note` 必填，以新文本替换原备注；允许空文本，图片不变 |
+| `delete_screenshot_timeline_node` | `sequence` 必填，永久删除记录及其受管图片 |
+
+新建或修改成功时返回记录编号、时间、备注和图片信息，删除返回编号及 `deleted`。编号持续递增且删除后不复用，与创建时间排序相互独立。工具业务或存储错误通过 MCP 的 `isError` 返回；未启用的工具不能调用。
+
 ## 计时口径
 
 默认 5 分钟离开阈值，可改为 1–60 分钟。每日目标默认 240 分钟。

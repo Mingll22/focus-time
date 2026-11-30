@@ -1,6 +1,7 @@
 import base64
 import http.client
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -104,7 +105,8 @@ class McpHttpTests(unittest.TestCase):
         status, discovery, _ = self.rpc(token, "tools/list")
         self.assertEqual(status, 200)
         tool, = discovery["result"]["tools"]
-        self.assertEqual(enabled["tools"], [{**tool, "enabled": True}])
+        self.assertEqual(enabled["tools"][0], {**tool, "enabled": True})
+        self.assertEqual([item["enabled"] for item in enabled["tools"]], [True, False, False, False])
         self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], enabled["tools"])
         self.assertEqual(tool["title"], "读取截图时间轴")
         self.assertEqual(tool["description"], "按编号或时间范围读取截图和备注，可附带图片，按时间倒序排列。")
@@ -116,12 +118,12 @@ class McpHttpTests(unittest.TestCase):
             self.assertEqual(self.request("POST", "/api/draft/mcp", invalid)[0], 400)
         status, body, _ = self.request("POST", "/api/draft/mcp", {"tool": name, "enabled": False})
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["tools"], [{**tool, "enabled": False}])
+        self.assertEqual(json.loads(body)["tools"], [{**item, "enabled": False} for item in enabled["tools"]])
         self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], [])
         self.assertEqual(self.rpc(token, "tools/call", {"name": name, "arguments": {}})[1]["error"]["code"], -32602)
         self.stop_server()
         self.start_server()
-        self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], [{**tool, "enabled": False}])
+        self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], [{**item, "enabled": False} for item in enabled["tools"]])
         self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], [])
         status, body, _ = self.request("POST", "/api/draft/mcp", {"enabled": False})
         self.assertEqual(status, 200)
@@ -131,11 +133,11 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         restored = json.loads(body)
         self.assertNotEqual(restored["token"], token)
-        self.assertEqual(restored["tools"], [{**tool, "enabled": False}])
+        self.assertEqual(restored["tools"], [{**item, "enabled": False} for item in enabled["tools"]])
         self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], [])
         status, body, _ = self.request("POST", "/api/draft/mcp", {"tool": name, "enabled": True})
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["tools"], [{**tool, "enabled": True}])
+        self.assertEqual(json.loads(body)["tools"], enabled["tools"])
         self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], [tool])
         self.assertNotIn("error", self.rpc(restored["token"], "tools/call", {"name": name, "arguments": {}})[1])
 
@@ -158,6 +160,98 @@ class McpHttpTests(unittest.TestCase):
         self.assertTrue(tool["annotations"]["readOnlyHint"])
         self.assertEqual(self.rpc(token, "unknown")[1]["error"]["code"], -32601)
         self.assertEqual(self.rpc(token, "tools/call", {"name": "wrong"})[1]["error"]["code"], -32602)
+
+    def test_mutation_tools_authorization_persistence_and_managed_media(self):
+        token = self.enable()
+        create = "create_screenshot_timeline_node"
+        update = "update_screenshot_timeline_note"
+        delete = "delete_screenshot_timeline_node"
+
+        def tool(name, args, auth=None):
+            return self.rpc(token if auth is None else auth, "tools/call", {"name": name, "arguments": args})
+
+        def toggle(name, value):
+            code, data, _ = self.request("POST", "/api/draft/mcp", {"tool": name, "enabled": value})
+            self.assertEqual(code, 200)
+            return json.loads(data)
+
+        args = {"note": "有图", "created_at": "2024-03-01T12:00:00+08:00",
+                "image": {"mimeType": "image/png", "data": base64.b64encode(png()).decode()}}
+        self.assertEqual(tool(create, args)[1]["error"]["code"], -32602)
+        self.assertEqual(tool(create, args, auth="wrong")[0], 401)
+        self.assertEqual(self.drafts.timeline()["items"], [])
+        for name in (create, update, delete):
+            toggle(name, True)
+        discovery = self.rpc(token, "tools/list")[1]["result"]["tools"]
+        self.assertEqual([entry["name"] for entry in discovery], ["list_screenshot_timeline", create, update, delete])
+        hints = {entry["name"]: entry["annotations"] for entry in discovery}
+        self.assertEqual((hints[create]["readOnlyHint"], hints[create]["destructiveHint"], hints[create]["idempotentHint"]), (False, False, False))
+        self.assertEqual((hints[update]["readOnlyHint"], hints[update]["destructiveHint"], hints[update]["idempotentHint"]), (False, True, True))
+        self.assertEqual((hints[delete]["readOnlyHint"], hints[delete]["destructiveHint"], hints[delete]["idempotentHint"]), (False, True, True))
+        created = tool(create, args)[1]["result"]["structuredContent"]
+        sequence = created["sequence"]
+        self.assertEqual(created["created_at"], "2024-03-01T12:00:00+08:00")
+        self.assertNotIn("path", json.dumps(created))
+        files = list(self.drafts.images.iterdir())
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].read_bytes(), png())
+        toggle(update, False)
+        self.assertEqual(tool(update, {"sequence": sequence, "note": "禁用"})[1]["error"]["code"], -32602)
+        self.assertEqual(self.call(token, {"sequence": sequence})["structuredContent"]["items"][0]["note"], "有图")
+        toggle(update, True)
+        updated = tool(update, {"sequence": sequence, "note": ""})[1]["result"]["structuredContent"]
+        self.assertEqual(updated["note"], "")
+        self.assertEqual(files[0].read_bytes(), png())
+        later = tool(create, {"note": "更早时间", "created_at": "2020-01-01T00:00:00Z"})[1]["result"]["structuredContent"]
+        self.assertGreater(later["sequence"], sequence)
+        self.assertEqual([row["sequence"] for row in self.call(token, {})["structuredContent"]["items"]], [sequence, later["sequence"]])
+        toggle(delete, False)
+        self.assertEqual(tool(delete, {"sequence": sequence})[1]["error"]["code"], -32602)
+        self.assertTrue(files[0].exists())
+        toggle(delete, True)
+        self.assertTrue(tool(delete, {"sequence": later["sequence"]})[1]["result"]["structuredContent"]["deleted"])
+        toggle(update, False)
+        self.request("POST", "/api/draft/mcp", {"enabled": False})
+        self.stop_server()
+        self.start_server()
+        new_settings = json.loads(self.request("POST", "/api/draft/mcp", {"enabled": True})[1])
+        self.assertNotEqual(token, new_settings["token"])
+        token = new_settings["token"]
+        self.assertEqual([item["enabled"] for item in new_settings["tools"]], [True, True, False, True])
+        self.assertEqual(len(self.rpc(token, "tools/list")[1]["result"]["tools"]), 3)
+        toggle(update, True)
+        next_node = tool(create, {"note": "重启后"})[1]["result"]["structuredContent"]
+        self.assertGreater(next_node["sequence"], later["sequence"])
+        with sqlite3.connect(self.drafts.database) as db:
+            db.execute("UPDATE timeline SET deleting = 1 WHERE sequence = ?", (sequence,))
+        self.assertTrue(tool(update, {"sequence": sequence, "note": "不可见"})[1]["result"]["isError"])
+        self.assertEqual(tool(delete, {"sequence": sequence})[1]["result"]["structuredContent"], {"sequence": sequence, "deleted": True})
+        self.assertFalse(files[0].exists())
+        self.assertEqual(self.call(token, {"sequence": sequence})["structuredContent"]["items"], [])
+        self.assertTrue(tool(delete, {"sequence": sequence})[1]["result"]["isError"])
+
+    def test_mutation_validation_and_storage_error_are_tool_errors(self):
+        token = self.enable()
+        create = "create_screenshot_timeline_node"
+        for name in (create, "update_screenshot_timeline_note", "delete_screenshot_timeline_node"):
+            self.request("POST", "/api/draft/mcp", {"tool": name, "enabled": True})
+        def result(name, args):
+            return self.rpc(token, "tools/call", {"name": name, "arguments": args})[1]["result"]
+        for args in ({}, {"note": "  "}, {"note": None}, {"note": "x", "created_at": "2024-01-01T00:00:00"},
+                     {"note": "x", "created_at": "2024-01-01T00:00:00+01:99"},
+                     {"note": "x", "created_at": 1}, {"image": {"mimeType": "image/png", "data": "%%%"}},
+                     {"image": {"mimeType": "image/png", "data": base64.b64encode(b"invalid").decode()}},
+                     {"image": {"mimeType": "image/jpeg", "data": base64.b64encode(png()).decode()}},
+                     {"note": "x", "path": "/tmp/a.png"}):
+            with self.subTest(args=args):
+                self.assertTrue(result(create, args)["isError"])
+        with patch("focus.mcp.MAX_INLINE_BYTES", 2):
+            self.assertTrue(result(create, {"image": {"mimeType": "image/png", "data": base64.b64encode(png()).decode()}})["isError"])
+        self.assertTrue(result("update_screenshot_timeline_note", {"sequence": True, "note": "x"})["isError"])
+        self.assertTrue(result("delete_screenshot_timeline_node", {"sequence": 999})["isError"])
+        with patch.object(self.drafts, "create_note", side_effect=OSError("disk")), self.assertLogs(level="ERROR"):
+            self.assertTrue(result(create, {"note": "x"})["isError"])
+        self.assertEqual(self.drafts.timeline()["items"], [])
 
     def test_time_filters_keyset_sequence_and_real_image(self):
         token = self.enable()

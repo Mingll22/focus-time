@@ -194,7 +194,8 @@ function settingsLayout(){
         <pre class="mcp-config" aria-labelledby="mcp-config-label"><code id="mcp-config"></code></pre>
         <section class="mcp-tools" id="mcp-tools" aria-labelledby="mcp-tools-label" hidden>
           <h3 id="mcp-tools-label">MCP 工具</h3>
-          <ul id="mcp-tool-list"></ul>
+          <div class="mcp-tool-columns" aria-hidden="true"><span>名称</span><span>描述</span><span>启用</span></div>
+          <ul id="mcp-tool-list" aria-labelledby="mcp-tools-label"></ul>
         </section>
       </section>
       <section class="panel export-card">
@@ -261,11 +262,11 @@ function mountMcpSettings(panel){
     const tools=settings?.enabled ? settings.tools : [];
     toolSection.hidden=!tools.length;
     markup('#mcp-tool-list',tools.map(({name,title,description},index)=>`<li class="mcp-tool">
-      <div>
+      <div class="mcp-tool-identity">
         <strong id="mcp-tool-${index}">${escapeHTML(title||name)}</strong>
         <code class="mcp-tool-name">${escapeHTML(name)}</code>
-        <p class="section-description" id="mcp-description-${index}">${escapeHTML(description)}</p>
       </div>
+      <p class="mcp-tool-description" id="mcp-description-${index}">${escapeHTML(description)}</p>
       <button class="switch" type="button" role="switch" data-mcp-tool="${escapeHTML(name)}"
         aria-labelledby="mcp-tool-${index}" aria-describedby="mcp-description-${index}"></button>
     </li>`).join(''));
@@ -287,7 +288,8 @@ function mountMcpSettings(panel){
     paintTools();
   }
 
-  async function update(changes){
+  async function update(changes,control){
+    const restoreFocus=control===document.activeElement;
     pending=true;
     const saving=changes!==undefined;
     paintMcp();
@@ -301,14 +303,15 @@ function mountMcpSettings(panel){
     }finally{
       pending=false;
       paintMcp();
+      if(restoreFocus&&control.isConnected&&!control.disabled&&document.activeElement===document.body)control.focus({preventScroll:true});
     }
   }
 
-  toggle.addEventListener('click',()=>void update({enabled:!settings.enabled}));
+  toggle.addEventListener('click',()=>void update({enabled:!settings.enabled},toggle));
   toolList.addEventListener('click',event=>{
     const control=event.target.closest('[data-mcp-tool]');
     if(!control||control.disabled)return;
-    void update({tool:control.dataset.mcpTool,enabled:control.getAttribute('aria-checked')!=='true'});
+    void update({tool:control.dataset.mcpTool,enabled:control.getAttribute('aria-checked')!=='true'},control);
   });
   retry.addEventListener('click',()=>void update());
   copy.addEventListener('click',async ()=>{

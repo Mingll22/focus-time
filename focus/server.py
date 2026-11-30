@@ -181,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
     def mcp_settings(self, drafts, token):
         settings = drafts.mcp_tool_settings() if token is not None else {}
         return {"enabled": token is not None, "url": f"http://127.0.0.1:{self.server.server_port}/mcp", "token": token,
-                "tools": [{**tool, "enabled": settings.get(tool["name"], True)} for tool in mcp.TOOLS] if token is not None else []}
+                "tools": [{**tool, "enabled": mcp.tool_enabled(settings, tool["name"])} for tool in mcp.TOOLS] if token is not None else []}
 
     def mcp_request(self, method):
         drafts = self.draft_store()
@@ -214,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": "仅接受 application/json"}, 415)
             return
         try:
-            body = json.loads(self.read_body(32 * 1024))
+            body = json.loads(self.read_body(mcp.MAX_REQUEST_BYTES))
         except (ValueError, UnicodeDecodeError):
             self.json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
             return
