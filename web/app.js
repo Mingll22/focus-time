@@ -58,10 +58,15 @@ const tip = text => `data-tip="${escapeHTML(text)}"`;
 const button = (action,text,symbol='',type='soft',extra='') => `<button type="button" class="button ${type}" data-action="${action}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 const arrow = (action,label,symbol='chevron',extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" ${extra}>${icon(symbol)}</button>`;
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
+const settingsSections = [
+  ['focus','专注','target'], ['screenshot','截图','camera'], ['mcp','MCP','link'],
+  ['export','导出','download'], ['display','显示','computer'], ['about','关于','info'],
+];
+
 const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['draft','camera','截图'],['settings','settings','设置']];
 $('#navigation').innerHTML=navItems.map(([id,symbol,label])=>`<a class="nav-link" href="#${id}" data-route="${id}" aria-label="${label}">${icon(symbol)}<span>${label}</span></a>`).join('');
 
-const model={today:isoToday(),view:'overview',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,inputSummary:null,events:[],eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
+const model={today:isoToday(),view:'overview',settingsSection:'focus',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,activityMetric:'duration',analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,activity:null,activityError:false,prior:null,todayReport:null,day:null,annual:null,dayReport:null,inputSummary:null,events:[],eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
 let loadGeneration=0,statusGeneration=0,notifyTimer,statusTimer,reportTimer,actionBusy=false,dialogReturn,dialogReturnKey,calendarState,rangeDraft,eventRequest;
 const renderedMarkup = new WeakMap();
 function markup(selector,html){const el=$(selector);if(!el||renderedMarkup.get(el)===html)return;renderedMarkup.set(el,html);const active=document.activeElement;const key=el.contains(active)?active.dataset.focus:null;el.innerHTML=html;if(key){const target=$$('[data-focus]',el).find(n=>n.dataset.focus===key);target?.focus({preventScroll:true});}}
@@ -124,7 +129,7 @@ function dayControls(isToday){
 }
 function overviewLayout(){const isToday=model.selectedDay===model.today;return `
   ${pageHeading(isToday?'今天':'当日记录',dayControls(isToday))}
-  <div class="overview-grid">
+  <div class="overview-grid workspace-fill">
     ${isToday?`<section class="panel focus-stage" aria-label="今日专注进度">
       <div class="focus-summary">
         <div class="goal"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle id="goal-arc" class="ring-value" cx="100" cy="100" r="86" stroke-dasharray="0 541"/></svg><div class="ring-content"><span id="goal-total">${duration(null)}</span><small>今日专注时长</small></div></div><div class="goal-foot" id="goal-foot"></div></div>
@@ -141,7 +146,7 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
   </div>`;}
 function timelineLegend(){return `<div class="timeline-legend">${[['active','专注工作'],['away','离开/锁屏'],['paused','手动暂停'],['offline','未记录']].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
 function settingControl(key,title,min,max,step){
-  const value=model.status?.settings[key]??(key==='idle_minutes'?5:240);
+  const value=queuedFocusSettings.get(key)??applyingFocusSettings?.[key]??model.status?.settings[key]??(key==='idle_minutes'?5:240);
   return `<div class="setting-row">
     <h3><label for="${key}">${title}</label></h3>
     <div class="setting-edit">
@@ -161,69 +166,60 @@ function settingControl(key,title,min,max,step){
 function appearanceOptions(key,options){const labels={theme:'主题模式',palette:'配色',hour12:'时间显示格式'};return `<div class="segmented" aria-label="${labels[key]}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
 function settingsLayout(){
   return `${pageHeading('设置')}
-    <div class="stack settings-grid">
-      <section class="panel">
-        ${panelHead('专注识别设置',`<button class="button" type="submit" form="settings-form" id="save-settings">${icon('save')}保存设置</button>`)}
+    <div class="panel settings-layout workspace-fill">
+      <nav class="settings-nav" aria-label="设置分类">
+        ${settingsSections.map(([id,label,symbol])=>`<a class="settings-link" href="#settings/${id}" data-settings-link="${id}">${icon(symbol)}<span>${label}</span></a>`).join('')}
+      </nav>
+      <div class="panel settings-grid">
+      <section data-settings-panel="focus" hidden>
         <form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>
           ${settingControl('idle_minutes','离开阈值',1,60,1)}
           ${settingControl('daily_goal_minutes','每日目标',15,1440,15)}
           <p id="settings-feedback" class="save-feedback" aria-live="polite"></p>
         </form>
       </section>
-      <section class="panel">
-        ${panelHead('截图',`<button class="button" type="submit" form="hotkey-form" disabled>${icon('save')}保存快捷键</button>`)}
+      <section data-settings-panel="screenshot" hidden>
+        ${panelHead('截图')}
         <form id="hotkey-form">
           <div class="setting-row">
             <div>
-              <h3><label for="screenshot-hotkey">截图快捷键</label></h3>
+              <h3 id="hotkey-title">截图快捷键</h3>
               <p id="hotkey-current" class="section-description">正在读取快捷键…</p>
             </div>
             <div>
-              <input id="screenshot-hotkey" class="hotkey-input" maxlength="48" placeholder="Ctrl+Alt+S"
-                aria-describedby="hotkey-current hotkey-feedback" spellcheck="false" autocomplete="off" required disabled>
+              <button type="button" class="button outline hotkey-input hotkey-capture" id="screenshot-hotkey"
+                aria-labelledby="hotkey-capture-label hotkey-title" aria-describedby="hotkey-current hotkey-feedback" disabled>
+                ${icon('keyboard')}<span id="hotkey-capture-label">录入组合键</span>
+              </button>
             </div>
           </div>
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
         </form>
       </section>
-      <section class="panel" id="mcp-settings">
+      <section id="mcp-settings" data-settings-panel="mcp" hidden>
         ${panelHead('MCP')}
-        <div class="setting-row">
-          <div>
-            <h3 id="mcp-switch-label">允许读取截图时间轴</h3>
-            <p class="section-description">开启后，持有授权值的本机客户端可读取截图和备注。</p>
-          </div>
+        <div class="setting-row mcp-switch-row">
+          <h3 id="mcp-switch-label">开启 MCP</h3>
           <button type="button" class="switch" id="mcp-switch" role="switch" aria-labelledby="mcp-switch-label"
-            aria-describedby="mcp-status" aria-checked="false" disabled></button>
+            aria-checked="false" disabled></button>
         </div>
-        <div class="setting-row">
-          <div>
-            <h3><label for="mcp-url">连接地址</label></h3>
-            <p class="section-description">Streamable HTTP</p>
-          </div>
-          <div class="mcp-connection">
-            <input class="hotkey-input" id="mcp-url" type="text" readonly>
-            ${arrow('mcp-copy-url','复制连接地址','copy', 'id="mcp-copy-url" ' + tip('复制连接地址') + ' disabled')}
-          </div>
+        <div class="mcp-config-head">
+          <h3 id="mcp-config-label">config.toml</h3>
+          ${arrow('mcp-copy-config','复制配置','copy','id="mcp-copy-config" '+tip('复制配置')+' disabled')}
+          ${arrow('mcp-retry','重新读取','refresh','id="mcp-retry" '+tip('重新读取')+' hidden')}
         </div>
-        <div class="setting-row">
-          <div>
-            <h3>授权</h3>
-            <p class="section-description">在客户端的 Authorization 请求头中填写授权值。</p>
-          </div>
-          <div>${button('mcp-copy-auth','复制授权值','copy','outline','id="mcp-copy-auth" disabled')}</div>
-        </div>
-        <div class="mcp-feedback">
-          <p id="mcp-status" class="save-feedback" role="status">正在读取 MCP 设置…</p>
-          ${button('mcp-retry','重新读取','refresh','quiet','id="mcp-retry" hidden')}
-        </div>
+        <pre class="mcp-config" aria-labelledby="mcp-config-label"><code id="mcp-config"></code></pre>
+        <section class="mcp-tools" id="mcp-tools" aria-labelledby="mcp-tools-label" hidden>
+          <h3 id="mcp-tools-label">MCP 工具</h3>
+          <div class="mcp-tool-columns" aria-hidden="true"><span>名称</span><span>描述</span><span>启用</span></div>
+          <ul id="mcp-tool-list" aria-labelledby="mcp-tools-label"></ul>
+        </section>
       </section>
-      <section class="panel export-card">
-        ${panelHead('数据导出',button('export','导出 CSV','download','soft'))}
+      <section class="export-card" data-settings-panel="export" hidden>
+        <div class="settings-actions">${button('export','导出 CSV','download','soft')}</div>
         <div class="setting-row export-row">
           <div>
             <h3>日期范围</h3>
-            <p class="section-description">导出每日专注汇总，用于个人备份或进一步分析。</p>
           </div>
           <div>
             <div class="export-dates">
@@ -234,14 +230,12 @@ function settingsLayout(){
           </div>
         </div>
       </section>
-      <section class="panel">
-        ${panelHead(icon('computer')+' 界面与显示')}
+      <section data-settings-panel="display" hidden>
         <div class="preference-row"><span>主题模式</span>${appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']])}</div>
         <div class="preference-row"><span>时间格式</span>${appearanceOptions('hour12',[[false,'24 小时制'],[true,'12 小时制']])}</div>
         <div class="preference-row"><span>配色</span>${appearanceOptions('palette',[['soft','柔和'],['clear','清亮']])}</div>
       </section>
-      <section class="panel">
-        ${panelHead('关于')}
+      <section data-settings-panel="about" hidden>
         <div class="about-content">
           <div>
             <div class="about-brand"><img src="/favicon.svg" alt=""><div><strong lang="en">Focus Time</strong></div></div>
@@ -250,68 +244,118 @@ function settingsLayout(){
           <div class="about-links">${button('help','使用帮助','file','quiet')}${button('privacy','数据与隐私','','quiet')}</div>
         </div>
       </section>
+      </div>
     </div>`;
 }
+
+function paintSettingsSection(main){
+  const section=model.settingsSection;
+  for(const link of $$('[data-settings-link]',main)){
+    if(link.dataset.settingsLink===section)link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  for(const panel of $$('[data-settings-panel]',main)){
+    panel.hidden=panel.dataset.settingsPanel!==section;
+  }
+  const panel=$(`[data-settings-panel="${section}"]`,main);
+  if(panel.dataset.mounted)return;
+  panel.dataset.mounted='true';
+  if(section==='screenshot'){
+    mountHotkeySettings($('#hotkey-form',panel),{request,onUpdate:status=>screenshotTimeline?.showNative(status)});
+  }else if(section==='mcp'){
+    mountMcpSettings(panel);
+  }
+}
+
 function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
   <section class="panel analysis-summary" aria-label="统计摘要与半年热力图"><div id="statistics"></div><div class="stale-note" id="statistics-note"></div>${heatmapSummary()}</section>
   <section class="panel activity-panel">${panelHead('活动趋势',`<div class="activity-controls"><div class="segmented" aria-label="活动趋势指标">${[['duration','专注时长'],['count','活动次数']].map(([v,t])=>`<button data-action="activity-metric" data-value="${v}" aria-pressed="${model.activityMetric===v}">${t}</button>`).join('')}</div><span class="activity-granularity" id="activity-granularity"></span></div>`)}<div id="activity-chart"></div><p class="stale-note" id="activity-note"></p></section>
-  <div class="analysis-charts"><section class="panel">${panelHead('<span id="daily-chart-title">每日专注时长</span>')}<div class="chart" id="daily-chart"></div></section><section class="panel">${panelHead('一天中的专注分布','', '所选范围累计')}<div class="hour-chart" id="hour-chart"></div></section></div>`;}
+  <div class="analysis-charts workspace-fill"><section class="panel">${panelHead('<span id="daily-chart-title">每日专注时长</span>')}<div class="chart" id="daily-chart"></div></section><section class="panel">${panelHead('一天中的专注分布','', '所选范围累计')}<div class="hour-chart" id="hour-chart"></div></section></div>`;}
 function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
-  <section class="panel behavior-summary">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
+  <section class="panel behavior-summary workspace-fill">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'最新优先')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
 let screenshotNodes, screenshotTimeline;
 const screenshotButton = (id,label,symbol,attrs='') =>
   arrow('screenshot-'+id,label,symbol,`id="screenshot-${id}" ${tip(label)} ${attrs}`);
+function formatMcpConfig(url, token){
+  return [
+    '[mcp_servers.focus_time]',
+    'url = ' + JSON.stringify(url),
+    'http_headers = { Authorization = ' + JSON.stringify('Bearer ' + token) + ' }',
+    '',
+  ].join('\n');
+}
+
 function mountMcpSettings(panel){
-  const toggle=$('#mcp-switch',panel), url=$('#mcp-url',panel), status=$('#mcp-status',panel);
-  const copyURL=$('#mcp-copy-url',panel), copyAuth=$('#mcp-copy-auth',panel), retry=$('#mcp-retry',panel);
-  let settings, pending=false;
+  const toggle=$('#mcp-switch',panel), preview=$('#mcp-config',panel);
+  const copy=$('#mcp-copy-config',panel), retry=$('#mcp-retry',panel);
+  const toolSection=$('#mcp-tools',panel), toolList=$('#mcp-tool-list',panel);
+  let settings, pending=false, failed=false;
+
+  function paintTools(){
+    const tools=settings?.enabled ? settings.tools : [];
+    toolSection.hidden=!tools.length;
+    markup('#mcp-tool-list',tools.map(({name,title,description},index)=>`<li class="mcp-tool">
+      <div class="mcp-tool-identity">
+        <strong id="mcp-tool-${index}">${escapeHTML(title||name)}</strong>
+        <code class="mcp-tool-name">${escapeHTML(name)}</code>
+      </div>
+      <p class="mcp-tool-description" id="mcp-description-${index}">${escapeHTML(description)}</p>
+      <button class="switch" type="button" role="switch" data-mcp-tool="${escapeHTML(name)}"
+        aria-labelledby="mcp-tool-${index}" aria-describedby="mcp-description-${index}"></button>
+    </li>`).join(''));
+    $$('[data-mcp-tool]',toolList).forEach((control,index)=>{
+      control.setAttribute('aria-checked',String(tools[index].enabled));
+      control.disabled=pending||failed;
+    });
+  }
 
   function paintMcp(){
+    panel.setAttribute('aria-busy',String(pending));
     toggle.setAttribute('aria-checked',String(Boolean(settings?.enabled)));
-    toggle.disabled=copyURL.disabled=pending||!settings;
-    copyAuth.disabled=pending||!settings?.enabled;
+    toggle.disabled=pending||failed||!settings;
+    copy.disabled=pending||!settings?.enabled;
+    copy.hidden=failed;
+    retry.hidden=!failed;
     retry.disabled=pending;
-    url.value=settings?.url??'';
+    preview.textContent=formatMcpConfig(settings?.url??new URL('/mcp',location.origin).href,'••••••••');
+    paintTools();
   }
 
-  function feedback(message,error=false){
-    status.textContent=message;
-    status.classList.toggle('error',error);
-  }
-
-  async function update(enabled){
+  async function update(changes,control){
+    const restoreFocus=control===document.activeElement;
     pending=true;
-    const saving=enabled!==undefined;
+    const saving=changes!==undefined;
     paintMcp();
-    feedback(saving?'正在保存 MCP 设置…':'正在读取 MCP 设置…');
     try{
-      const options=saving?{method:'POST',body:JSON.stringify({enabled})}:{};
+      const options=saving?{method:'POST',body:JSON.stringify(changes)}:{};
       settings=await request('/api/draft/mcp',options);
-      retry.hidden=true;
-      feedback(settings.enabled?'已启用':'未启用');
+      failed=false;
     }catch(error){
-      retry.hidden=false;
-      feedback((saving?'MCP 设置保存失败。':'MCP 设置读取失败。')+error.message,true);
+      failed=true;
+      notify((saving?'MCP 设置保存失败。':'MCP 设置读取失败。')+error.message,true);
     }finally{
       pending=false;
       paintMcp();
+      if(restoreFocus&&control.isConnected&&!control.disabled&&document.activeElement===document.body)control.focus({preventScroll:true});
     }
   }
 
-  async function copy(value,message){
-    try{
-      await navigator.clipboard.writeText(value);
-      feedback(message);
-    }catch{
-      feedback('复制失败，请检查浏览器剪贴板权限。',true);
-    }
-  }
-
-  toggle.addEventListener('click',()=>void update(!settings.enabled));
+  toggle.addEventListener('click',()=>void update({enabled:!settings.enabled},toggle));
+  toolList.addEventListener('click',event=>{
+    const control=event.target.closest('[data-mcp-tool]');
+    if(!control||control.disabled)return;
+    void update({tool:control.dataset.mcpTool,enabled:control.getAttribute('aria-checked')!=='true'},control);
+  });
   retry.addEventListener('click',()=>void update());
-  copyURL.addEventListener('click',()=>void copy(settings.url,'连接地址已复制'));
-  copyAuth.addEventListener('click',()=>void copy('Bearer '+settings.token,'授权值已复制'));
+  copy.addEventListener('click',async ()=>{
+    try{
+      await navigator.clipboard.writeText(formatMcpConfig(settings.url,settings.token));
+      notify('配置已复制');
+    }catch{
+      notify('复制失败，请检查浏览器剪贴板权限。',true);
+    }
+  });
   void update();
 }
 
@@ -320,7 +364,7 @@ function screenshotLayout(){return `
     <kbd id="screenshot-shortcut" hidden></kbd>
     <span id="screenshot-native-status" class="subtle" hidden></span>
   </div>`)}
-  <div class="panel screenshot-workspace">
+  <div class="panel screenshot-workspace workspace-fill">
     <section class="screenshot-history" id="screenshot-history" aria-label="截图记录">
       <div class="screenshot-bar">
         <div class="screenshot-actions">
@@ -429,12 +473,11 @@ function renderShell(){
     }else{
       screenshotTimeline.refreshDateLabels();
     }
+  }else if(model.view==='settings'){
+    if(main.dataset.view!=='settings')main.innerHTML=settingsLayout();
+    paintSettingsSection(main);
   }else{
-    main.innerHTML=({overview:overviewLayout,settings:settingsLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
-    if(model.view==='settings'){
-      mountHotkeySettings($('#hotkey-form'),{request,onUpdate:status=>screenshotTimeline?.showNative(status)});
-      mountMcpSettings($('#mcp-settings'));
-    }
+    main.innerHTML=({overview:overviewLayout,analysis:analysisLayout,behavior:behaviorLayout}[model.view])();
   }
   main.dataset.view=model.view;
   $$('.nav-link').forEach(el=>{
@@ -451,7 +494,81 @@ function renderShell(){
   if(rangeValue)$('[data-action="range"][aria-pressed="true"]')?.focus({preventScroll:true});
 }
 const collectorUnavailable=()=>!model.connected||!model.status||['offline','unknown'].includes(model.status.state);
-function syncSettingsForm(){const form=$('#settings-form');if(!form||!model.status||form.dataset.initialized||form.dataset.dirty)return;for(const key of ['idle_minutes','daily_goal_minutes']){$('#'+key).value=model.status.settings[key];$(`[data-sync="${key}"]`).value=model.status.settings[key];}form.dataset.initialized='true';}
+function setFocusSettingField(form,key,value){
+  $('#'+key,form).value=value;
+  $(`[data-sync="${key}"]`,form).value=value;
+}
+
+function syncSettingsForm(){
+  const form=$('#settings-form');
+  if(!form||!model.status||form.dataset.initialized)return;
+  for(const key of ['idle_minutes','daily_goal_minutes']){
+    const field=$('#'+key,form);
+    if(field.validity.valid&&!queuedFocusSettings.has(key)&&applyingFocusSettings?.[key]===undefined){
+      setFocusSettingField(form,key,model.status.settings[key]);
+    }
+  }
+  form.dataset.initialized='true';
+}
+
+const queuedFocusSettings=new Map();
+let focusSettingsTimer, applyingFocusSettings;
+
+function focusSettingsFeedback(){
+  const form=$('#settings-form');
+  if(!form)return;
+  const invalid=$('input[type=number]:invalid',form);
+  const feedback=$('#settings-feedback',form);
+  feedback.textContent=invalid?`请输入 ${invalid.min}–${invalid.max} 之间的整数。`:'';
+  feedback.classList.toggle('error',Boolean(invalid));
+}
+
+function queueFocusSetting(input,form){
+  const key=input.dataset.sync||input.id;
+  const field=$('#'+key,form);
+  if(input.dataset.sync)field.value=input.value;
+  if(field.validity.valid){
+    $(`[data-sync="${key}"]`,form).value=field.value;
+    queuedFocusSettings.set(key,field.valueAsNumber);
+  }else{
+    queuedFocusSettings.delete(key);
+  }
+  focusSettingsFeedback();
+  clearTimeout(focusSettingsTimer);
+  focusSettingsTimer=setTimeout(applyFocusSettings,250);
+}
+
+async function applyFocusSettings(){
+  if(applyingFocusSettings||!queuedFocusSettings.size)return;
+  const changes=Object.fromEntries(queuedFocusSettings);
+  queuedFocusSettings.clear();
+  applyingFocusSettings=changes;
+  try{
+    const settings=await request('/api/settings',{method:'POST',body:JSON.stringify(changes)});
+    if(model.status){
+      statusGeneration++;
+      model.status.settings=settings;
+    }else{
+      void refreshStatus();
+    }
+    const form=$('#settings-form');
+    if(form)for(const key of Object.keys(changes)){
+      const field=$('#'+key,form);
+      if(!queuedFocusSettings.has(key)&&field.validity.valid)setFocusSettingField(form,key,settings[key]);
+    }
+  }catch(error){
+    const form=$('#settings-form');
+    const previous=model.status?.settings;
+    if(form&&previous)for(const [key,value] of Object.entries(changes)){
+      if(!queuedFocusSettings.has(key)&&$('#'+key,form).valueAsNumber===value)setFocusSettingField(form,key,previous[key]);
+    }
+    notify('设置未生效。'+error.message,true);
+  }finally{
+    applyingFocusSettings=undefined;
+    focusSettingsFeedback();
+    if(queuedFocusSettings.size)void applyFocusSettings();
+  }
+}
 function paintStatus(){
   syncSettingsForm();
   const s=model.status;
@@ -757,8 +874,16 @@ async function refreshStatus(){
 async function route(){
   if(dialog.open)dialog.close();hideTip();
   if(location.hash==='#main'){$('#main').focus();return;}
-  window.scrollTo(0,0);
   const [raw,day]=location.hash.slice(1).split('/');
+  if(raw==='settings'){
+    model.settingsSection=settingsSections.some(([id])=>id===day)?day:'focus';
+    const main=$('#main');
+    if(model.view==='settings'&&main.dataset.view==='settings'){
+      paintSettingsSection(main);
+      return;
+    }
+  }
+  window.scrollTo(0,0);
   if(raw==='records'){location.replace(`#overview/${validDate(day||'')&&day<=model.today?day:model.today}`);return;}
   model.view=navItems.some(([id])=>id===raw)?raw:'overview';
   if(model.view!=='analysis')model.analysisRangeBeforeDay=null;
@@ -1017,8 +1142,20 @@ async function toggle(){
 }
 async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify('导出范围须为 1–366 天，结束日期不能晚于今天。',true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await fetch(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('服务未能生成导出文件');const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('CSV 已生成并开始下载');}catch(exc){notify('导出失败：'+exc.message,true);}finally{control.disabled=false;}}
 document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind,changed=model[kind+'Filter']!==el.dataset.value;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else if(changed)void loadEvents(true);}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='activity-metric'){model.activityMetric=el.dataset.value;activityIndex=null;$$('[data-action="activity-metric"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintActivity();void loadData();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='reload-events'){void loadEvents();}});
-document.addEventListener('input',event=>{const input=event.target;if(input.id==='record-search'||input.id==='event-search'){const kind=input.id.split('-')[0];model[kind+'Query']=input.value;if(kind==='record')paintRecordTable();else paintEvents();return;}if(input.matches('[data-sync]')){$('#'+input.dataset.sync).value=input.value;}else if(['idle_minutes','daily_goal_minutes'].includes(input.id)){$(`[data-sync="${input.id}"]`).value=input.value;}if(input.closest('#settings-form')){input.closest('#settings-form').dataset.dirty='true';$('#settings-feedback').textContent='有未保存的更改';$('#settings-feedback').classList.remove('error');}});
-document.addEventListener('submit',async event=>{event.preventDefault();if(event.target.id==='range-form'){submitRange();}else if(event.target.id==='settings-form'){const idle=Number($('#idle_minutes').value),goal=Number($('#daily_goal_minutes').value);const feedback=$('#settings-feedback');if(!Number.isInteger(idle)||idle<1||idle>60||!Number.isInteger(goal)||goal<15||goal>1440){feedback.textContent='离开阈值须为 1–60，目标为 15–1440 分钟。';notify('请检查设置数值。',true);return;}const save=$('#save-settings');save.disabled=true;try{const settings=await request('/api/settings',{method:'POST',body:JSON.stringify({idle_minutes:idle,daily_goal_minutes:goal})});if(model.status)model.status.settings=settings;feedback.textContent='设置已保存';delete event.target.dataset.dirty;event.target.dataset.initialized='true';notify('设置已保存，将用于后续记录');}catch(exc){feedback.textContent='保存失败，输入已保留。';notify(exc.message,true);}finally{save.disabled=false;}}});
+document.addEventListener('input',event=>{
+  const input=event.target;
+  if(input.id==='record-search'||input.id==='event-search'){
+    const kind=input.id.split('-')[0];
+    model[kind+'Query']=input.value;
+    if(kind==='record')paintRecordTable();else paintEvents();
+  }else if(input.form?.id==='settings-form'){
+    queueFocusSetting(input,input.form);
+  }
+});
+document.addEventListener('submit',event=>{
+  event.preventDefault();
+  if(event.target.id==='range-form')submitRange();
+});
 let tipTarget=null;
 function showTip(target){
   const text=target?.dataset.tip,title=target?.dataset.chartTitle;if(!text&&!title)return;
