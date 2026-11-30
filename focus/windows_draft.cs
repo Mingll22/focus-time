@@ -28,7 +28,7 @@ namespace FocusTimeDraft
         private string activeHotkey;
         private bool capturePending;
         private SelectionOverlay overlay;
-        private PinnedScreenshot pinned;
+        private readonly List<PinnedScreenshot> pinned = new List<PinnedScreenshot>();
 
         private DesktopHost(string hotkeyPath)
         {
@@ -53,8 +53,8 @@ namespace FocusTimeDraft
             {
                 host.Start(registerHotkey, hotkey, modifiers, virtualKey);
                 Application.Run();
-                if (host.pinned != null)
-                    host.pinned.Close();
+                foreach (PinnedScreenshot window in host.pinned.ToArray())
+                    window.Close();
                 if (host.activeHotkeyId != 0)
                     UnregisterHotKey(host.Handle, host.activeHotkeyId);
                 host.output.Dispose();
@@ -254,14 +254,8 @@ namespace FocusTimeDraft
                             note = selection.Note,
                         });
                         if (selection.Pin)
-                        {
-                            if (pinned != null)
-                                pinned.Close();
-                            var position = new Point(desktop.Left + selection.Selection.X, desktop.Top + selection.Selection.Y);
-                            pinned = new PinnedScreenshot((Bitmap)cropped.Clone(), position);
-                            pinned.FormClosed += (sender, args) => pinned = null;
-                            pinned.Show();
-                        }
+                            ShowPinnedScreenshot(cropped, new Point(desktop.Left + selection.Selection.X,
+                                desktop.Top + selection.Selection.Y));
                     }
                 }
             }
@@ -271,6 +265,48 @@ namespace FocusTimeDraft
                 string error = "截图失败。" + failure.Message;
                 Send(new { type = "capture_result", error = error });
                 ShowWarning(error);
+            }
+        }
+
+        private void ShowPinnedScreenshot(Bitmap screenshot, Point position)
+        {
+            var image = (Bitmap)screenshot.Clone();
+            PinnedScreenshot window = null;
+            try
+            {
+                window = new PinnedScreenshot(image, position);
+                OffsetOverlappingPin(window, Screen.FromPoint(position).WorkingArea);
+                window.FormClosed += (sender, args) => pinned.Remove(window);
+                pinned.Add(window);
+                window.Show();
+            }
+            catch
+            {
+                if (window == null)
+                    image.Dispose();
+                else
+                {
+                    pinned.Remove(window);
+                    window.Dispose();
+                }
+                throw;
+            }
+        }
+
+        private void OffsetOverlappingPin(PinnedScreenshot window, Rectangle area)
+        {
+            const int offset = 24;
+            int right = Math.Max(area.Left, area.Right - window.Width);
+            int bottom = Math.Max(area.Top, area.Bottom - window.Height);
+            int dx = right - window.Left >= window.Left - area.Left ? offset : -offset;
+            int dy = bottom - window.Top >= window.Top - area.Top ? offset : -offset;
+            while (pinned.Exists(other => other.Location == window.Location))
+            {
+                var next = new Point(Math.Max(area.Left, Math.Min(right, window.Left + dx)),
+                    Math.Max(area.Top, Math.Min(bottom, window.Top + dy)));
+                if (next == window.Location)
+                    break;
+                window.Location = next;
             }
         }
 
