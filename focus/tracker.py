@@ -1,5 +1,4 @@
 import json
-import math
 import sqlite3
 import threading
 from contextlib import closing
@@ -164,31 +163,6 @@ class Tracker:
                 (start,end,kind,count,injected,vk_code,scan_code,key_name,mouse_button,wheel_delta,flags)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?)""", (InputEvent(*event) for event in events))
 
-    def activity(self, start, end, now=None):
-        first, last = parse_range(start, end)
-        now = datetime.now(TZ).timestamp() if now is None else now
-        if last > datetime.fromtimestamp(now, TZ).date():
-            raise ValueError("结束日期不能晚于今天")
-        days = (last - first).days + 1
-        bucket = next(seconds for limit, seconds in
-                      ((1, 60), (3, 300), (7, 900), (31, 3600), (90, 21600), (366, 86400))
-                      if days <= limit)
-        begin, finish = midnight(first), min(midnight(last + timedelta(days=1)), now)
-        kinds = ("key_down", "mouse_left_down", "mouse_right_down", "mouse_middle_down",
-                 "mouse_extra_down", "mouse_wheel", "mouse_wheel_horizontal")
-        # WAL readers must not hold the collector's write/status lock while
-        # aggregating a large event history. Each request owns its connection.
-        with closing(self.read_db()) as db:
-            counts = dict(db.execute(
-                "SELECT CAST((start-?)/? AS INTEGER), SUM(count) FROM input_events "
-                "WHERE start>=? AND start<? AND kind IN (?,?,?,?,?,?,?) GROUP BY 1",
-                (begin, bucket, begin, finish, *kinds)))
-        points = [{"start": begin + i * bucket, "end": min(begin + (i + 1) * bucket, finish),
-                   "count": counts.get(i, 0)} for i in range(math.ceil((finish - begin) / bucket))]
-        return {"start": start, "end": end, "timezone": "Asia/Shanghai",
-                "bucket_seconds": bucket, "points": points,
-                "total_count": sum(point["count"] for point in points)}
-
     def event_summary(self, start, end):
         first, last = parse_range(start, end)
         with closing(self.read_db()) as db:
@@ -294,13 +268,15 @@ class Tracker:
                                     "sessions": 0, "longest_seconds": 0}
             day += timedelta(days=1)
         hours = [0] * 24
+        hour_dates = [set() for _ in hours]
         for row in rows:
             pos, end_at = max(row["start"], midnight(first)), min(row["end"], midnight(last + timedelta(days=1)))
             while pos < end_at:
                 moment = datetime.fromtimestamp(pos, TZ)
-                stop = min(end_at, midnight(moment.date() + timedelta(days=1)))
+                day = moment.date()
+                stop = min(end_at, midnight(day + timedelta(days=1)))
                 duration = stop - pos
-                entry = days[moment.date().isoformat()]
+                entry = days[day.isoformat()]
                 if row["kind"] not in ("offline", "unknown"):
                     entry["observed_seconds"] += duration
                 if row["kind"] == "active":
@@ -312,17 +288,21 @@ class Tracker:
                         current = datetime.fromtimestamp(hour_pos, TZ)
                         hour_end = min(stop, (current.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)).timestamp())
                         hours[current.hour] += hour_end - hour_pos
+                        hour_dates[current.hour].add(day)
                         hour_pos = hour_end
                 pos = stop
         active_days = sum(d["active_seconds"] > 0 for d in days.values())
         total = sum(d["active_seconds"] for d in days.values())
+        average = round(total / active_days) if active_days else 0
         longest = max((min(r["end"], midnight(last + timedelta(days=1))) - max(r["start"], midnight(first))
                        for r in rows if r["kind"] == "active"), default=0)
         return {"start": start, "end": end, "total_seconds": round(total),
-                "average_seconds": round(total / len(days)), "active_day_average_seconds": round(total / active_days) if active_days else 0,
+                "average_seconds": average, "active_day_average_seconds": average,
                 "active_days": active_days, "longest_seconds": round(longest),
                 "days": [{k: round(v) if isinstance(v, float) else v for k, v in d.items()} for d in days.values()],
-                "hours": [round(x) for x in hours]}
+                "hours": [round(x) for x in hours],
+                "hour_average_seconds": [round(seconds / len(dates)) if dates else 0
+                                         for seconds, dates in zip(hours, hour_dates)]}
 
     def day(self, value, now):
         day = date.fromisoformat(value)

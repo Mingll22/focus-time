@@ -122,6 +122,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       method:'POST', headers:{'Content-Type':'image/png'}, body:png,
     });
     updateMedia(saved);
+    paint();
   }});
 
   function storeSavedRecord(item) {
@@ -143,7 +144,6 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     mutation++;
     const record = recordFor(id);
     if (record) storeSavedRecord({...record, name, url, path, windows_path});
-    paint();
   }
 
   function showNative(status) {
@@ -261,9 +261,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('copy-batch').disabled = !picked.size || !native.available || selectionBusy;
     get('export').disabled = !picked.size || selectionBusy;
     const isNew = active === newNode;
-    if (!isNew || saving === newNode) detail.classList.remove('is-dropping');
-    const writing = saving !== null || deleting !== null;
-    const attachment = edits.get(active)?.attachment;
+    if (!canAddPicture(active)) detail.classList.remove('is-dropping');
+    const edit = edits.get(active);
+    const writing = saving !== null || deleting !== null || Boolean(edit?.attachmentWriting);
+    const attachment = edit?.attachment;
     get('copy').hidden = get('delete').hidden = !item;
     get('copy').disabled = !item || !(item.url || item.note.trim()) || !native.available || selectionBusy || writing;
     get('delete').disabled = !item || writing || selectionBusy || importBusy;
@@ -273,14 +274,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     get('attach').hidden = !(item || isNew) || Boolean(item?.url || attachment);
     get('attach').disabled = writing || importBusy;
-    get('detach').disabled = saving === active;
+    get('detach').disabled = saving === active || Boolean(edit?.attachmentWriting);
     get('back').hidden = !isNew || !mobile.matches;
     get('close').hidden = isNew || !mobile.matches;
     get('save').hidden = !isNew;
     get('back').disabled = get('close').disabled = saving === active;
     get('save').disabled = writing || importBusy || !isNew || !hasNewDraft();
-    get('save-attachment').hidden = !item || !attachment;
-    get('save-attachment').disabled = writing || importBusy || !attachment;
+    get('retry-attachment').hidden = !item || Boolean(item.url) || !attachment || !edit.error;
+    get('retry-attachment').disabled = writing;
     const retryList = listReadFailed && !records.size;
     get('pagination').hidden = nextBefore == null && !retryList;
     get('retry').hidden = !olderPageFailed && !retryList;
@@ -384,7 +385,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const error = edit?.noteError || edit?.error || (isNew && hasNewDraft() ? draftError : '');
     state.classList.toggle('error', Boolean(error));
     let status = '';
-    if (saving === active || (!isNew && edit?.note !== undefined)) status = '正在保存…';
+    if (edit?.attachmentWriting) status = '正在保存图片…';
+    else if (saving === active || (!isNew && edit?.note !== undefined)) status = '正在保存…';
     else if (isNew && hasNewDraft()) status = draftWrite ? '正在保留草稿…' : '草稿已保留';
     state.textContent = error || status;
     state.title = state.textContent;
@@ -432,46 +434,51 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     (row && !row.disabled ? row : get('select')).focus({preventScroll:true});
   }
 
-  async function saveRecord() {
-    const id = active;
-    const isNew = id === newNode;
-    if (get(isNew ? 'save' : 'save-attachment').disabled) return;
-    const edit = edits.get(id);
+  async function saveNewRecord() {
+    if (active !== newNode || get('save').disabled) return;
+    const edit = edits.get(newNode);
     const {note:value, attachment} = edit;
     delete edit.error;
-    saving = id;
+    saving = newNode;
     paint();
     try {
-      let item;
-      if (attachment) {
-        const target = isNew ? null : id;
-        const text = isNew ? (value?.trim() ? value : '') : undefined;
-        item = attachment.file ? await uploadPicture(attachment.file, target, text) :
-          await importPicturePath(attachment.path, target, text);
-      } else {
-        item = await post('create', {note:value});
-      }
-      if (isNew) {
-        mutation++;
-        clearEdit(id);
-        if (active === id) active = item.id;
-        storeSavedRecord(item);
-        notify('记录已保存');
-      } else {
-        setAttachment(id, undefined);
-        updateMedia(item);
-        notify('图片已保存');
-      }
+      const item = attachment ? await savePicture(attachment, null, value?.trim() ? value : '') :
+        await post('create', {note:value});
+      mutation++;
+      clearEdit(newNode);
+      if (active === newNode) active = item.id;
+      storeSavedRecord(item);
+      notify('记录已保存');
     } catch (error) {
       edit.error = '保存失败。' + error.message;
       notify(edit.error, true);
     } finally {
       saving = null;
       paint();
-      if (active === id || (isNew && !edits.has(id))) {
+      if (active === newNode || !edits.has(newNode)) {
         // Save is disabled after a successful write. Keep keyboard focus in the detail.
         if (document.activeElement === document.body && list.isConnected) note.focus({preventScroll:true});
       }
+    }
+  }
+
+  async function saveAttachment(id) {
+    const edit = edits.get(id);
+    if (!edit?.attachment || !canAddPicture(id)) return;
+    edit.attachmentWriting = true;
+    delete edit.error;
+    paint();
+    try {
+      const item = await savePicture(edit.attachment, id);
+      setAttachment(id, undefined);
+      updateMedia(item);
+      notify('图片已保存');
+    } catch (error) {
+      edit.error = '图片保存失败。' + error.message;
+      notify(edit.error, true);
+    } finally {
+      delete edit.attachmentWriting;
+      paint();
     }
   }
 
@@ -645,6 +652,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     return request('/api/draft/import' + query, {method:'POST', body:JSON.stringify({path, note})});
   }
 
+  function savePicture(attachment, id, note) {
+    return attachment.file ? uploadPicture(attachment.file, id, note) : importPicturePath(attachment.path, id, note);
+  }
+
   async function importPictures(files, paths = []) {
     if (importBusy || (!files.length && !paths.length)) return;
     importBusy = true;
@@ -682,15 +693,21 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (id === newNode) queueDraftWrite();
   }
 
-  function stagePicture(id, file, path) {
+  function canAddPicture(id) {
     const item = recordFor(id);
-    if (saving === id || deleting === id || (id !== newNode && (!item || item.url))) return;
+    return (id === newNode || Boolean(item && !item.url)) &&
+      saving !== id && deleting !== id && !edits.get(id)?.attachmentWriting;
+  }
+
+  function stagePicture(id, file, path) {
+    if (!canAddPicture(id)) return;
     try {
       if (file) pictureType(file);
       const name = file?.name || path.split(/[\\/]/).at(-1).replace(/"$/, '');
       const preview = file ? URL.createObjectURL(file) : null;
       setAttachment(id, {file, path, name, preview});
-      paint();
+      if (id === newNode) paint();
+      else void saveAttachment(id);
     } catch (error) {
       notify('添加图片失败。' + error.message, true);
     }
@@ -740,7 +757,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   note.addEventListener('input', event => editNote(event.isComposing));
   note.addEventListener('compositionend', () => editNote(false));
   note.addEventListener('blur', () => void saveNote(active));
-  for (const id of ['save', 'save-attachment']) get(id).addEventListener('click', () => void saveRecord());
+  get('save').addEventListener('click', () => void saveNewRecord());
+  get('retry-attachment').addEventListener('click', () => {
+    if (active !== newNode) void saveAttachment(active);
+  });
   get('back').addEventListener('click', closeDetail);
   get('close').addEventListener('click', closeDetail);
   detail.addEventListener('keydown', event => {
@@ -877,11 +897,11 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('attach').focus({preventScroll:true});
   });
 
-  const droppingFile = event => active === newNode && event.dataTransfer?.types.includes('Files');
+  const droppingFile = event => (active === newNode || recordFor(active)) && event.dataTransfer?.types.includes('Files');
   detail.addEventListener('dragover', event => {
     if (!droppingFile(event)) return;
     event.preventDefault();
-    const allowed = saving !== newNode;
+    const allowed = canAddPicture(active);
     event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
     detail.classList.toggle('is-dropping', allowed);
   });
@@ -892,9 +912,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (!droppingFile(event)) return;
     event.preventDefault();
     detail.classList.remove('is-dropping');
-    if (saving === newNode) return;
+    if (!canAddPicture(active)) return;
     const files = event.dataTransfer.files;
-    if (files.length === 1) stagePicture(newNode, files[0]);
+    if (files.length === 1) stagePicture(active, files[0]);
     else if (files.length > 1) notify('每条记录可添加一张图片。', true);
   });
 
@@ -906,9 +926,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const text = data.getData('text/plain');
     const editable = event.target.closest?.('input, textarea, [contenteditable]');
     const path = draftPath(text);
-    if (active === newNode && (!editable || editable === note) && (path || files.length === 1 && !text.trim())) {
+    if (canAddPicture(active) && (active === newNode || detail.contains(event.target)) &&
+        (!editable || editable === note) && (path || files.length === 1 && !text.trim())) {
       event.preventDefault();
-      stagePicture(newNode, path ? null : files[0], path);
+      stagePicture(active, path ? null : files[0], path);
       return;
     }
     if (editable) return;

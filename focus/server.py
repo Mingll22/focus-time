@@ -272,9 +272,7 @@ class Handler(BaseHTTPRequestHandler):
             today = datetime.now(TZ).date().isoformat()
             start, end = query.get("start", [today])[0], query.get("end", [today])[0]
             tracker = self.server.tracker
-            if path.path == "/api/activity":
-                self.json(tracker.activity(start, end))
-            elif path.path == "/api/input-summary":
+            if path.path == "/api/input-summary":
                 self.json(tracker.input_summary(start, end))
             elif path.path == "/api/status":
                 self.json(tracker.status(time.time()))

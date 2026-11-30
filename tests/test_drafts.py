@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from focus.drafts import MAX_IMAGE_BYTES, MAX_NOTE_CHARS, Drafts, _install_image, _wsl_call
 from focus.server import Server
 from focus.tracker import Tracker
-from focus.windows_draft import parse_hotkey
+from focus.windows_draft import WindowsDrafts, parse_hotkey
 
 
 def png(width=1, height=1, pixel=b"\xff\0\0"):
@@ -40,6 +40,25 @@ JPEG = base64.b64decode(
 BMP = (struct.pack("<2sI4xI", b"BM", 58, 54)
        + struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 24, 0, 4, 0, 0, 0, 0)
        + b"\0\0\xff\0")
+
+
+class ScreenshotClipboardTests(unittest.TestCase):
+    def test_capture_copies_saved_image_and_nonblank_note(self):
+        png_data = png()
+        encoded = base64.b64encode(png_data).decode()
+        path = "/mnt/c/preview/screenshot.png"
+        windows_path = r"C:\preview\screenshot.png"
+        for note in ("备注 <&>\r\n第二行 🚀", "", " \t\r\n"):
+            with self.subTest(note=note):
+                save = Mock(return_value={"note": note, "path": path, "windows_path": windows_path})
+                bridge = WindowsDrafts(save)
+                blocks = [{"Image": {"WindowsPath": windows_path, "Path": path}}]
+                if note.strip():
+                    blocks.append({"Text": note})
+                with patch.object(bridge, "_send") as send:
+                    bridge._finish_screenshot({"png": encoded, "note": note})
+                save.assert_called_once_with(png_data, note=note)
+                send.assert_called_once_with({"Kind": "finish_capture", "Blocks": blocks})
 
 
 class DraftApiTests(unittest.TestCase):

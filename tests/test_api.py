@@ -125,16 +125,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {"keyboard": 0, "clicks": 0, "wheel": 0})
 
-    def test_activity_aggregates_all_rows_without_exposing_key_details(self):
-        at = midnight(date(2026, 9, 15))
-        self.tracker.add_events([InputEvent(at+n, at+n, "key_down", 2, 0, 65, 30, "A") for n in range(503)])
-        status, body, _ = self.request("GET", "/api/activity?start=2026-09-15&end=2026-09-15")
-        self.assertEqual(status, 200)
-        result = json.loads(body)
-        self.assertEqual(result["total_count"], 1006)
-        self.assertEqual(result["points"][0]["count"], 120)
-        self.assertEqual(set(result["points"][0]), {"start", "end", "count"})
-        self.assertEqual(self.request("GET", "/api/activity?start=2026-09-16&end=2026-09-15")[0], 400)
+    def test_retired_activity_count_endpoint_returns_not_found(self):
+        self.assertEqual(self.request("GET", "/api/activity?start=2026-09-15&end=2026-09-15")[0], 404)
 
     def test_export_and_range_errors(self):
         status, data, headers = self.request("GET", "/api/export?start=2026-09-15&end=2026-09-16")
