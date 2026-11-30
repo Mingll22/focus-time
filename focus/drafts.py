@@ -454,17 +454,19 @@ class Drafts:
             "path": path, "windows_path": windows_path, "created_at": image["created_at"], "note": image["note"],
         }
 
-    def create_note(self, note):
+    def create_note(self, note, *, created_at=None):
         note = _note(note)
         if not note.strip():
             raise ValueError("请先输入备注或添加图片")
-        node_id, created_at = uuid.uuid4().hex, time.time()
+        node_id = uuid.uuid4().hex
+        created_at = time.time() if created_at is None else created_at
         with closing(self._connect()) as db, db:
             db.execute("INSERT INTO timeline (id, created_at, note) VALUES (?, ?, ?)", (node_id, created_at, note))
             node = self._get_node(db, node_id)
         return self._metadata(node)
 
-    def _add_image(self, data, name, expected_mime=None, screenshot=False, reuse_upload=False, note=None, node_id=None):
+    def _add_image(self, data, name, expected_mime=None, screenshot=False, reuse_upload=False, note=None, node_id=None,
+                   created_at=None):
         mime = _image_mime(data)
         if expected_mime and mime != expected_mime:
             raise ValueError("图片内容与声明格式不一致")
@@ -478,7 +480,7 @@ class Drafts:
                 return self._metadata(existing)
         image = {
             "id": uuid.uuid4().hex, "name": name or "图片" + IMAGE_TYPES[mime],
-            "mime": mime, "created_at": time.time(), "note": note or "", "version": ORIGINAL_VERSION,
+            "mime": mime, "created_at": time.time() if created_at is None else created_at, "note": note or "", "version": ORIGINAL_VERSION,
         }
         file = self._image_file(image)
         temporary = file.with_suffix(".part")
@@ -536,9 +538,17 @@ class Drafts:
         name = datetime.now().strftime("截图 %Y-%m-%d %H-%M-%S.png")
         return self._add_image(png_bytes, name, expected_mime="image/png", screenshot=True, note=_note(note))
 
-    def import_bytes(self, data, name, content_type, *, node_id=None, note=None):
+    def import_bytes(self, data, name, content_type, *, node_id=None, note=None, created_at=None):
         return self._add_image(data, name, expected_mime=UPLOAD_TYPES[content_type], reuse_upload=note is None,
-                               node_id=node_id, note=_note(note) if note is not None else None)
+                               node_id=node_id, note=_note(note) if note is not None else None, created_at=created_at)
+
+    def node_id_for_sequence(self, sequence, *, include_deleting=False):
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT id FROM timeline WHERE sequence = ? AND (deleting = 0 OR ?)",
+                             (sequence, include_deleting)).fetchone()
+        if row is None:
+            raise DraftImageMissing("找不到这条记录")
+        return row["id"]
 
     def import_path(self, value, *, node_id=None, note=None):
         note = _note(note) if note is not None else None
