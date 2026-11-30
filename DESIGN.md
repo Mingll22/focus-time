@@ -148,6 +148,8 @@ components:
 
 年度活动图与时间轴拥有实际统计色阶，不使用 sidecar 为色板预览合成的 tonalRamp 代替业务色阶。
 
+默认「柔和」配色用浅灰绿区分页面、面板与次级背景，并提供对应深色配色。「清亮」沿用原配色。配色与主题模式分开选择，切换时共用原有语义色及布局。
+
 ## Typography
 
 全站使用 frontmatter 的系统字体栈，无网络字体。Windows 优先使用 Segoe UI 与 Microsoft YaHei UI 的可用字形。桌面页标题为 26px，区块标题采用 title。时长、计时器和表格数字使用 `tabular-nums`，单位使用较小字号。
