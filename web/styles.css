@@ -611,11 +611,9 @@
   .screenshot-bar .icon-button .icon {width:21.25px;height:21.25px}
 }
 
-.hotkey-input{width:min(100%,280px);height:40px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--input)}
-.hotkey-capture{width:min(100%,184px)}
+.hotkey-capture{width:184px;max-width:100%;height:40px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--input)}
 .hotkey-capture[data-recording]{background:var(--blue-soft);box-shadow:inset 0 0 0 1px var(--blue)}
-#hotkey-current{min-height:1.6em}
-#hotkey-form .setting-row{border-top:0;padding-top:4px}
+#hotkey-form .setting-row{grid-template-columns:minmax(max-content,1fr) minmax(0,184px);gap:12px;border-top:0;padding-top:4px}
 .mcp-switch-row {display:flex;justify-content:space-between;gap:12px;border-top:0;padding-block-start:0}
 .mcp-config-head {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-block:12px 8px}
 .mcp-config-head h3 {font-size:13px;color:var(--muted);font-weight:650}

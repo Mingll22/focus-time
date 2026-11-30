@@ -973,7 +973,6 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 function mountHotkeySettings(form, {request, onUpdate}) {
   const capture = form.querySelector('#screenshot-hotkey');
   const label = form.querySelector('#hotkey-capture-label');
-  const current = form.querySelector('#hotkey-current');
   const feedback = form.querySelector('#hotkey-feedback');
   let status, applyingHotkey;
   let recording = false;
@@ -981,13 +980,12 @@ function mountHotkeySettings(form, {request, onUpdate}) {
   function paint() {
     capture.disabled = Boolean(applyingHotkey) || !status?.hotkey_configurable;
     capture.toggleAttribute('data-recording', recording);
-    label.textContent = recording ? '按下组合键…' : applyingHotkey || '录入组合键';
+    const registeredHotkey = status?.hotkey_registered ? status.hotkey : '无';
+    label.textContent = recording ? '按下组合键…' : applyingHotkey || registeredHotkey;
   }
 
   function showStatus(nextStatus) {
     status = nextStatus;
-    current.textContent = status.hotkey_registered ? '当前生效 · ' + status.hotkey :
-      status.hotkey_configurable ? '快捷键尚未注册' : '';
     onUpdate(status);
   }
 
@@ -1010,7 +1008,7 @@ function mountHotkeySettings(form, {request, onUpdate}) {
       return;
     }
     recording = true;
-    showFeedback('按 Ctrl 或 Alt + 字母、数字或功能键');
+    showFeedback('');
     paint();
   });
 
@@ -1080,7 +1078,7 @@ function mountHotkeySettings(form, {request, onUpdate}) {
     paint();
     if (status.error) showFeedback(status.error, true);
   }).catch(error => {
-    current.textContent = '无法读取截图快捷键';
+    label.textContent = '读取失败';
     showFeedback(error.message, true);
   });
 }

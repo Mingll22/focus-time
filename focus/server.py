@@ -20,7 +20,7 @@ from .drafts import MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftDeleteError, DraftImageC
 from .events import InputEvents
 from . import mcp
 from .native import WindowsActivity
-from .tracker import Tracker, TZ
+from .tracker import INPUT_IDLE_ALGORITHM, Tracker, TZ
 from .windows_draft import HOTKEY_TEXT, WindowsDrafts
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,7 +57,7 @@ class Collector:
             self.tracker.add_events(self.pending_events)
             self.pending_events.clear()
             self.tracker.sample(time.time(), time.monotonic(), idle, locked, error, self.run_id,
-                                algorithm="grace-backdate-keys-buttons-wheel-v2")
+                                algorithm=INPUT_IDLE_ALGORITHM)
 
     def configure(self, changes):
         with self.sample_lock:

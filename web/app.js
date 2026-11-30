@@ -184,16 +184,12 @@ function settingsLayout(){
         ${panelHead('截图')}
         <form id="hotkey-form">
           <div class="setting-row">
-            <div>
-              <h3 id="hotkey-title">截图快捷键</h3>
-              <p id="hotkey-current" class="section-description">正在读取快捷键…</p>
-            </div>
-            <div>
-              <button type="button" class="button outline hotkey-input hotkey-capture" id="screenshot-hotkey"
-                aria-labelledby="hotkey-capture-label hotkey-title" aria-describedby="hotkey-current hotkey-feedback" disabled>
-                ${icon('keyboard')}<span id="hotkey-capture-label">录入组合键</span>
-              </button>
-            </div>
+            <h3 id="hotkey-title">截图快捷键</h3>
+            <button type="button" class="button outline hotkey-capture" id="screenshot-hotkey"
+              aria-labelledby="hotkey-title hotkey-capture-label" aria-describedby="hotkey-feedback"
+              title="录入截图快捷键" disabled>
+              ${icon('keyboard')}<span id="hotkey-capture-label">读取中…</span>
+            </button>
           </div>
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
         </form>

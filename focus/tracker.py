@@ -8,6 +8,10 @@ from .events import InputEvent
 
 TZ = timezone(timedelta(hours=8), "Asia/Shanghai")
 DEFAULTS = {"idle_minutes": 5, "daily_goal_minutes": 240, "paused": False}
+INPUT_IDLE_ALGORITHM = "grace-backdate-keys-buttons-wheel-v2"
+SAMPLE_GAP_SECONDS = 10
+CLOCK_TOLERANCE_SECONDS = 5
+MAX_IDLE_SECONDS = 60 * 60
 KINDS = ("active", "away", "locked", "paused", "offline", "unknown")
 EVENT_PAGE_SIZE = 100
 
@@ -57,6 +61,7 @@ class Tracker:
                     self.db.execute(f"ALTER TABLE input_events ADD COLUMN {name} {kind}")
         self.settings = dict(DEFAULTS)
         self.settings.update({row[0]: json.loads(row[1]) for row in self.db.execute("SELECT * FROM settings")})
+        self.replay_idle_override = self.settings.pop("_replay_idle_override", None)
         self.begin_run()
         self.idle = 0
         self.error = None
@@ -111,7 +116,7 @@ class Tracker:
                 self.state = "unknown"
                 self.pause_started_mono = None
                 return
-            elif now - self.last > 10 or abs((now - self.last) - (mono - self.last_mono)) > 5:
+            elif now - self.last > SAMPLE_GAP_SECONDS or abs((now - self.last) - (mono - self.last_mono)) > CLOCK_TOLERANCE_SECONDS:
                 # A suspended/crashed collector is not evidence of activity.
                 self._begin("offline", self.last, now)
                 self._begin(desired, now, now)
@@ -228,7 +233,7 @@ class Tracker:
 
     def status(self, now):
         with self.lock:
-            stale = self.last is None or now - self.last > 10
+            stale = self.last is None or now - self.last > SAMPLE_GAP_SECONDS
             has_session = not stale and self.state in ("active", "paused")
             return {"app": "focus-time", "version": "0.1.0", "state": "offline" if stale else self.state, "last_sample": self.last,
                     "idle_seconds": round(self.idle), "error": self.error,
@@ -237,14 +242,73 @@ class Tracker:
                     "session_seconds": round(self.session_seconds) if has_session else 0,
                     "settings": dict(self.settings), "timezone": "Asia/Shanghai"}
 
+    def _continues_after_restart(self, end, resumed_at):
+        if not 0 < resumed_at - end < MAX_IDLE_SECONDS:
+            return False
+        samples = self.db.execute(
+            """SELECT id,at,mono,idle,locked,error,paused,idle_minutes,run_id,algorithm
+               FROM observations WHERE at>=? AND at<=? ORDER BY at,id""",
+            (end, resumed_at + SAMPLE_GAP_SECONDS))
+        previous = next(samples, None)
+        if previous is None or previous["at"] != end:
+            return False
+        recorded_limit = previous["idle_minutes"] * 60
+        idle_limit = recorded_limit
+        if self.replay_idle_override and previous["id"] <= self.replay_idle_override["through_id"]:
+            idle_limit = self.replay_idle_override["idle_minutes"] * 60
+        if (previous["algorithm"] != INPUT_IDLE_ALGORITHM or previous["locked"] or previous["error"] is not None
+                or previous["paused"] or previous["idle"] + resumed_at - end >= idle_limit):
+            return False
+
+        resumed_run = None
+        for sample in samples:
+            elapsed = sample["at"] - previous["at"]
+            mono_elapsed = sample["mono"] - previous["mono"]
+            if (sample["algorithm"] != INPUT_IDLE_ALGORITHM or sample["locked"] or sample["error"] is not None
+                    or sample["paused"] or sample["idle_minutes"] * 60 != recorded_limit
+                    or elapsed < 0 or mono_elapsed < 0
+                    or abs(elapsed - mono_elapsed) > CLOCK_TOLERANCE_SECONDS):
+                return False
+            if resumed_run is None:
+                if sample["run_id"] == previous["run_id"]:
+                    return False
+                resumed_run = sample["run_id"]
+            elif sample["run_id"] != resumed_run or elapsed > SAMPLE_GAP_SECONDS:
+                return False
+
+            # The collector uses exactly the threshold as its startup idle value
+            # until the first qualifying input in the new process.
+            if sample["idle"] != recorded_limit:
+                return 0 <= sample["idle"] < idle_limit and sample["at"] >= resumed_at
+            if sample["at"] > resumed_at:
+                return False
+            previous = sample
+        return False
+
     def rows(self, start, end):
         with self.lock:
-            return [dict(r) for r in self.db.execute(
+            # A short restart can straddle midnight or the edge of a report.
+            raw = self.db.execute(
                 "SELECT start,end,kind FROM intervals WHERE end>? AND start<? AND end>start ORDER BY start,id",
-                (start, end))]
+                (start - MAX_IDLE_SECONDS, end + MAX_IDLE_SECONDS))
+            rows = []
+            for row in map(dict, raw):
+                if row["kind"] == "active" and rows:
+                    previous = rows[-1]
+                    startup_away = (len(rows) > 1 and previous["kind"] == "away"
+                                    and previous["end"] == row["start"]
+                                    and rows[-2]["end"] < previous["start"])
+                    before = rows[-2] if startup_away else previous
+                    if before["kind"] == "active" and self._continues_after_restart(before["end"], row["start"]):
+                        if startup_away:
+                            rows.pop()
+                        before["end"] = row["end"]
+                        continue
+                rows.append(row)
+        return [row for row in rows if row["end"] > start and row["start"] < end]
 
     def begin_run(self):
-        """A new process must not bridge unobserved time across a restart."""
+        """Reset live sampling while preserving the last persisted time boundary."""
         self.current_id = self.current_start = self.last = self.last_mono = None
         self.state = "offline"
         self.session_started_at = self.pause_started_mono = None
@@ -312,7 +376,7 @@ class Tracker:
         # A healthy collector has not observed the fraction since its last tick.
         # Only a stale collector creates an explicit trailing offline interval.
         with self.lock:
-            if self.last is not None and 0 <= now - self.last <= 10 and self.last >= start:
+            if self.last is not None and 0 <= now - self.last <= SAMPLE_GAP_SECONDS and self.last >= start:
                 end = min(end, self.last)
         items = []
         cursor = start
