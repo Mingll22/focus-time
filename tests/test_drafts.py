@@ -10,9 +10,10 @@ import unittest
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from focus.drafts import MAX_IMAGE_BYTES, MAX_NOTE_CHARS, Drafts, _install_image, _wsl_call
 from focus.server import Server
@@ -138,7 +139,7 @@ class DraftApiTests(unittest.TestCase):
         first = self.import_image(png())
         second = self.import_path(original.as_uri())
         self.assertEqual(second["name"], original.name)
-        self.assertEqual(set(second), {"id", "name", "url", "path", "windows_path", "created_at", "note"})
+        self.assertEqual(set(second), {"id", "sequence", "name", "url", "path", "windows_path", "created_at", "note"})
         self.assertEqual(self.import_path(second["path"]), second)
         second["note"] = "图后 <备注>"
         status, body, _ = self.request("POST", "/api/draft/timeline/note", {"id": second["id"], "note": second["note"]})
@@ -175,6 +176,69 @@ class DraftApiTests(unittest.TestCase):
         for invalid in ("?limit=0", "?limit=101", "?limit=5.5", "?before=", "?before=no",
                         "?before=nan~" + original[0]["id"]):
             self.assertEqual(self.request("GET", "/api/draft/timeline" + invalid)[0], 400)
+
+    def test_timeline_filters_dates_notes_and_keyset_before_paging(self):
+        def make(utc, note, image=False):
+            timestamp = datetime.fromisoformat(utc).replace(tzinfo=timezone.utc).timestamp()
+            with patch("focus.drafts.time.time", return_value=timestamp):
+                return self.drafts.add_screenshot(png(), note=note) if image else self.new_note(note)
+
+        make("2024-03-01T15:59:59", "match outside before")
+        oldest = make("2024-03-01T16:00:00", "长备注" + "x" * 300 + " 目标%_ MATCH")
+        middle = make("2024-03-02T04:00:00", "目标%_ match", image=True)
+        make("2024-03-02T05:00:00", "目标XY match")
+        newest = make("2024-03-02T15:59:59", "目标%_ Match")
+        make("2024-03-02T16:00:00", "目标%_ match outside after")
+        params = {"start": "2024-03-02", "end": "2024-03-02", "q": "  目标%_ mAtCh  ", "limit": 1}
+        found = []
+        while True:
+            page = self.timeline("?" + urlencode(params))
+            found.extend(page["items"])
+            if page["next_before"] is None:
+                break
+            params["before"] = page["next_before"]
+        self.assertEqual(found, [newest, middle, oldest])
+        self.assertEqual(len(self.timeline("?" + urlencode({"q": "   "}))["items"]), 6)
+        self.assertEqual(len(self.timeline("?start=0001-01-01&end=9999-12-31")["items"]), 6)
+        for params in ({"start": "2024-03-02"}, {"end": "2024-03-02"},
+                       {"start": "", "end": "2024-03-02"},
+                       {"start": "20240302", "end": "2024-03-02"},
+                       {"start": "2024-02-30", "end": "2024-03-02"},
+                       {"start": "2024-03-03", "end": "2024-03-02"},
+                       {"q": "a" * (MAX_NOTE_CHARS + 1)}):
+            with self.subTest(params=params):
+                self.assertEqual(self.request("GET", "/api/draft/timeline?" + urlencode(params))[0], 400)
+
+    def test_sequence_migration_and_no_reuse_after_deletion(self):
+        first = self.new_note("第一条")
+        second = self.drafts.add_screenshot(png(), note="第二条")
+        third = self.new_note("第三条")
+        self.stop_server()
+        with closing(sqlite3.connect(self.drafts.database)) as db, db:
+            db.execute("DROP TABLE timeline")
+            db.execute("""CREATE TABLE timeline (
+                id TEXT PRIMARY KEY NOT NULL, image_id TEXT UNIQUE REFERENCES images(id) ON DELETE SET NULL,
+                created_at REAL NOT NULL, note TEXT NOT NULL,
+                deleting INTEGER NOT NULL DEFAULT 0 CHECK (deleting IN (0, 1)))""")
+            db.executemany("INSERT INTO timeline VALUES (?, ?, ?, ?, 0)", [
+                (third["id"], None, 200, third["note"]),
+                (second["id"], second["id"], 100, second["note"]),
+                (first["id"], None, 100, first["note"]),
+            ])
+        self.start_server()
+        nodes = self.timeline()["items"]
+        ordered = sorted([first["id"], second["id"]]) + [third["id"]]
+        self.assertEqual({n["id"]: n["sequence"] for n in nodes},
+                         {node_id: index for index, node_id in enumerate(ordered, 1)})
+        image = next(node for node in nodes if node["id"] == second["id"])
+        self.assertEqual(self.drafts.update_note(second["id"], "更新备注")["sequence"], image["sequence"])
+        self.assertEqual(self.request("GET", image["url"])[:2], (200, png()))
+        self.drafts.delete(third["id"])
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(self.new_note("删除重启后")["sequence"], 4)
+        with closing(sqlite3.connect(self.drafts.database)) as db:
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_capture_stores_a_note_and_rolls_back_failed_writes(self):
         capture = self.drafts.add_screenshot(png(), note="选区说明")
@@ -232,7 +296,7 @@ class DraftApiTests(unittest.TestCase):
         code, body, _ = self.request("POST", attach, png(), png_type)
         self.assertEqual(code, 200, body)
         attached = json.loads(body)
-        for key in ("id", "created_at", "note"):
+        for key in ("id", "sequence", "created_at", "note"):
             self.assertEqual(attached[key], node[key])
         self.assertEqual(attached["name"], "附图.png")
         self.assertEqual(self.request("GET", attached["url"])[:2], (200, png()))
@@ -242,7 +306,9 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/draft/import?id=", png(), png_type)[0], 400)
         self.assertEqual(self.request("POST", "/api/draft/import", png(), png_type)[0], 200)
         changed = png(pixel=b"\0\xff\0")
-        self.assertEqual(self.replace_image(node, changed)[0], 200)
+        code, body, _ = self.replace_image(node, changed)
+        self.assertEqual(code, 200, body)
+        self.assertEqual(json.loads(body)["sequence"], node["sequence"])
         self.assertEqual(self.request("GET", attached["url"])[:2], (200, changed))
 
         from_path = self.new_note("路径图片")
@@ -617,6 +683,7 @@ class DraftApiTests(unittest.TestCase):
         self.start_server()
         node, = self.timeline()["items"]
         self.assertEqual((node["id"], node["created_at"], node["note"]), (edited, 1700000000, "已编辑的记录"))
+        self.assertEqual(node["sequence"], 1)
         self.assertTrue(node["url"].endswith("?v=" + version))
         self.assertEqual(self.request("GET", node["url"])[:2], (200, annotated))
         self.assertFalse(original.exists())

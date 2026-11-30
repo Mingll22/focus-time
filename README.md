@@ -164,7 +164,7 @@ python -m focus.manage replay --idle-minutes 10 --output .\data\replayed-10min.s
 | `GET /api/events?...&type=observations` | 同样分页查看原始状态观测 |
 | `POST /api/settings` | `{"idle_minutes":5,"daily_goal_minutes":240}`；允许仅传一项 |
 | `POST /api/pause` / `POST /api/resume` | `{}`；暂停状态跨重启保留 |
-| `GET /api/draft/timeline?before=...` | 读取时间倒序截图和备注，支持游标分页并返回原生状态 |
+| `GET /api/draft/timeline?before=...` | 读取时间倒序截图和备注，记录含持久递增的 `sequence`；支持游标分页并返回原生状态；可同时传 `start`、`end`（含首尾的北京时间 `YYYY-MM-DD`）筛选日期，`q` 对完整备注做字面子串搜索（忽略 ASCII 大小写） |
 | `POST /api/draft/timeline/create` | 接收 `{"note":"…"}`，新建可稍后附图的文字记录，备注须有非空白内容 |
 | `POST /api/draft/import` | 接收 `{"path":"…"}` 或原始图片字节，可在查询中提供 `name`。指定 `id` 时添加到已有文字记录。JSON 可包含 `note`，图片字节上传可用 `X-Focus-Note` 传递百分号编码的备注，随图片一并保存。新建图片记录可明确传空备注 |
 | `GET /api/draft/images/<id>` | 读取受管图片 |
