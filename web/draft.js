@@ -253,11 +253,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function paintActions() {
     const item = recordFor(active);
-    const showBatch = selecting || picked.size > 0;
     get('select').setAttribute('aria-pressed', selecting);
     paintRefresh();
-    get('picked').hidden = !showBatch;
-    get('copy-batch').hidden = get('export').hidden = !showBatch;
+    get('picked').hidden = !selecting;
+    get('copy-batch').hidden = get('export').hidden = !selecting;
     get('picked').textContent = picked.size + ' 条';
     get('copy-batch').disabled = !picked.size || !native.available || selectionBusy;
     get('export').disabled = !picked.size || selectionBusy;
@@ -784,6 +783,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   get('copy').addEventListener('click', () => void runSelection([active], 'copy'));
   get('select').addEventListener('click', () => {
     selecting = !selecting;
+    if (!selecting) picked.clear();
     paintList();
     paintActions();
   });
