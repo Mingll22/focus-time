@@ -33,8 +33,15 @@ namespace FocusTimeDraft
         private static readonly float[] InkWidths = { 2f, DefaultInkWidth, 6f };
 
         [Flags]
-        private enum Edge { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8 }
-        private enum Gesture { None, Select, Move, Resize, Annotate }
+        private enum Grip { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8, Start = 16, End = 32 }
+        private static readonly Grip[] SideHandles = { Grip.Left, Grip.Top, Grip.Right, Grip.Bottom };
+        private static readonly Grip[] BoxHandles =
+        {
+            Grip.Left | Grip.Top, Grip.Right | Grip.Top, Grip.Left | Grip.Bottom, Grip.Right | Grip.Bottom,
+            Grip.Left, Grip.Top, Grip.Right, Grip.Bottom,
+        };
+        private static readonly Grip[] EndpointHandles = { Grip.Start, Grip.End };
+        private enum Gesture { None, Select, Move, Resize, Annotate, EditShape }
         private enum Tool { Selection, Brush, Rectangle, Ellipse, Line, Arrow, Text }
         private enum ToolbarPanel { None, Annotation, Note }
 
@@ -70,10 +77,14 @@ namespace FocusTimeDraft
         private readonly Font noteFont = new Font("Microsoft YaHei UI", 10);
         private readonly Font noteLabelFont = new Font("Microsoft YaHei UI", 9, FontStyle.Bold);
         private readonly List<Annotation> annotations = new List<Annotation>();
+        private readonly Stack<Action> undoActions = new Stack<Action>();
         private Rectangle gestureOrigin;
+        private Annotation activeShape;
+        private Grip shapeHandle;
+        private Point initialShapeStart, initialShapeEnd;
         private Point start;
         private Gesture gesture;
-        private Edge edges;
+        private Grip edges;
         private Tool tool;
         private Color inkColor = DefaultInk;
         private float inkWidth = DefaultInkWidth;
@@ -125,6 +136,9 @@ namespace FocusTimeDraft
                 arrowPen.CustomEndCap = arrowhead;
 
             toolbar = new CaptureToolbar(PaintBackdrop, "截图工具栏", 44);
+            AddTool(Tool.Selection, CaptureIcon.Select, "选择图形");
+            toolButtons[Tool.Selection].SetActive(true);
+            toolbar.AddSeparator();
             AddTool(Tool.Brush, CaptureIcon.Brush, "画笔");
             AddTool(Tool.Rectangle, CaptureIcon.Rectangle, "矩形");
             AddTool(Tool.Ellipse, CaptureIcon.Ellipse, "椭圆");
@@ -251,6 +265,19 @@ namespace FocusTimeDraft
                         graphics.DrawRectangle(handleOutline, handle.X, handle.Y, handle.Width - 1, handle.Height - 1);
                 }
             }
+            if (activeShape != null && clear.Width > 0 && clear.Height > 0)
+            {
+                graphics.SetClip(clear, CombineMode.Intersect);
+                foreach (Grip handle in activeShape.Handles)
+                {
+                    Point anchor = activeShape.Anchor(handle);
+                    if (!Selection.Contains(anchor))
+                        continue;
+                    Rectangle box = HandleRectangle(Selection, anchor);
+                    graphics.FillRectangle(handleBrush, box);
+                    graphics.DrawRectangle(handleOutline, box.X, box.Y, box.Width - 1, box.Height - 1);
+                }
+            }
             graphics.Restore(geometry);
         }
 
@@ -291,10 +318,23 @@ namespace FocusTimeDraft
             ActiveControl = null;
             start = args.Location;
             gestureOrigin = Selection;
-            edges = selected ? HitEdges(start) : Edge.None;
+            edges = selected ? HitEdges(start) : Grip.None;
             moved = false;
 
-            if (edges != Edge.None)
+            shapeHandle = HitShapeHandle(start);
+            Annotation shape = shapeHandle == Grip.None ? null : activeShape;
+            if (shape == null && selected && edges == Grip.None && Selection.Contains(start))
+                shape = FindShape(start);
+
+            SelectShape(shape);
+            if (shape != null)
+            {
+                initialShapeStart = shape.Origin;
+                initialShapeEnd = shape.Endpoint;
+                gesture = Gesture.EditShape;
+                Cursor = HandleCursor(shapeHandle) ?? Cursors.SizeAll;
+            }
+            else if (edges != Grip.None)
                 gesture = Gesture.Resize;
             else if (!selected || !Selection.Contains(start))
                 gesture = Gesture.Select;
@@ -325,6 +365,11 @@ namespace FocusTimeDraft
 
         private void MovePointer(Point location)
         {
+            if (gesture == Gesture.EditShape)
+            {
+                MoveShape(location);
+                return;
+            }
             if (gesture == Gesture.Annotate)
             {
                 Rectangle dirty = stroke.MoveTo(Clamp(location, Selection));
@@ -375,10 +420,25 @@ namespace FocusTimeDraft
             if (stroke != null)
             {
                 if (stroke.HasContent)
-                    annotations.Add(stroke);
+                {
+                    AddAnnotation(stroke);
+                    if (stroke.IsShape)
+                        SelectShape(stroke);
+                }
                 else
                     stroke.Dispose();
                 stroke = null;
+            }
+            if (gesture == Gesture.EditShape &&
+                (activeShape.Origin != initialShapeStart || activeShape.Endpoint != initialShapeEnd))
+            {
+                Annotation shape = activeShape;
+                Point beforeStart = initialShapeStart, beforeEnd = initialShapeEnd;
+                undoActions.Push(() =>
+                {
+                    SetShapePoints(shape, beforeStart, beforeEnd);
+                    SelectShape(shape);
+                });
             }
             gesture = Gesture.None;
             moved = false;
@@ -400,6 +460,8 @@ namespace FocusTimeDraft
                 stroke.Dispose();
                 stroke = null;
             }
+            if (gesture == Gesture.EditShape)
+                SetShapePoints(activeShape, initialShapeStart, initialShapeEnd);
             gesture = Gesture.None;
             moved = false;
             SetSelection(gestureOrigin);
@@ -415,43 +477,155 @@ namespace FocusTimeDraft
             int minWidth = Math.Min(original.Width, 2 * FramePadding);
             int minHeight = Math.Min(original.Height, 2 * FramePadding);
             return Rectangle.FromLTRB(
-                (edges & Edge.Left) != 0 ? Bound(original.Left + dx, 0, original.Right - minWidth) : original.Left,
-                (edges & Edge.Top) != 0 ? Bound(original.Top + dy, 0, original.Bottom - minHeight) : original.Top,
-                (edges & Edge.Right) != 0 ? Bound(original.Right + dx, original.Left + minWidth, ClientSize.Width) : original.Right,
-                (edges & Edge.Bottom) != 0 ? Bound(original.Bottom + dy, original.Top + minHeight, ClientSize.Height) : original.Bottom);
+                (edges & Grip.Left) != 0 ? Bound(original.Left + dx, 0, original.Right - minWidth) : original.Left,
+                (edges & Grip.Top) != 0 ? Bound(original.Top + dy, 0, original.Bottom - minHeight) : original.Top,
+                (edges & Grip.Right) != 0 ? Bound(original.Right + dx, original.Left + minWidth, ClientSize.Width) : original.Right,
+                (edges & Grip.Bottom) != 0 ? Bound(original.Bottom + dy, original.Top + minHeight, ClientSize.Height) : original.Bottom);
         }
 
-        private Edge HitEdges(Point point)
+        private Grip HitEdges(Point point)
         {
             if (!Rectangle.Inflate(Selection, FramePadding, FramePadding).Contains(point))
-                return Edge.None;
+                return Grip.None;
             int left = Math.Abs(point.X - Selection.Left);
             int right = Math.Abs(point.X - (Selection.Right - 1));
             int top = Math.Abs(point.Y - Selection.Top);
             int bottom = Math.Abs(point.Y - (Selection.Bottom - 1));
-            Edge horizontal = Math.Min(left, right) > FramePadding ? Edge.None : left <= right ? Edge.Left : Edge.Right;
-            Edge vertical = Math.Min(top, bottom) > FramePadding ? Edge.None : top <= bottom ? Edge.Top : Edge.Bottom;
+            Grip horizontal = Math.Min(left, right) > FramePadding ? Grip.None : left <= right ? Grip.Left : Grip.Right;
+            Grip vertical = Math.Min(top, bottom) > FramePadding ? Grip.None : top <= bottom ? Grip.Top : Grip.Bottom;
             return horizontal | vertical;
+        }
+
+        private static Cursor HandleCursor(Grip handle)
+        {
+            switch (handle)
+            {
+                case Grip.Left: case Grip.Right: return Cursors.SizeWE;
+                case Grip.Top: case Grip.Bottom: return Cursors.SizeNS;
+                case Grip.Left | Grip.Top: case Grip.Right | Grip.Bottom: return Cursors.SizeNWSE;
+                case Grip.Right | Grip.Top: case Grip.Left | Grip.Bottom: return Cursors.SizeNESW;
+                case Grip.Start: case Grip.End: return Cursors.Cross;
+                default: return null;
+            }
         }
 
         private void UpdateCursor(Point point)
         {
-            Edge edge = selected ? HitEdges(point) : Edge.None;
-            switch (edge)
+            Cursor resize = selected ? HandleCursor(HitShapeHandle(point)) ?? HandleCursor(HitEdges(point)) : null;
+            if (resize != null)
+                Cursor = resize;
+            else if (!selected || !Selection.Contains(point))
+                Cursor = Cursors.Cross;
+            else if (FindShape(point) != null || tool == Tool.Selection)
+                Cursor = Cursors.SizeAll;
+            else
+                Cursor = tool == Tool.Text ? Cursors.IBeam : Cursors.Cross;
+        }
+
+        private Annotation FindShape(Point point)
+        {
+            for (int i = annotations.Count - 1; i >= 0; i--)
+                if (annotations[i].Hit(point, false))
+                    return annotations[i];
+            if (activeShape != null && activeShape.Hit(point, true))
+                return activeShape;
+            if (tool == Tool.Selection)
             {
-                case Edge.Left: case Edge.Right:
-                    Cursor = Cursors.SizeWE; break;
-                case Edge.Top: case Edge.Bottom:
-                    Cursor = Cursors.SizeNS; break;
-                case Edge.Left | Edge.Top: case Edge.Right | Edge.Bottom:
-                    Cursor = Cursors.SizeNWSE; break;
-                case Edge.Right | Edge.Top: case Edge.Left | Edge.Bottom:
-                    Cursor = Cursors.SizeNESW; break;
-                default:
-                    Cursor = !selected || !Selection.Contains(point) || tool != Tool.Selection && tool != Tool.Text
-                        ? Cursors.Cross : tool == Tool.Text ? Cursors.IBeam : Cursors.SizeAll;
-                    break;
+                for (int i = annotations.Count - 1; i >= 0; i--)
+                    if (annotations[i].Hit(point, true))
+                        return annotations[i];
             }
+            return null;
+        }
+
+        private void SelectShape(Annotation shape)
+        {
+            if (activeShape == shape)
+                return;
+            if (activeShape != null)
+                Invalidate(activeShape.Bounds);
+            activeShape = shape;
+            if (shape != null)
+                Invalidate(shape.Bounds);
+        }
+
+        private Grip HitShapeHandle(Point point)
+        {
+            if (activeShape == null || !Selection.Contains(point))
+                return Grip.None;
+            Grip nearest = Grip.None;
+            int bestDistance = HandleSize * HandleSize;
+            foreach (Grip handle in activeShape.Handles)
+            {
+                Point anchor = activeShape.Anchor(handle);
+                if (!Selection.Contains(anchor))
+                    continue;
+                int dx = point.X - anchor.X, dy = point.Y - anchor.Y;
+                int distance = dx * dx + dy * dy;
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    nearest = handle;
+                }
+            }
+            return nearest;
+        }
+
+        private void MoveShape(Point location)
+        {
+            int dx = location.X - start.X, dy = location.Y - start.Y;
+            Point a = initialShapeStart, b = initialShapeEnd;
+            if (dx == 0 && dy == 0)
+            {
+                SetShapePoints(activeShape, a, b);
+                return;
+            }
+
+            if (shapeHandle == Grip.None)
+            {
+                dx = Bound(dx, Math.Min(0, Selection.Left - Math.Min(a.X, b.X)),
+                    Math.Max(0, Selection.Right - 1 - Math.Max(a.X, b.X)));
+                dy = Bound(dy, Math.Min(0, Selection.Top - Math.Min(a.Y, b.Y)),
+                    Math.Max(0, Selection.Bottom - 1 - Math.Max(a.Y, b.Y)));
+                a.Offset(dx, dy);
+                b.Offset(dx, dy);
+            }
+            else if (shapeHandle == Grip.Start)
+            {
+                a.Offset(dx, dy);
+                a = activeShape.Snap(b, Clamp(a, Selection));
+            }
+            else if (shapeHandle == Grip.End)
+            {
+                b.Offset(dx, dy);
+                b = activeShape.Snap(a, Clamp(b, Selection));
+            }
+            else
+            {
+                Point min = new Point(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y));
+                Point max = new Point(Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
+                if ((shapeHandle & Grip.Left) != 0)
+                    min.X = Bound(min.X + dx, Selection.Left, max.X - 1);
+                if ((shapeHandle & Grip.Right) != 0)
+                    max.X = Bound(max.X + dx, min.X + 1, Selection.Right - 1);
+                if ((shapeHandle & Grip.Top) != 0)
+                    min.Y = Bound(min.Y + dy, Selection.Top, max.Y - 1);
+                if ((shapeHandle & Grip.Bottom) != 0)
+                    max.Y = Bound(max.Y + dy, min.Y + 1, Selection.Bottom - 1);
+                a = min;
+                b = max;
+            }
+            if (a != b)
+                SetShapePoints(activeShape, a, b);
+        }
+
+        private void SetShapePoints(Annotation shape, Point a, Point b)
+        {
+            if (shape.Origin == a && shape.Endpoint == b)
+                return;
+            Rectangle previous = shape.Bounds;
+            shape.SetPoints(a, b);
+            Invalidate(Rectangle.Union(previous, shape.Bounds));
         }
 
         private void SetSelection(Rectangle next)
@@ -526,7 +700,7 @@ namespace FocusTimeDraft
                 panel.Location = new Point(toolbar.Left, toolbar.Bottom + Gap);
             annotationPanel.Visible = panel == annotationPanel;
             notePanel.Visible = panel == notePanel;
-            undoButton.Enabled = annotations.Count != 0;
+            undoButton.Enabled = undoActions.Count != 0;
         }
 
         private Rectangle MonitorArea(Point screenPoint)
@@ -554,11 +728,11 @@ namespace FocusTimeDraft
         private void SelectTool(Tool next)
         {
             FinishText(true);
-            if (tool != Tool.Selection)
-                toolButtons[tool].SetActive(false);
+            toolButtons[tool].SetActive(false);
             tool = tool == next && openPanel == ToolbarPanel.Annotation ? Tool.Selection : next;
+            toolButtons[tool].SetActive(true);
             if (tool != Tool.Selection)
-                toolButtons[tool].SetActive(true);
+                SelectShape(null);
             SetToolbarPanel(tool == Tool.Selection ? ToolbarPanel.None : ToolbarPanel.Annotation);
             UpdateCursor(PointToClient(Cursor.Position));
         }
@@ -621,24 +795,37 @@ namespace FocusTimeDraft
             string value = input.Text.Trim();
             if (keep && value.Length != 0)
             {
-                annotations.Add(new Annotation(value, inkColor, textBounds));
+                AddAnnotation(new Annotation(value, inkColor, textBounds));
                 Invalidate(textBounds);
             }
             Controls.Remove(input);
             input.Dispose();
-            undoButton.Enabled = annotations.Count != 0;
+            undoButton.Enabled = undoActions.Count != 0;
+        }
+
+        private void AddAnnotation(Annotation annotation)
+        {
+            annotations.Add(annotation);
+            undoActions.Push(() =>
+            {
+                if (activeShape == annotation)
+                    SelectShape(null);
+                annotations.RemoveAt(annotations.Count - 1);
+                Invalidate(annotation.Bounds);
+                annotation.Dispose();
+            });
         }
 
         private void Undo()
         {
-            FinishText(true);
-            if (annotations.Count == 0)
+            if (gesture != Gesture.None)
                 return;
-            Annotation annotation = annotations[annotations.Count - 1];
-            annotations.RemoveAt(annotations.Count - 1);
-            Invalidate(annotation.Bounds);
-            annotation.Dispose();
-            undoButton.Enabled = annotations.Count != 0;
+            FinishText(true);
+            if (undoActions.Count == 0)
+                return;
+            undoActions.Pop()();
+            undoButton.Enabled = undoActions.Count != 0;
+            UpdateCursor(PointToClient(Cursor.Position));
         }
 
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
@@ -723,7 +910,7 @@ namespace FocusTimeDraft
             private readonly Color color;
             private readonly float width;
             private readonly GraphicsPath path;
-            private readonly Point origin;
+            private Point origin;
             private readonly string text;
             private readonly Rectangle textArea;
             private Point endpoint;
@@ -746,14 +933,75 @@ namespace FocusTimeDraft
                 textArea = area;
             }
 
+            public Point Origin { get { return origin; } }
+            public Point Endpoint { get { return endpoint; } }
+            private bool IsBox { get { return tool == Tool.Rectangle || tool == Tool.Ellipse; } }
+            public bool IsShape { get { return IsBox || tool == Tool.Line || tool == Tool.Arrow; } }
+            public Grip[] Handles
+            {
+                get { return tool == Tool.Rectangle ? BoxHandles : tool == Tool.Ellipse ? SideHandles : EndpointHandles; }
+            }
+
             public bool HasContent
             {
-                get { return tool == Tool.Brush || origin != endpoint; }
+                get { return tool == Tool.Brush || (IsBox ? origin.X != endpoint.X && origin.Y != endpoint.Y : origin != endpoint); }
+            }
+
+            public Point Anchor(Grip handle)
+            {
+                if (handle == Grip.Start)
+                    return origin;
+                if (handle == Grip.End)
+                    return endpoint;
+                int x = (handle & Grip.Left) != 0 ? Math.Min(origin.X, endpoint.X) :
+                    (handle & Grip.Right) != 0 ? Math.Max(origin.X, endpoint.X) : (origin.X + endpoint.X) / 2;
+                int y = (handle & Grip.Top) != 0 ? Math.Min(origin.Y, endpoint.Y) :
+                    (handle & Grip.Bottom) != 0 ? Math.Max(origin.Y, endpoint.Y) : (origin.Y + endpoint.Y) / 2;
+                return new Point(x, y);
+            }
+
+            public bool Hit(Point point, bool interior)
+            {
+                if (!IsShape)
+                    return false;
+                double tolerance = Math.Max(5, width / 2 + 2);
+                if (!IsBox)
+                {
+                    double dx = endpoint.X - origin.X, dy = endpoint.Y - origin.Y;
+                    double x = point.X - origin.X, y = point.Y - origin.Y;
+                    double t = Math.Max(0, Math.Min(1, (x * dx + y * dy) / (dx * dx + dy * dy)));
+                    x -= dx * t;
+                    y -= dy * t;
+                    return x * x + y * y <= tolerance * tolerance;
+                }
+                double rx = Math.Abs(origin.X - endpoint.X) / 2.0, ry = Math.Abs(origin.Y - endpoint.Y) / 2.0;
+                double offsetX = Math.Abs(point.X - (origin.X + endpoint.X) / 2.0);
+                double offsetY = Math.Abs(point.Y - (origin.Y + endpoint.Y) / 2.0);
+                if (tool == Tool.Rectangle)
+                    return offsetX <= rx + tolerance && offsetY <= ry + tolerance &&
+                        (interior || offsetX >= rx - tolerance || offsetY >= ry - tolerance);
+                return InEllipse(offsetX, offsetY, rx + tolerance, ry + tolerance) &&
+                    (interior || !InEllipse(offsetX, offsetY, rx - tolerance, ry - tolerance));
+            }
+
+            private static bool InEllipse(double x, double y, double rx, double ry)
+            {
+                return rx > 0 && ry > 0 && x * x / (rx * rx) + y * y / (ry * ry) <= 1;
+            }
+
+            public void SetPoints(Point a, Point b)
+            {
+                origin = a;
+                endpoint = b;
             }
 
             private int StrokePadding
             {
-                get { return (int)Math.Ceiling(width * (tool == Tool.Arrow ? 5 : 0.5f)) + 2; }
+                get
+                {
+                    int ink = (int)Math.Ceiling(width * (tool == Tool.Arrow ? 5 : 0.5f)) + 2;
+                    return IsShape ? Math.Max(ink, HandleSize) : ink;
+                }
             }
 
             public Rectangle Bounds
@@ -768,18 +1016,24 @@ namespace FocusTimeDraft
                 }
             }
 
-            public Rectangle MoveTo(Point point)
+            public Point Snap(Point fixedPoint, Point point)
             {
                 if (tool == Tool.Line)
                 {
-                    int dx = Math.Abs(point.X - origin.X);
-                    int dy = Math.Abs(point.Y - origin.Y);
+                    int dx = Math.Abs(point.X - fixedPoint.X);
+                    int dy = Math.Abs(point.Y - fixedPoint.Y);
                     // Snap within about 5.7 degrees of either axis.
                     if (dy <= dx * LineSnapRatio)
-                        point.Y = origin.Y;
+                        point.Y = fixedPoint.Y;
                     else if (dx <= dy * LineSnapRatio)
-                        point.X = origin.X;
+                        point.X = fixedPoint.X;
                 }
+                return point;
+            }
+
+            public Rectangle MoveTo(Point point)
+            {
+                point = Snap(origin, point);
                 if (point == endpoint)
                     return Rectangle.Empty;
                 if (path != null)

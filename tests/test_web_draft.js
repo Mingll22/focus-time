@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {draftPath, mergeScreenshotPage, mountHotkeySettings} = require('../web/draft.js');
-const {snapScreenshotLine} = require('../web/screenshot_editor.js');
+const {snapScreenshotLine, screenshotShapeGrips, adjustScreenshotShape} = require('../web/screenshot_editor.js');
 
 test('recognizes whole local image paths with spaces and URI encoding', () => {
   const paths = [
@@ -50,6 +50,35 @@ test('snaps near-axis lines in either direction and preserves diagonals', () => 
   for (const [end, expected] of examples) assert.deepEqual(snapScreenshotLine(start, end), expected);
 });
 
+test('keeps the opposite edges fixed for every rectangle and ellipse grip', () => {
+  const points = [{x:90, y:80}, {x:20, y:30}];
+  for (const [tool, count] of [['rectangle', 8], ['ellipse', 4]]) {
+    const grips = screenshotShapeGrips(tool, points);
+    assert.equal(grips.length, count);
+    assert.equal(new Set(grips.map(({x, y}) => `${x},${y}`)).size, count);
+    for (const grip of grips) {
+      assert.deepEqual(adjustScreenshotShape(tool, points, grip, 10, 5, 120, 100), [
+        {x:grip.x === 20 ? 30 : 20, y:grip.y === 30 ? 35 : 30},
+        {x:grip.x === 90 ? 100 : 90, y:grip.y === 80 ? 85 : 80},
+      ]);
+    }
+  }
+});
+
+test('translates shapes without changing size and adjusts each line or arrow endpoint independently', () => {
+  const points = [{x:10, y:18}, {x:50, y:40}];
+  for (const tool of ['rectangle', 'ellipse', 'line', 'arrow']) {
+    assert.deepEqual(adjustScreenshotShape(tool, points, null, 80, -24, 100, 80),
+      [{x:60, y:0}, {x:100, y:22}]);
+  }
+  for (const tool of ['line', 'arrow']) {
+    const [start, end] = screenshotShapeGrips(tool, points);
+    assert.deepEqual(adjustScreenshotShape(tool, points, start, -8, 20, 100, 80),
+      [{x:2, y:tool === 'line' ? 40 : 38}, points[1]]);
+    assert.deepEqual(adjustScreenshotShape(tool, points, end, 5, -20, 100, 80),
+      [points[0], {x:55, y:tool === 'line' ? 18 : 20}]);
+  }
+});
 
 const registeredHotkey = {hotkey:'Ctrl+Alt+Shift+S', hotkey_configurable:true, hotkey_registered:true};
 
