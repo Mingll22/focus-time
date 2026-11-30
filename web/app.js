@@ -213,18 +213,16 @@ function settingsLayout(){
           <ul id="mcp-tool-list" aria-labelledby="mcp-tools-label"></ul>
         </section>
       </section>
-      <section class="export-card" data-settings-panel="export" hidden>
-        <div class="settings-actions">${button('export','导出 CSV','download','soft')}</div>
+      <section data-settings-panel="export" hidden>
         <div class="setting-row export-row">
-          <div>
-            <h3>日期范围</h3>
-          </div>
-          <div>
+          <h3>日期范围</h3>
+          <div class="export-controls">
             <div class="export-dates">
               <button class="date-button" data-action="export-start" id="export-start">${icon('calendar')}${model.exportStart}</button>
               <span>至</span>
               <button class="date-button" data-action="export-end" id="export-end">${icon('calendar')}${model.exportEnd}</button>
             </div>
+            ${button('export','导出 CSV','download','soft')}
           </div>
         </div>
       </section>
