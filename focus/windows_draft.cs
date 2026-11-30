@@ -261,19 +261,7 @@ namespace FocusTimeDraft
                     }
                     Rectangle selectedArea = selection.Selection;
                     selectedArea.Offset(desktop.Location);
-                    using (Bitmap cropped = selection.RenderSelection())
-                    {
-                        if (!selection.Pin)
-                            confirmationScreen = Screen.FromRectangle(selectedArea);
-                        Send(new
-                        {
-                            type = "screenshot",
-                            png = Convert.ToBase64String(DesktopImage.PngBytes(cropped)),
-                            note = selection.Note,
-                        });
-                        if (selection.Pin)
-                            ShowPinnedScreenshot(cropped, selectedArea.Location);
-                    }
+                    CompleteSelection(selection.RenderSelection(), selectedArea, selection.Pin, selection.Note);
                 }
             }
             catch (Exception failure)
@@ -286,9 +274,29 @@ namespace FocusTimeDraft
             }
         }
 
-        private void ShowPinnedScreenshot(Bitmap screenshot, Point position)
+        private void CompleteSelection(Bitmap image, Rectangle area, bool pin, string note)
         {
-            var image = (Bitmap)screenshot.Clone();
+            if (pin)
+            {
+                ShowPinnedScreenshot(image, area.Location);
+                capturePending = false;
+                return;
+            }
+
+            using (image)
+            {
+                confirmationScreen = Screen.FromRectangle(area);
+                Send(new
+                {
+                    type = "screenshot",
+                    png = Convert.ToBase64String(DesktopImage.PngBytes(image)),
+                    note = note,
+                });
+            }
+        }
+
+        private void ShowPinnedScreenshot(Bitmap image, Point position)
+        {
             PinnedScreenshot window = null;
             try
             {
