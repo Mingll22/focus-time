@@ -80,6 +80,26 @@ test('translates shapes without changing size and adjusts each line or arrow end
   }
 });
 
+test('moves text and proportionally resizes it from all four corners', () => {
+  const points = [{x:45, y:45}, {x:105, y:75}];
+  const grips = screenshotShapeGrips('text', points);
+  assert.equal(grips.length, 4);
+  for (const grip of grips) {
+    assert.notEqual(grip.sideX, 0);
+    assert.notEqual(grip.sideY, 0);
+    const [topLeft, bottomRight] = adjustScreenshotShape('text', points, grip,
+      grip.sideX * 30, grip.sideY * 15, 180, 160);
+    assert.deepEqual(topLeft, {x:grip.sideX < 0 ? 15 : 45, y:grip.sideY < 0 ? 30 : 45});
+    assert.deepEqual(bottomRight, {x:grip.sideX > 0 ? 135 : 105, y:grip.sideY > 0 ? 90 : 75});
+  }
+  const [left, right] = adjustScreenshotShape('text', points, grips.at(-1), 300, 0, 120, 140);
+  assert.deepEqual(left, points[0]);
+  assert.equal(right.x, 120);
+  assert.equal(right.y, 82.5);
+  assert.deepEqual(adjustScreenshotShape('text', points, null, 250, -250, 180, 160),
+    [{x:120, y:0}, {x:180, y:30}]);
+});
+
 const registeredHotkey = {hotkey:'Ctrl+Alt+Shift+S', hotkey_configurable:true, hotkey_registered:true};
 
 async function hotkeySettings(request) {
