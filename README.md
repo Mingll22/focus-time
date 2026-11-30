@@ -91,6 +91,21 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 
 同一 Windows 会话中的热键只能由一个服务注册。如果已有服务占用快捷键，可加 `--no-screenshot-hotkey` 验证预览的 Windows 剪贴板。热键验收需使用能正常注册的候选服务。使用可丢弃的图片验证保存、取消、WPS 混排、资源管理器文件粘贴和原版 CLI 草稿。
 
+## 截图时间轴 MCP
+
+在「设置 → MCP」启用后，客户端使用 Streamable HTTP 连接同一端口的 `/mcp`。设置页提供连接地址和用于 `Authorization` 请求头的授权值。连接通过 `127.0.0.1`，默认关闭。关闭会撤销当前授权值，再次启用时生成新值。
+
+只读工具 `list_screenshot_timeline` 返回倒序记录。按原样传回 `next_before` 可翻页，翻页时继续传入相同筛选条件。
+
+| 参数 | 用法 |
+| --- | --- |
+| `sequence` | 正整数，匹配界面显示的 `#编号` |
+| `start`、`end` | 成对提供。使用 `YYYY-MM-DD` 时按北京时间含首尾日期，或使用带时区偏移的 RFC 3339 时间戳精确筛选 |
+| `before`、`limit` | 分页游标和每页条数。默认 20 条，最多 50 条 |
+| `include_images` | 默认为 `false`，每条有图记录返回本机图片 URL。设为 `true` 时返回 MCP 图片内容，单页最多 5 条。图片超过内联限制时仍可使用 URL |
+
+每条记录含数据库序号、北京时间、完整备注及图片信息。备注保留原文，图片与记录通过结构化结果中的 `content_index` 关联。
+
 ## 计时口径
 
 默认 5 分钟离开阈值，可改为 1–60 分钟。每日目标默认 240 分钟。

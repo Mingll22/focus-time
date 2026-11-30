@@ -547,5 +547,10 @@
 
 .hotkey-input{width:min(100%,280px);height:40px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--input)}
 #hotkey-form .setting-row{border-top:0;padding-top:4px}
+.mcp-connection,.mcp-feedback {display:flex;align-items:center;gap:8px;min-width:0}
+.mcp-connection input {min-width:0;flex:0 1 280px;font-variant-numeric:tabular-nums}
+.mcp-connection .icon-button {flex:none}
+.mcp-feedback {min-block-size:34px}
+.mcp-feedback .button {min-height:32px;padding-block:4px}
 #hotkey-feedback{display:block;min-height:1.6em;margin-top:4px}
 .save-feedback.error{color:var(--red)}
