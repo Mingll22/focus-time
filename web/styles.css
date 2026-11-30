@@ -567,7 +567,7 @@
 
 .hotkey-input{width:min(100%,280px);height:40px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--input)}
 #hotkey-form .setting-row{border-top:0;padding-top:4px}
-.mcp-switch-row {display:flex;justify-content:space-between;gap:12px}
+.mcp-switch-row {display:flex;justify-content:space-between;gap:12px;border-top:0;padding-block-start:0}
 .mcp-config-head {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-block:12px 8px}
 .mcp-config-head h3 {font-size:13px;color:var(--muted);font-weight:650}
 .mcp-config {
@@ -576,5 +576,12 @@
   white-space:pre-wrap;overflow-wrap:anywhere
 }
 .mcp-config code {font:inherit}
+.mcp-tools {margin-block-start:20px;padding-block-start:16px;border-block-start:1px solid var(--line)}
+.mcp-tools h3{font-size:14px;color:var(--ink)}
+.mcp-tools ul {list-style:none;margin:8px 0 0;padding:0}
+.mcp-tool {display:flex;align-items:center;justify-content:space-between;gap:12px;padding-block:10px}
+.mcp-tool+.mcp-tool {border-block-start:1px solid var(--line)}
+.mcp-tool>div{min-width:0}
+.mcp-tool-name {display:block;color:var(--muted);font:12px/1.6 ui-monospace,"Cascadia Mono",Consolas,monospace;overflow-wrap:anywhere}
 #hotkey-feedback{display:block;min-height:1.6em;margin-top:4px}
 .save-feedback.error{color:var(--red)}

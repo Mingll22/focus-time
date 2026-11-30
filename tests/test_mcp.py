@@ -67,7 +67,7 @@ class McpHttpTests(unittest.TestCase):
     def test_enable_auth_origin_persistence_and_revocation(self):
         status, body, _ = self.request("GET", "/api/draft/mcp")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body), {"enabled": False, "url": f"http://127.0.0.1:{self.server.server_port}/mcp", "token": None})
+        self.assertEqual(json.loads(body), {"enabled": False, "url": f"http://127.0.0.1:{self.server.server_port}/mcp", "token": None, "tools": []})
         self.assertEqual(self.request("POST", "/mcp", {})[0], 404)
         for invalid in ({}, {"enabled": 1}, {"enabled": True, "extra": 1}):
             self.assertEqual(self.request("POST", "/api/draft/mcp", invalid)[0], 400)
@@ -95,6 +95,49 @@ class McpHttpTests(unittest.TestCase):
         self.assertNotEqual(replacement, token)
         self.assertEqual(self.rpc(token, "ping")[0], 401)
         self.assertEqual(self.rpc(replacement, "ping")[0], 200)
+
+    def test_settings_catalog_tracks_discovery_across_toggle(self):
+        status, body, _ = self.request("POST", "/api/draft/mcp", {"enabled": True})
+        self.assertEqual(status, 200)
+        enabled = json.loads(body)
+        token = enabled["token"]
+        status, discovery, _ = self.rpc(token, "tools/list")
+        self.assertEqual(status, 200)
+        tool, = discovery["result"]["tools"]
+        self.assertEqual(enabled["tools"], [{**tool, "enabled": True}])
+        self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], enabled["tools"])
+        self.assertEqual(tool["title"], "读取截图时间轴")
+        self.assertEqual(tool["description"], "按编号或时间范围读取截图和备注，可附带图片，按时间倒序排列。")
+        self.assertIn("inputSchema", tool)
+        self.assertIn("annotations", tool)
+        name = tool["name"]
+        for invalid in ({"tool": "unknown", "enabled": False}, {"tool": name, "enabled": 1},
+                        {"tool": name, "enabled": False, "extra": 1}, {"tool": [], "enabled": True}):
+            self.assertEqual(self.request("POST", "/api/draft/mcp", invalid)[0], 400)
+        status, body, _ = self.request("POST", "/api/draft/mcp", {"tool": name, "enabled": False})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["tools"], [{**tool, "enabled": False}])
+        self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], [])
+        self.assertEqual(self.rpc(token, "tools/call", {"name": name, "arguments": {}})[1]["error"]["code"], -32602)
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], [{**tool, "enabled": False}])
+        self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], [])
+        status, body, _ = self.request("POST", "/api/draft/mcp", {"enabled": False})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["tools"], [])
+        self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], [])
+        status, body, _ = self.request("POST", "/api/draft/mcp", {"enabled": True})
+        self.assertEqual(status, 200)
+        restored = json.loads(body)
+        self.assertNotEqual(restored["token"], token)
+        self.assertEqual(restored["tools"], [{**tool, "enabled": False}])
+        self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], [])
+        status, body, _ = self.request("POST", "/api/draft/mcp", {"tool": name, "enabled": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["tools"], [{**tool, "enabled": True}])
+        self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], [tool])
+        self.assertNotIn("error", self.rpc(restored["token"], "tools/call", {"name": name, "arguments": {}})[1])
 
     def test_negotiation_discovery_and_protocol_errors(self):
         token = self.enable()

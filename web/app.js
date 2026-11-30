@@ -182,16 +182,20 @@ function settingsLayout(){
       <section class="panel" id="mcp-settings">
         ${panelHead('MCP')}
         <div class="setting-row mcp-switch-row">
-          <h3 id="mcp-switch-label">允许读取截图时间轴</h3>
+          <h3 id="mcp-switch-label">开启 MCP</h3>
           <button type="button" class="switch" id="mcp-switch" role="switch" aria-labelledby="mcp-switch-label"
             aria-checked="false" disabled></button>
         </div>
         <div class="mcp-config-head">
           <h3 id="mcp-config-label">config.toml</h3>
-          ${button('mcp-copy-config','复制配置','copy','outline','id="mcp-copy-config" disabled')}
-          ${button('mcp-retry','重新读取','refresh','outline','id="mcp-retry" hidden')}
+          ${arrow('mcp-copy-config','复制配置','copy','id="mcp-copy-config" '+tip('复制配置')+' disabled')}
+          ${arrow('mcp-retry','重新读取','refresh','id="mcp-retry" '+tip('重新读取')+' hidden')}
         </div>
         <pre class="mcp-config" aria-labelledby="mcp-config-label"><code id="mcp-config"></code></pre>
+        <section class="mcp-tools" id="mcp-tools" aria-labelledby="mcp-tools-label" hidden>
+          <h3 id="mcp-tools-label">MCP 工具</h3>
+          <ul id="mcp-tool-list"></ul>
+        </section>
       </section>
       <section class="panel export-card">
         ${panelHead('数据导出',button('export','导出 CSV','download','soft'))}
@@ -250,7 +254,26 @@ function formatMcpConfig(url, token){
 function mountMcpSettings(panel){
   const toggle=$('#mcp-switch',panel), preview=$('#mcp-config',panel);
   const copy=$('#mcp-copy-config',panel), retry=$('#mcp-retry',panel);
+  const toolSection=$('#mcp-tools',panel), toolList=$('#mcp-tool-list',panel);
   let settings, pending=false, failed=false;
+
+  function paintTools(){
+    const tools=settings?.enabled ? settings.tools : [];
+    toolSection.hidden=!tools.length;
+    markup('#mcp-tool-list',tools.map(({name,title,description},index)=>`<li class="mcp-tool">
+      <div>
+        <strong id="mcp-tool-${index}">${escapeHTML(title||name)}</strong>
+        <code class="mcp-tool-name">${escapeHTML(name)}</code>
+        <p class="section-description" id="mcp-description-${index}">${escapeHTML(description)}</p>
+      </div>
+      <button class="switch" type="button" role="switch" data-mcp-tool="${escapeHTML(name)}"
+        aria-labelledby="mcp-tool-${index}" aria-describedby="mcp-description-${index}"></button>
+    </li>`).join(''));
+    $$('[data-mcp-tool]',toolList).forEach((control,index)=>{
+      control.setAttribute('aria-checked',String(tools[index].enabled));
+      control.disabled=pending||failed;
+    });
+  }
 
   function paintMcp(){
     panel.setAttribute('aria-busy',String(pending));
@@ -261,14 +284,15 @@ function mountMcpSettings(panel){
     retry.hidden=!failed;
     retry.disabled=pending;
     preview.textContent=formatMcpConfig(settings?.url??new URL('/mcp',location.origin).href,'••••••••');
+    paintTools();
   }
 
-  async function update(enabled){
+  async function update(changes){
     pending=true;
-    const saving=enabled!==undefined;
+    const saving=changes!==undefined;
     paintMcp();
     try{
-      const options=saving?{method:'POST',body:JSON.stringify({enabled})}:{};
+      const options=saving?{method:'POST',body:JSON.stringify(changes)}:{};
       settings=await request('/api/draft/mcp',options);
       failed=false;
     }catch(error){
@@ -280,7 +304,12 @@ function mountMcpSettings(panel){
     }
   }
 
-  toggle.addEventListener('click',()=>void update(!settings.enabled));
+  toggle.addEventListener('click',()=>void update({enabled:!settings.enabled}));
+  toolList.addEventListener('click',event=>{
+    const control=event.target.closest('[data-mcp-tool]');
+    if(!control||control.disabled)return;
+    void update({tool:control.dataset.mcpTool,enabled:control.getAttribute('aria-checked')!=='true'});
+  });
   retry.addEventListener('click',()=>void update());
   copy.addEventListener('click',async ()=>{
     try{
