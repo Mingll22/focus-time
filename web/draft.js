@@ -833,8 +833,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   get('search-toggle').addEventListener('click', () => showSearch(!searchSlot.hasAttribute('data-open')));
-  get('filter-toggle').addEventListener('click', () => {
-    if (!filterMenu.open) showSearch(false);
+  searchSlot.addEventListener('focusout', event => {
+    if (!searchSlot.hasAttribute('data-open') || searchSlot.contains(event.relatedTarget) || search.value.trim()) return;
+    showSearch(false);
+    applySearch();
   });
   searchSlot.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !searchSlot.hasAttribute('data-open')) return;

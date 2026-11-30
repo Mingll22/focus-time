@@ -444,13 +444,13 @@
 .screenshot-row.is-new .screenshot-record {color:var(--blue);font-size:13px}
 .screenshot-row.is-new .screenshot-text-thumb {color:var(--blue);background:var(--blue-soft);border-color:transparent}
 .screenshot-row-text {min-width:0;display:grid;gap:1px}
-.screenshot-record-heading {display:flex;align-items:baseline;gap:6px;white-space:nowrap}
-.screenshot-record-heading time {flex:none}
-.screenshot-sequence {
-  min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:11px
+.screenshot-record-heading {
+  display:flex;align-items:baseline;gap:6px;white-space:nowrap;
+  font-size:12px;font-weight:650;font-variant-numeric:tabular-nums
 }
-.screenshot-sequence,.screenshot-row-text time,#screenshot-detail-time {font-variant-numeric:tabular-nums}
-.screenshot-row-text time {font-size:12px;font-weight:650;color:var(--ink)}
+.screenshot-record-heading time {flex:none;color:var(--ink)}
+.screenshot-sequence {min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+#screenshot-detail-time {font-variant-numeric:tabular-nums}
 .screenshot-summary {min-height:1.6em;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .screenshot-history-foot {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .screenshot-history-foot:has(> :not([hidden])) {padding:8px 0 3px}
