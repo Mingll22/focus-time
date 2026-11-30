@@ -950,17 +950,15 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 function mountHotkeySettings(form, {request, onUpdate}) {
   const capture = form.querySelector('#screenshot-hotkey');
   const label = form.querySelector('#hotkey-capture-label');
-  const save = [...form.elements].find(element => element.type === 'submit');
   const current = form.querySelector('#hotkey-current');
   const feedback = form.querySelector('#hotkey-feedback');
-  let status, pendingHotkey;
-  let recording = false, saving = false;
+  let status, applyingHotkey;
+  let recording = false;
 
   function paint() {
-    capture.disabled = saving || !status?.hotkey_configurable;
-    save.disabled = capture.disabled || recording || !pendingHotkey;
+    capture.disabled = Boolean(applyingHotkey) || !status?.hotkey_configurable;
     capture.toggleAttribute('data-recording', recording);
-    label.textContent = recording ? '按下组合键…' : pendingHotkey || '录入组合键';
+    label.textContent = recording ? '按下组合键…' : applyingHotkey || '录入组合键';
   }
 
   function showStatus(nextStatus) {
@@ -968,7 +966,6 @@ function mountHotkeySettings(form, {request, onUpdate}) {
     current.textContent = status.hotkey_registered ? '当前生效 · ' + status.hotkey :
       status.hotkey_configurable ? '快捷键尚未注册' : '';
     onUpdate(status);
-    paint();
   }
 
   function showFeedback(message, error = false) {
@@ -1028,35 +1025,36 @@ function mountHotkeySettings(form, {request, onUpdate}) {
     if (event.altKey) modifiers.push('Alt');
     if (event.shiftKey) modifiers.push('Shift');
     const hotkey = [...modifiers, key.toUpperCase()].join('+');
-    pendingHotkey = status.hotkey_registered && status.hotkey === hotkey ? undefined : hotkey;
     recording = false;
-    showFeedback(pendingHotkey ? '' : '与当前生效的快捷键相同');
-    paint();
+    if (status.hotkey_registered && status.hotkey === hotkey) {
+      showFeedback('与当前生效的快捷键相同');
+      paint();
+      return;
+    }
+    void applyHotkey(hotkey);
   });
 
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (save.disabled) return;
-    saving = true;
+  async function applyHotkey(hotkey) {
+    applyingHotkey = hotkey;
     paint();
     showFeedback('正在应用…');
     try {
       const nextStatus = await request('/api/draft/hotkey', {
-        method:'POST', body:JSON.stringify({hotkey:pendingHotkey}),
+        method:'POST', body:JSON.stringify({hotkey}),
       });
-      pendingHotkey = undefined;
       showStatus(nextStatus);
-      showFeedback('已保存并生效');
+      showFeedback('快捷键已生效');
     } catch (error) {
       showFeedback(error.message, true);
     } finally {
-      saving = false;
+      applyingHotkey = undefined;
       paint();
     }
-  });
+  }
 
   void request('/api/draft/hotkey').then(status => {
     showStatus(status);
+    paint();
     if (status.error) showFeedback(status.error, true);
   }).catch(error => {
     current.textContent = '无法读取截图快捷键';

@@ -164,7 +164,7 @@ function settingsLayout(){
         </form>
       </section>
       <section class="panel">
-        ${panelHead('截图',`<button class="button" type="submit" form="hotkey-form" disabled>${icon('save')}保存快捷键</button>`)}
+        ${panelHead('截图')}
         <form id="hotkey-form">
           <div class="setting-row">
             <div>

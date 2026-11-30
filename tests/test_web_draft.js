@@ -54,8 +54,8 @@ test('snaps near-axis lines in either direction and preserves diagonals', () => 
 const registeredHotkey = {hotkey:'Ctrl+Alt+Shift+S', hotkey_configurable:true, hotkey_registered:true};
 
 async function hotkeySettings(request) {
-  const form = new EventTarget(), capture = new EventTarget();
-  const label = {}, save = {disabled:true}, current = {};
+  const capture = new EventTarget();
+  const label = {}, current = {};
   const feedback = {classList:{toggle(_name, error) { feedback.error = error; }}};
   capture.disabled = true;
   capture.toggleAttribute = (_name, recording) => { capture.recording = recording; };
@@ -63,13 +63,11 @@ async function hotkeySettings(request) {
     '#screenshot-hotkey':capture, '#hotkey-capture-label':label,
     '#hotkey-current':current, '#hotkey-feedback':feedback,
   };
-  form.querySelector = selector => fields[selector];
-  save.type = 'submit';
-  form.elements = [save];
+  const form = {querySelector: selector => fields[selector]};
   const updates = [];
   mountHotkeySettings(form, {request, onUpdate: status => updates.push(status)});
   await Promise.resolve();
-  return {form, capture, label, save, current, feedback, updates};
+  return {capture, label, current, feedback, updates};
 }
 
 function hotkeyKeydown(capture, key, options = {}) {
@@ -79,50 +77,58 @@ function hotkeyKeydown(capture, key, options = {}) {
   return event;
 }
 
-test('captures only after activation and saves explicitly, preserving conflicts for retry', async () => {
+test('applies an activated capture immediately and allows re-capture after a conflict', async () => {
   const attempts = [];
-  const {form, capture, label, save, current, feedback, updates} = await hotkeySettings(async (url, options) => {
+  let rejectFirstAttempt;
+  const firstAttempt = new Promise((_, reject) => { rejectFirstAttempt = reject; });
+  const {capture, label, current, feedback, updates} = await hotkeySettings((url, options) => {
     assert.equal(url, '/api/draft/hotkey');
-    if (!options) return registeredHotkey;
+    if (!options) return Promise.resolve(registeredHotkey);
     assert.equal(options.method, 'POST');
     const {hotkey} = JSON.parse(options.body);
     attempts.push(hotkey);
-    if (attempts.length === 1) throw new Error('快捷键已被占用');
-    return {...registeredHotkey, hotkey};
+    return attempts.length === 1 ? firstAttempt : Promise.resolve({...registeredHotkey, hotkey});
   });
-  assert.equal(save.disabled, true);
   assert.equal(hotkeyKeydown(capture, 'F8', {altKey:true}).defaultPrevented, false);
-  form.dispatchEvent(new Event('submit'));
   assert.deepEqual(attempts, []);
 
   capture.dispatchEvent(new Event('click'));
   assert.equal(hotkeyKeydown(capture, 'f', {ctrlKey:true, altKey:true}).defaultPrevented, true);
   assert.equal(label.textContent, 'Ctrl+Alt+F');
-  assert.equal(save.disabled, false);
-  assert.deepEqual(attempts, []);
-  form.dispatchEvent(new Event('submit'));
-  form.dispatchEvent(new Event('submit'));
-  await Promise.resolve();
+  assert.equal(capture.disabled, true);
+  assert.equal(current.textContent, '当前生效 · Ctrl+Alt+Shift+S');
+  capture.dispatchEvent(new Event('click'));
+  hotkeyKeydown(capture, 'F8', {altKey:true});
   assert.deepEqual(attempts, ['Ctrl+Alt+F']);
-  assert.equal(label.textContent, 'Ctrl+Alt+F');
+
+  rejectFirstAttempt(new Error('快捷键已被占用'));
+  await Promise.resolve();
+  assert.equal(label.textContent, '录入组合键');
   assert.equal(current.textContent, '当前生效 · Ctrl+Alt+Shift+S');
   assert.equal(feedback.textContent, '快捷键已被占用');
   assert.equal(feedback.error, true);
-  assert.equal(save.disabled, false);
+  assert.equal(capture.disabled, false);
+  assert.equal(updates.length, 1);
 
   capture.dispatchEvent(new Event('click'));
-  hotkeyKeydown(capture, 'F8', {altKey:true});
-  form.dispatchEvent(new Event('submit'));
+  hotkeyKeydown(capture, 'f', {ctrlKey:true, altKey:true});
+  assert.deepEqual(attempts, ['Ctrl+Alt+F', 'Ctrl+Alt+F']);
   await Promise.resolve();
-  assert.deepEqual(attempts, ['Ctrl+Alt+F', 'Alt+F8']);
-  assert.equal(current.textContent, '当前生效 · Alt+F8');
-  assert.equal(updates.at(-1).hotkey, 'Alt+F8');
-  assert.equal(feedback.textContent, '已保存并生效');
-  assert.equal(save.disabled, true);
+  assert.equal(current.textContent, '当前生效 · Ctrl+Alt+F');
+  assert.equal(updates.at(-1).hotkey, 'Ctrl+Alt+F');
+  assert.equal(feedback.textContent, '快捷键已生效');
+  assert.equal(feedback.error, false);
+  assert.equal(capture.disabled, false);
 });
 
-test('filters unsupported combinations and preserves a candidate when recording is canceled', async () => {
-  const {capture, label, save, feedback} = await hotkeySettings(async () => registeredHotkey);
+test('filters unsupported combinations and cancels recording without applying a change', async () => {
+  const attempts = [];
+  const {capture, label, current, feedback} = await hotkeySettings(async (_url, options) => {
+    if (!options) return registeredHotkey;
+    const {hotkey} = JSON.parse(options.body);
+    attempts.push(hotkey);
+    return {...registeredHotkey, hotkey};
+  });
   capture.dispatchEvent(new Event('click'));
   hotkeyKeydown(capture, 'Alt', {altKey:true});
   assert.equal(capture.recording, true);
@@ -134,29 +140,30 @@ test('filters unsupported combinations and preserves a candidate when recording 
   ]) {
     hotkeyKeydown(capture, key, options);
     assert.equal(capture.recording, true);
-    assert.equal(save.disabled, true);
     assert.equal(feedback.error, true);
   }
-  hotkeyKeydown(capture, '!', {code:'Digit1', ctrlKey:true, shiftKey:true});
-  assert.equal(label.textContent, 'Ctrl+Shift+1');
 
-  capture.dispatchEvent(new Event('click'));
   assert.equal(hotkeyKeydown(capture, 'Tab').defaultPrevented, false);
-  assert.equal(label.textContent, 'Ctrl+Shift+1');
+  assert.equal(label.textContent, '录入组合键');
   capture.dispatchEvent(new Event('click'));
   assert.equal(hotkeyKeydown(capture, 'Escape').defaultPrevented, true);
-  assert.equal(label.textContent, 'Ctrl+Shift+1');
+  assert.equal(label.textContent, '录入组合键');
   capture.dispatchEvent(new Event('click'));
   capture.dispatchEvent(new Event('blur'));
-  assert.equal(label.textContent, 'Ctrl+Shift+1');
-  assert.equal(save.disabled, false);
+  assert.equal(label.textContent, '录入组合键');
+  assert.deepEqual(attempts, []);
+
+  capture.dispatchEvent(new Event('click'));
+  hotkeyKeydown(capture, '!', {code:'Digit1', ctrlKey:true, shiftKey:true});
+  assert.deepEqual(attempts, ['Ctrl+Shift+1']);
+  await Promise.resolve();
+  assert.equal(current.textContent, '当前生效 · Ctrl+Shift+1');
 });
 
 test('leaves a shortcut-disabled preview quiet while showing actual registration errors', async () => {
   const preview = {hotkey:registeredHotkey.hotkey, hotkey_configurable:false, hotkey_registered:false};
   const inactive = await hotkeySettings(async () => preview);
   assert.equal(inactive.capture.disabled, true);
-  assert.equal(inactive.save.disabled, true);
   assert.equal(inactive.current.textContent, '');
   assert.equal(inactive.feedback.textContent ?? '', '');
 
@@ -164,7 +171,6 @@ test('leaves a shortcut-disabled preview quiet while showing actual registration
     ...preview, hotkey_configurable:true, error:'截图快捷键无法注册',
   }));
   assert.equal(failed.capture.disabled, false);
-  assert.equal(failed.save.disabled, true);
   assert.equal(failed.feedback.textContent, '截图快捷键无法注册');
   assert.equal(failed.feedback.error, true);
 });
