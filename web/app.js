@@ -184,16 +184,12 @@ function settingsLayout(){
         ${panelHead('截图')}
         <form id="hotkey-form">
           <div class="setting-row">
-            <div>
-              <h3 id="hotkey-title">截图快捷键</h3>
-              <p id="hotkey-current" class="section-description">正在读取快捷键…</p>
-            </div>
-            <div>
-              <button type="button" class="button outline hotkey-input hotkey-capture" id="screenshot-hotkey"
-                aria-labelledby="hotkey-capture-label hotkey-title" aria-describedby="hotkey-current hotkey-feedback" disabled>
-                ${icon('keyboard')}<span id="hotkey-capture-label">录入组合键</span>
-              </button>
-            </div>
+            <h3 id="hotkey-title">截图快捷键</h3>
+            <button type="button" class="button outline hotkey-capture" id="screenshot-hotkey"
+              aria-labelledby="hotkey-title hotkey-capture-label" aria-describedby="hotkey-feedback"
+              title="录入截图快捷键" disabled>
+              ${icon('keyboard')}<span id="hotkey-capture-label">读取中…</span>
+            </button>
           </div>
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
         </form>
@@ -217,18 +213,16 @@ function settingsLayout(){
           <ul id="mcp-tool-list" aria-labelledby="mcp-tools-label"></ul>
         </section>
       </section>
-      <section class="export-card" data-settings-panel="export" hidden>
-        <div class="settings-actions">${button('export','导出 CSV','download','soft')}</div>
+      <section data-settings-panel="export" hidden>
         <div class="setting-row export-row">
-          <div>
-            <h3>日期范围</h3>
-          </div>
-          <div>
+          <h3>日期范围</h3>
+          <div class="export-controls">
             <div class="export-dates">
               <button class="date-button" data-action="export-start" id="export-start">${icon('calendar')}${model.exportStart}</button>
               <span>至</span>
               <button class="date-button" data-action="export-end" id="export-end">${icon('calendar')}${model.exportEnd}</button>
             </div>
+            ${button('export','导出 CSV','download','soft')}
           </div>
         </div>
       </section>
@@ -278,7 +272,7 @@ function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
   <section class="panel analysis-chart-panel workspace-fill">${panelHead('一天中的专注分布',chartStyleControl('hourStyle','一天中的专注分布'))}<div class="hour-chart" id="hour-chart"></div></section>`;}
 function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
   <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
-  <section class="panel behavior-summary workspace-fill">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'Windows 键鼠采集')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><div class="period-toolbar"><span id="event-count" class="subtle" aria-live="polite"></span></div></section>`;}
+  <section class="panel behavior-summary events-panel workspace-fill">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'Windows 键鼠采集')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><footer><span id="event-count" class="subtle" aria-live="polite"></span></footer></section>`;}
 let screenshotNodes, screenshotTimeline;
 const screenshotButton = (id,label,symbol,attrs='') =>
   arrow('screenshot-'+id,label,symbol,`id="screenshot-${id}" ${tip(label)} ${attrs}`);
@@ -394,6 +388,11 @@ function screenshotLayout(){return `
                 ${icon('calendar')}<span>日期范围<small id="screenshot-range-value">全部日期</small></span>${icon('chevron')}
               </button>
               <button id="screenshot-range-clear" type="button" hidden>清除日期范围</button>
+              <div class="screenshot-note-filters" role="group" aria-label="是否有备注">
+                <button type="button" data-has-note="" aria-pressed="true">不限备注${icon('check')}</button>
+                <button type="button" data-has-note="true" aria-pressed="false">有备注${icon('check')}</button>
+                <button type="button" data-has-note="false" aria-pressed="false">无备注${icon('check')}</button>
+              </div>
             </div>
           </details>
           ${screenshotButton('refresh','自动刷新时间轴','refresh','aria-pressed="false" aria-controls="screenshot-list"')}

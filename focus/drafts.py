@@ -26,6 +26,9 @@ MAX_IMAGE_BYTES = 24 * 1024 * 1024
 MAX_SELECTION_NODES = 256
 MAX_EXPORT_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_NOTE_CHARS = 2000
+# Match the timeline editor's String.trim() when classifying saved notes.
+_NOTE_WHITESPACE = ("\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+                    "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
 MAX_TIMELINE_PAGE = 100
 MAX_IMAGE_PIXELS = 64_000_000
 IMAGE_TYPES = {
@@ -639,7 +642,7 @@ class Drafts:
             return self._read_image(image), self._effective_mime(image)
 
     def timeline(self, before=None, limit=30, start=None, end=None, q=None, *,
-                 sequence=None, timestamp_start=None, timestamp_end=None):
+                 has_note=None, sequence=None, timestamp_start=None, timestamp_end=None):
         if not 1 <= limit <= MAX_TIMELINE_PAGE:
             raise ValueError(f"每页须为 1 至 {MAX_TIMELINE_PAGE} 条记录")
         filters, args = [], []
@@ -665,6 +668,9 @@ class Drafts:
             if q:
                 filters.append("instr(lower(timeline.note), lower(?)) > 0")
                 args.append(q)
+        if has_note is not None:
+            filters.append("(trim(timeline.note, ?) <> '') = ?")
+            args.extend((_NOTE_WHITESPACE, has_note))
         if before is not None:
             timestamp, _, node_id = before.partition("~")
             try:

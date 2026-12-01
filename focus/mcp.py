@@ -20,15 +20,17 @@ TIMESTAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]([0-9]{2}:[0-9]{2}:[0-9
 TOOL = {
     "name": "list_screenshot_timeline",
     "title": "读取截图时间轴",
-    "description": "可组合日期范围、备注关键词和编号筛选。结果按时间倒序排列，可附带图片。",
+    "description": "可按日期范围、编号、是否有备注及备注关键词筛选，组合条件取交集。结果按时间倒序排列，可附带图片。",
     "inputSchema": {
         "type": "object", "additionalProperties": False,
         "properties": {
             "sequence": {"type": "integer", "minimum": 1, "description": "Exact record number."},
             "start": {"type": "string", "description": "Inclusive Beijing date or offset-aware RFC3339 timestamp; pair with end."},
             "end": {"type": "string", "description": "Inclusive Beijing date or offset-aware RFC3339 timestamp; pair with start."},
+            "has_note": {"type": "boolean",
+                         "description": "true 仅返回有非空白备注的记录，false 仅返回无备注或备注纯空白的记录。省略时不限。"},
             "keyword": {"type": "string", "maxLength": MAX_NOTE_CHARS,
-                        "description": "备注包含的文字，可与日期范围及编号组合，忽略首尾空白。"},
+                        "description": "搜索备注包含的文字，忽略关键词首尾空白和 ASCII 大小写。可与日期、编号及是否有备注组合。"},
             "before": {"type": "string", "description": "Cursor returned by a prior call with the same filters."},
             "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Default 20, or 5 when including images; maximum 5 with images."},
             "include_images": {"type": "boolean", "default": False},
@@ -124,6 +126,9 @@ def list_timeline(drafts, arguments, url):
     keyword = arguments.get("keyword", "")
     if not isinstance(keyword, str) or len(keyword) > MAX_NOTE_CHARS:
         raise ValueError(f"keyword 须为不超过 {MAX_NOTE_CHARS} 个字符的文本")
+    has_note = arguments.get("has_note")
+    if "has_note" in arguments and type(has_note) is not bool:
+        raise ValueError("has_note 须为布尔值")
     include_images = arguments.get("include_images", False)
     if type(include_images) is not bool:
         raise ValueError("include_images 须为布尔值")
@@ -133,7 +138,8 @@ def list_timeline(drafts, arguments, url):
     before = arguments.get("before")
     if "before" in arguments and not isinstance(before, str):
         raise ValueError("before 须为分页游标")
-    result = drafts.timeline(before=before, limit=limit, sequence=sequence, q=keyword, **_range(arguments))
+    result = drafts.timeline(before=before, limit=limit, sequence=sequence, q=keyword, has_note=has_note,
+                             **_range(arguments))
     contents = []
     used = 0
     items = []

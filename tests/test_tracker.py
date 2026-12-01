@@ -8,7 +8,7 @@ from pathlib import Path
 
 from focus.manage import export, replay
 from focus.events import InputEvent
-from focus.tracker import Tracker, midnight
+from focus.tracker import INPUT_IDLE_ALGORITHM, Tracker, midnight
 
 
 class TrackingTests(unittest.TestCase):
@@ -159,6 +159,93 @@ class TrackingTests(unittest.TestCase):
         self.tick(4000)
         self.tick(4002)
         self.assertEqual(self.active(), 4)
+
+    def test_short_restart_rejoins_historical_timeline_and_report_across_midnight(self):
+        day = midnight(date(2026, 9, 16))
+        self.base = day - 20
+        self.tick(0, algorithm=INPUT_IDLE_ALGORITHM)
+        self.tick(10, idle=10, algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.close()
+        self.tracker = Tracker(self.path)
+
+        self.tracker.sample(day - 4, 16, 300, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.sample(day - 2, 18, 300, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        self.assertEqual(self.tracker.day("2026-09-15", day - 1)["intervals"][-1]["kind"], "away")
+        self.tracker.sample(day + 2, 22, 300, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.sample(day + 4, 24, 1, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.sample(day + 6, 26, 3, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+
+        for value, start, end in (("2026-09-15", day - 20, day), ("2026-09-16", day, day + 6)):
+            with self.subTest(date=value):
+                items = self.tracker.day(value, day + 6)["intervals"]
+                self.assertEqual(items[-1], {"kind": "active", "start": start, "end": end})
+                summary = self.tracker.report(value, value)["days"][0]
+                self.assertEqual((summary["active_seconds"], summary["sessions"]), (end - start, 1))
+        self.assertEqual(self.tracker.report("2026-09-15", "2026-09-16")["longest_seconds"], 26)
+        self.assertEqual(self.tracker.db.execute("SELECT COUNT(*) FROM intervals").fetchone()[0], 3)
+
+    def test_replay_short_restart_uses_override_without_rewriting_observations(self):
+        self.tick(0, algorithm=INPUT_IDLE_ALGORITHM)
+        for second in range(2, 45, 2):
+            self.tick(second, idle=second, algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.begin_run()
+        self.tracker.sample(self.base + 50, 50, 300, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.sample(self.base + 52, 52, 300, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.sample(self.base + 62, 62, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.sample(self.base + 64, 64, 2, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        for minutes, seconds in ((1, 46), (10, 64)):
+            with self.subTest(minutes=minutes):
+                output = self.path.with_name(f"replay-{minutes}.sqlite3")
+                replay(self.path, output, minutes)
+                rebuilt = Tracker(output)
+                try:
+                    self.assertEqual(rebuilt.report("2026-09-15", "2026-09-15")["total_seconds"], seconds)
+                    self.assertEqual(rebuilt.db.execute(
+                        "SELECT idle FROM observations WHERE at=?", (self.base + 50,)).fetchone()[0], 300)
+                finally:
+                    rebuilt.close()
+
+    def test_restart_at_threshold_from_last_input_keeps_break(self):
+        self.tick(0, algorithm=INPUT_IDLE_ALGORITHM)
+        self.tick(2, algorithm=INPUT_IDLE_ALGORITHM)
+        for second in range(4, 299, 2):
+            self.tick(second, idle=second - 2, algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.begin_run()
+        self.tracker.sample(self.base + 300, 300, 300, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.sample(self.base + 302, 302, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        self.tracker.sample(self.base + 304, 304, 2, run_id="restarted", algorithm=INPUT_IDLE_ALGORITHM)
+        rows = self.tracker.rows(self.base, self.base + 305)
+        self.assertEqual([r["kind"] for r in rows], ["active", "away", "active"])
+        self.assertEqual(rows[0]["end"], self.base + 298)
+
+    def test_only_qualified_restart_bridges_an_unobserved_gap(self):
+        cases = (
+            ("new run", "restarted", 20, 5, {}, INPUT_IDLE_ALGORITHM, True),
+            ("same run", "test", 20, 5, {}, INPUT_IDLE_ALGORITHM, False),
+            ("clock mismatch", "restarted", 5, 5, {}, INPUT_IDLE_ALGORITHM, False),
+            ("locked", "restarted", 20, 300, {"locked": True}, INPUT_IDLE_ALGORITHM, False),
+            ("paused", "restarted", 20, 300, {}, INPUT_IDLE_ALGORITHM, False),
+            ("sampling error", "restarted", 20, 300, {"error": "probe unavailable"}, INPUT_IDLE_ALGORITHM, False),
+            ("old algorithm", "restarted", 20, 300, {}, "grace-backdate-v1", False),
+        )
+        for name, run_id, mono, idle, flags, algorithm, expected in cases:
+            with self.subTest(case=name):
+                with self.tracker.db:
+                    self.tracker.db.execute("DELETE FROM intervals")
+                    self.tracker.db.execute("DELETE FROM observations")
+                self.tracker.begin_run()
+                self.tracker.floor = None
+                self.tick(0, algorithm=INPUT_IDLE_ALGORITHM)
+                self.tick(2, idle=2, algorithm=INPUT_IDLE_ALGORITHM)
+                self.tracker.begin_run()
+                self.tracker.set_paused(name == "paused")
+                self.tracker.sample(self.base + 20, mono, idle, run_id=run_id, algorithm=algorithm, **flags)
+                self.tracker.set_paused(False)
+                for seconds in (22, 24):
+                    self.tracker.sample(self.base + seconds, mono + seconds - 20, run_id=run_id, algorithm=algorithm)
+                rows = self.tracker.rows(self.base, self.base + 25)
+                self.assertEqual(len(rows) == 1, expected)
+                self.assertEqual(rows[0]["end"], self.base + (24 if expected else 2))
 
     def test_midnight_split_and_average_excludes_zero_days(self):
         self.base = midnight(date(2026, 9, 16)) - 4
