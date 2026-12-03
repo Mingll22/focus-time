@@ -223,7 +223,7 @@ namespace FocusTimeDraft
             PaintBackdrop(args.Graphics, args.ClipRectangle, Point.Empty);
         }
 
-        private void PaintBackdrop(Graphics graphics, Rectangle clip, Point origin)
+        private void PaintBackdrop(Graphics graphics, Rectangle clip, Point origin, bool showTextFrame = true)
         {
             clip.Offset(origin);
             clip.Intersect(ClientRectangle);
@@ -278,7 +278,7 @@ namespace FocusTimeDraft
                         graphics.DrawRectangle(handleOutline, handle.X, handle.Y, handle.Width - 1, handle.Height - 1);
                 }
             }
-            if (textInput != null && clear.Width > 0 && clear.Height > 0)
+            if (showTextFrame && textInput != null && clear.Width > 0 && clear.Height > 0)
             {
                 graphics.SetClip(clear, CombineMode.Intersect);
                 Rectangle border = EditorFrame(textInput.Bounds);
@@ -956,14 +956,11 @@ namespace FocusTimeDraft
                 using (var surface = new PreviewSurface(backdrop))
                 {
                     using (Graphics graphics = surface.CreateGraphics())
-                    {
-                        PaintBackdrop(graphics, new Rectangle(Point.Empty, bounds.Size), bounds.Location);
-                        graphics.TranslateTransform(-x, -y);
-                        PaintAnnotations(graphics);
-                    }
+                        PaintBackdrop(graphics, new Rectangle(Point.Empty, bounds.Size), bounds.Location, showTextFrame: false);
                     textInput.SetBackdrop(surface);
                 }
                 textInput.Bounds = bounds;
+                textInput.Invalidate();
                 Invalidate(Rectangle.Union(EditorFrame(before), EditorFrame(bounds)));
             }
         }
@@ -1054,7 +1051,7 @@ namespace FocusTimeDraft
         {
             const int EditControlColor = 0x0133; // WM_CTLCOLOREDIT
             if (message.Msg == EditControlColor && textInput != null && textInput.IsHandleCreated &&
-                message.LParam == textInput.Handle)
+                textInput.HasBackdrop && message.LParam == textInput.Handle)
             {
                 message.Result = textInput.PaintNativeBackground(message.WParam);
                 return;
@@ -1170,8 +1167,10 @@ namespace FocusTimeDraft
 
             public IntPtr PaintNativeBackground(IntPtr context)
             {
-                // The native editor retains its caret, selection and IME. Its erase brush
-                // repaints the same fixed pixels that the overlay shows beneath it.
+                // Anchor the snapshot to the edit control even when Windows supplies a translated paint DC.
+                Point origin = Point.Empty;
+                LPtoDP(context, ref origin, 1);
+                SetBrushOrgEx(context, origin.X, origin.Y, IntPtr.Zero);
                 SetBkMode(context, TransparentBackground);
                 SetTextColor(context, ColorTranslator.ToWin32(ForeColor));
                 return backdropBrush;
@@ -1189,6 +1188,10 @@ namespace FocusTimeDraft
 
             [DllImport("gdi32.dll")]
             private static extern bool DeleteObject(IntPtr value);
+            [DllImport("gdi32.dll")]
+            private static extern bool LPtoDP(IntPtr context, ref Point point, int count);
+            [DllImport("gdi32.dll")]
+            private static extern bool SetBrushOrgEx(IntPtr context, int x, int y, IntPtr previous);
             [DllImport("gdi32.dll")]
             private static extern int SetBkMode(IntPtr context, int mode);
             [DllImport("gdi32.dll")]
