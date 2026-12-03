@@ -79,17 +79,20 @@ namespace FocusTimeDraft
             new Dictionary<Color, CaptureToolbar.IconButton>();
         private readonly CaptureToolbar.IconButton[] optionButtons = new CaptureToolbar.IconButton[InkWidths.Length];
         private readonly CaptureToolbar.IconButton undoButton;
+        private readonly CaptureToolbar.IconButton removeButton;
         private readonly CaptureToolbar.IconButton noteButton;
         private readonly CapturePanel notePanel;
         private readonly TextBox noteInput;
         private readonly Font noteFont = new Font("Microsoft YaHei UI", 10);
         private readonly Font noteLabelFont = new Font("Microsoft YaHei UI", 9, FontStyle.Bold);
         private readonly List<Annotation> annotations = new List<Annotation>();
+        private readonly HashSet<Annotation> deletedAnnotations = new HashSet<Annotation>();
         private readonly Stack<Action> undoActions = new Stack<Action>();
         private Rectangle gestureOrigin;
         private Annotation activeShape;
         private Grip shapeHandle;
         private Point initialShapeStart, initialShapeEnd;
+        private Rectangle initialShapeBounds;
         private Point start;
         private Gesture gesture;
         private Grip edges;
@@ -162,6 +165,8 @@ namespace FocusTimeDraft
             toolbar.AddSeparator();
             undoButton = toolbar.AddButton(CaptureIcon.Undo, "撤销", Undo);
             undoButton.Enabled = false;
+            removeButton = toolbar.AddButton(CaptureIcon.Remove, "删除当前标注（Delete）", RemoveSelectedAnnotation);
+            removeButton.Enabled = false;
             noteButton = toolbar.AddButton(CaptureIcon.Note, "截图备注", ToggleNote);
             toolbar.AddButton(CaptureIcon.Pin, "置顶截图", () => CompleteCapture(pin: true));
             toolbar.AddSeparator();
@@ -287,9 +292,9 @@ namespace FocusTimeDraft
             if (activeShape != null && clear.Width > 0 && clear.Height > 0)
             {
                 graphics.SetClip(clear, CombineMode.Intersect);
-                if (activeShape.IsText)
+                if (activeShape.IsText || activeShape.IsBrush)
                 {
-                    Rectangle border = activeShape.TextFrame;
+                    Rectangle border = activeShape.IsText ? activeShape.TextFrame : activeShape.Bounds;
                     graphics.DrawRectangle(handleOutline, border.X, border.Y, border.Width - 1, border.Height - 1);
                 }
                 foreach (Grip handle in activeShape.Handles)
@@ -386,6 +391,7 @@ namespace FocusTimeDraft
             {
                 initialShapeStart = shape.Origin;
                 initialShapeEnd = shape.Endpoint;
+                initialShapeBounds = shape.GeometryBounds;
                 gesture = Gesture.EditShape;
                 Cursor = HandleCursor(shapeHandle) ?? Cursors.SizeAll;
             }
@@ -580,7 +586,7 @@ namespace FocusTimeDraft
         private Annotation FindShape(Point point)
         {
             for (int i = annotations.Count - 1; i >= 0; i--)
-                if (annotations[i].Hit(point, false))
+                if ((!annotations[i].IsBrush || tool == Tool.Selection) && annotations[i].Hit(point, false))
                     return annotations[i];
             if (activeShape != null && activeShape.Hit(point, true))
                 return activeShape;
@@ -600,6 +606,7 @@ namespace FocusTimeDraft
             if (activeShape != null)
                 Invalidate(activeShape.Bounds);
             activeShape = shape;
+            removeButton.Enabled = shape != null;
             if (shape != null)
                 Invalidate(shape.Bounds);
         }
@@ -638,10 +645,10 @@ namespace FocusTimeDraft
 
             if (shapeHandle == Grip.None)
             {
-                dx = Bound(dx, Math.Min(0, Selection.Left - Math.Min(a.X, b.X)),
-                    Math.Max(0, Selection.Right - 1 - Math.Max(a.X, b.X)));
-                dy = Bound(dy, Math.Min(0, Selection.Top - Math.Min(a.Y, b.Y)),
-                    Math.Max(0, Selection.Bottom - 1 - Math.Max(a.Y, b.Y)));
+                dx = Bound(dx, Math.Min(0, Selection.Left - initialShapeBounds.Left),
+                    Math.Max(0, Selection.Right - initialShapeBounds.Right));
+                dy = Bound(dy, Math.Min(0, Selection.Top - initialShapeBounds.Top),
+                    Math.Max(0, Selection.Bottom - initialShapeBounds.Bottom));
                 a.Offset(dx, dy);
                 b.Offset(dx, dy);
             }
@@ -674,7 +681,7 @@ namespace FocusTimeDraft
                 a = min;
                 b = max;
             }
-            if (a != b)
+            if (a != b || activeShape.IsBrush)
                 SetShapePoints(activeShape, a, b);
         }
 
@@ -1035,6 +1042,26 @@ namespace FocusTimeDraft
             });
         }
 
+        private void RemoveSelectedAnnotation()
+        {
+            Annotation removed = activeShape;
+            if (gesture != Gesture.None || removed == null)
+                return;
+
+            int index = annotations.IndexOf(removed);
+            annotations.RemoveAt(index);
+            deletedAnnotations.Add(removed);
+            SelectShape(null);
+            undoActions.Push(() =>
+            {
+                deletedAnnotations.Remove(removed);
+                annotations.Insert(index, removed);
+                SelectShape(removed);
+            });
+            undoButton.Enabled = true;
+            UpdateCursor(PointToClient(Cursor.Position));
+        }
+
         private void Undo()
         {
             if (gesture != Gesture.None)
@@ -1072,6 +1099,11 @@ namespace FocusTimeDraft
                     FinishText(accept: false);
                 else
                     CancelCapture();
+                return true;
+            }
+            if (keyData == Keys.Delete && textInput == null && !noteInput.Focused && activeShape != null)
+            {
+                RemoveSelectedAnnotation();
                 return true;
             }
             if (keyData == (Keys.Control | Keys.Z) && textInput == null && !noteInput.Focused)
@@ -1114,6 +1146,8 @@ namespace FocusTimeDraft
                 if (stroke != null)
                     stroke.Dispose();
                 foreach (Annotation annotation in annotations)
+                    annotation.Dispose();
+                foreach (Annotation annotation in deletedAnnotations)
                     annotation.Dispose();
                 clearSurface.Dispose();
                 shadedSurface.Dispose();
@@ -1241,6 +1275,7 @@ namespace FocusTimeDraft
             public Point Endpoint { get { return endpoint; } }
             private bool IsBox { get { return tool == Tool.Rectangle || tool == Tool.Ellipse; } }
             public bool IsText { get { return tool == Tool.Text; } }
+            public bool IsBrush { get { return tool == Tool.Brush; } }
             public bool IsShape { get { return IsBox || IsText || tool == Tool.Line || tool == Tool.Arrow; } }
             public Rectangle TextFrame
             {
@@ -1252,6 +1287,8 @@ namespace FocusTimeDraft
                 {
                     if (IsText)
                         return CornerHandles;
+                    if (IsBrush)
+                        return Array.Empty<Grip>();
                     return tool == Tool.Rectangle ? BoxHandles : tool == Tool.Ellipse ? SideHandles : EndpointHandles;
                 }
             }
@@ -1295,11 +1332,11 @@ namespace FocusTimeDraft
 
             public bool Hit(Point point, bool interior)
             {
-                if (!IsShape)
-                    return false;
                 if (IsText)
                     return TextFrame.Contains(point);
                 double tolerance = Math.Max(5, width / 2 + 2);
+                if (IsBrush)
+                    return HitBrush(point, tolerance);
                 if (!IsBox)
                 {
                     double dx = endpoint.X - origin.X, dy = endpoint.Y - origin.Y;
@@ -1319,6 +1356,24 @@ namespace FocusTimeDraft
                     (interior || !InEllipse(offsetX, offsetY, rx - tolerance, ry - tolerance));
             }
 
+            private bool HitBrush(Point point, double tolerance)
+            {
+                int padding = (int)Math.Ceiling(tolerance);
+                if (!Rectangle.Inflate(GeometryBounds, padding, padding).Contains(point))
+                    return false;
+
+                if (path.PointCount == 0)
+                {
+                    double dx = point.X - origin.X, dy = point.Y - origin.Y;
+                    return dx * dx + dy * dy <= tolerance * tolerance;
+                }
+                using (var pen = new Pen(color, (float)(2 * tolerance))
+                {
+                    StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round,
+                })
+                    return path.IsOutlineVisible(point, pen);
+            }
+
             private static bool InEllipse(double x, double y, double rx, double ry)
             {
                 return rx > 0 && ry > 0 && x * x / (rx * rx) + y * y / (ry * ry) <= 1;
@@ -1326,6 +1381,12 @@ namespace FocusTimeDraft
 
             public void SetPoints(Point a, Point b)
             {
+                if (path != null && path.PointCount != 0 && a != origin)
+                    using (var translation = new Matrix())
+                    {
+                        translation.Translate(a.X - origin.X, a.Y - origin.Y);
+                        path.Transform(translation);
+                    }
                 origin = a;
                 endpoint = b;
             }
@@ -1339,15 +1400,23 @@ namespace FocusTimeDraft
                 }
             }
 
+            public Rectangle GeometryBounds
+            {
+                get
+                {
+                    if (path == null || path.PointCount == 0)
+                        return Between(origin, endpoint);
+                    Rectangle bounds = Rectangle.Ceiling(path.GetBounds());
+                    return new Rectangle(bounds.X, bounds.Y, bounds.Width + 1, bounds.Height + 1);
+                }
+            }
+
             public Rectangle Bounds
             {
                 get
                 {
-                    if (IsText)
-                        return Rectangle.Inflate(TextFrame, HandleSize, HandleSize);
-                    Rectangle bounds = path != null && path.PointCount != 0 ?
-                        Rectangle.Ceiling(path.GetBounds()) : Between(origin, endpoint);
-                    return Rectangle.Inflate(bounds, StrokePadding, StrokePadding);
+                    return IsText ? Rectangle.Inflate(TextFrame, HandleSize, HandleSize) :
+                        Rectangle.Inflate(GeometryBounds, StrokePadding, StrokePadding);
                 }
             }
 
