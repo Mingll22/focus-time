@@ -16,7 +16,7 @@ namespace FocusTimeDraft
         private const int TextFramePadding = 6;
         private const float MinimumTextSize = 6f;
         private const TextFormatFlags TextLayout = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
-            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl |
+            TextFormatFlags.TextBoxControl |
             TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.PreserveGraphicsTranslateTransform;
         private const int Gap = 8;
         private const float DefaultInkWidth = 3.5f;
@@ -36,6 +36,9 @@ namespace FocusTimeDraft
         };
 
         private static readonly float[] InkWidths = { 2f, DefaultInkWidth, 6f };
+        private static readonly float[] TextSizes = { 10f, 13f, 21f };
+        private static readonly string[] TextLabels = { "小", "中", "大" };
+        private const string AnnotationFont = "Microsoft YaHei UI";
 
         [Flags]
         private enum Grip { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8, Start = 16, End = 32 }
@@ -59,7 +62,6 @@ namespace FocusTimeDraft
         private readonly PreviewSurface clearSurface;
         private readonly PreviewSurface shadedSurface;
         private readonly Font badgeFont = new Font("Segoe UI", 9);
-        private readonly Font markFont = new Font("Microsoft YaHei UI", 13);
         private readonly Pen framePen = new Pen(Accent, 2);
         private readonly SolidBrush handleBrush = new SolidBrush(PanelColor);
         private readonly Pen handleOutline = new Pen(PanelInk);
@@ -75,8 +77,7 @@ namespace FocusTimeDraft
             new Dictionary<Tool, CaptureToolbar.IconButton>();
         private readonly Dictionary<Color, CaptureToolbar.IconButton> swatches =
             new Dictionary<Color, CaptureToolbar.IconButton>();
-        private readonly Dictionary<float, CaptureToolbar.IconButton> widthButtons =
-            new Dictionary<float, CaptureToolbar.IconButton>();
+        private readonly CaptureToolbar.IconButton[] optionButtons = new CaptureToolbar.IconButton[InkWidths.Length];
         private readonly CaptureToolbar.IconButton undoButton;
         private readonly CaptureToolbar.IconButton noteButton;
         private readonly CapturePanel notePanel;
@@ -100,6 +101,12 @@ namespace FocusTimeDraft
         private ToolbarPanel openPanel;
         private Annotation stroke;
         private AnnotationTextBox textInput;
+        private Annotation originalText;
+        private Font textFont;
+        private Point textOrigin;
+        private float textSize = TextSizes[1];
+        private float editingTextSize;
+        private bool textSizeChanged;
 
         public Rectangle Selection { get; private set; }
         public bool Pin { get; private set; }
@@ -136,7 +143,8 @@ namespace FocusTimeDraft
             TopMost = true;
             Cursor = Cursors.Cross;
             Bounds = desktop;
-            SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer | ControlStyles.StandardClick, true);
+            SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, true);
 
             using (var arrowhead = new AdjustableArrowCap(4, 5))
                 arrowPen.CustomEndCap = arrowhead;
@@ -170,14 +178,13 @@ namespace FocusTimeDraft
             }
             swatches[inkColor].SetActive(true);
             annotationPanel.AddSeparator();
-            foreach (float width in InkWidths)
+            for (int i = 0; i < InkWidths.Length; i++)
             {
-                float choice = width;
-                string label = "笔画粗细 " + choice.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " 像素";
-                widthButtons.Add(choice, annotationPanel.AddButton(CaptureIcon.StrokeWidth, label,
-                    () => SelectWidth(choice), width: 32, strokeWidth: choice));
+                int option = i;
+                optionButtons[i] = annotationPanel.AddButton(CaptureIcon.StrokeWidth, "",
+                    () => SelectOption(option), width: 32, strokeWidth: InkWidths[i]);
             }
-            widthButtons[inkWidth].SetActive(true);
+            RefreshAnnotationOptions();
             Controls.Add(annotationPanel);
 
             notePanel = new CapturePanel(PaintBackdrop)
@@ -271,6 +278,12 @@ namespace FocusTimeDraft
                         graphics.DrawRectangle(handleOutline, handle.X, handle.Y, handle.Width - 1, handle.Height - 1);
                 }
             }
+            if (textInput != null && clear.Width > 0 && clear.Height > 0)
+            {
+                graphics.SetClip(clear, CombineMode.Intersect);
+                Rectangle border = EditorFrame(textInput.Bounds);
+                graphics.DrawRectangle(handleOutline, border.X, border.Y, border.Width - 1, border.Height - 1);
+            }
             if (activeShape != null && clear.Width > 0 && clear.Height > 0)
             {
                 graphics.SetClip(clear, CombineMode.Intersect);
@@ -296,9 +309,10 @@ namespace FocusTimeDraft
         {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             foreach (Annotation annotation in annotations)
-                annotation.Paint(graphics, inkPen, arrowPen, markFont);
+                if (annotation != originalText)
+                    annotation.Paint(graphics, inkPen, arrowPen);
             if (stroke != null)
-                stroke.Paint(graphics, inkPen, arrowPen, markFont);
+                stroke.Paint(graphics, inkPen, arrowPen);
         }
 
         public Bitmap RenderSelection()
@@ -344,6 +358,14 @@ namespace FocusTimeDraft
             Annotation shape = shapeHandle == Grip.None ? null : activeShape;
             if (shape == null && selected && edges == Grip.None && Selection.Contains(start))
                 shape = FindShape(start);
+
+            if (args.Clicks == 2 && shape != null && shape.IsText)
+            {
+                SetTool(Tool.Text);
+                SetToolbarPanel(ToolbarPanel.Annotation);
+                StartText(shape.TextLocation, shape);
+                return;
+            }
 
             SelectShape(shape);
             if (shape != null)
@@ -661,7 +683,7 @@ namespace FocusTimeDraft
             double vertical = height + (fromTop ? -dy : dy);
             // Project the pointer onto the original diagonal to scale both axes together.
             double scale = (horizontal * width + vertical * height) / ((double)width * width + (double)height * height);
-            double minimum = MinimumTextSize / (markFont.Size * activeShape.TextScaleForWidth(width));
+            double minimum = MinimumTextSize / activeShape.EffectiveTextSize;
             scale = Math.Min(maximum, Math.Max(Math.Min(1, minimum), scale));
             int newWidth = Math.Max(1, (int)Math.Round(width * scale));
             int newHeight = Math.Max(1, (int)Math.Round(height * scale));
@@ -778,29 +800,62 @@ namespace FocusTimeDraft
         private void SelectTool(Tool next)
         {
             FinishText();
-            toolButtons[tool].SetActive(false);
-            tool = tool == next && openPanel == ToolbarPanel.Annotation ? Tool.Selection : next;
-            toolButtons[tool].SetActive(true);
+            SetTool(tool == next && openPanel == ToolbarPanel.Annotation ? Tool.Selection : next);
             if (tool != Tool.Selection)
                 SelectShape(null);
             SetToolbarPanel(tool == Tool.Selection ? ToolbarPanel.None : ToolbarPanel.Annotation);
             UpdateCursor(PointToClient(Cursor.Position));
         }
 
+        private void SetTool(Tool next)
+        {
+            toolButtons[tool].SetActive(false);
+            tool = next;
+            toolButtons[tool].SetActive(true);
+            RefreshAnnotationOptions();
+        }
+
         private void SelectColor(Color color)
         {
-            FinishText();
             swatches[inkColor].SetActive(false);
             inkColor = color;
             swatches[inkColor].SetActive(true);
+            if (textInput != null)
+            {
+                textInput.ForeColor = color;
+                textInput.Focus();
+            }
         }
 
-        private void SelectWidth(float width)
+        private void RefreshAnnotationOptions()
         {
-            FinishText();
-            widthButtons[inkWidth].SetActive(false);
-            inkWidth = width;
-            widthButtons[inkWidth].SetActive(true);
+            bool text = tool == Tool.Text;
+            annotationPanel.AccessibleName = text ? "文字颜色和字号" : "标注颜色和笔画粗细";
+            for (int i = 0; i < optionButtons.Length; i++)
+            {
+                string label = text ? TextLabels[i] + "字号" : "笔画粗细 " +
+                    InkWidths[i].ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " 像素";
+                annotationPanel.SetOption(optionButtons[i], label, text ? TextLabels[i] : null);
+                optionButtons[i].SetActive(text ? TextSizes[i] == textSize : InkWidths[i] == inkWidth);
+            }
+        }
+
+        private void SelectOption(int index)
+        {
+            if (tool == Tool.Text)
+            {
+                textSize = TextSizes[index];
+                if (textInput != null)
+                {
+                    textSizeChanged = true;
+                    editingTextSize = textSize;
+                    LayoutTextInput();
+                    textInput.Focus();
+                }
+            }
+            else
+                inkWidth = InkWidths[index];
+            RefreshAnnotationOptions();
         }
 
         private void ToggleNote()
@@ -818,64 +873,141 @@ namespace FocusTimeDraft
             ShowToolbar();
         }
 
-        private void StartText(Point point)
+        private Rectangle EditorFrame(Rectangle content)
         {
-            int width = Math.Min(248, Selection.Width);
-            int x = Bound(point.X, Selection.Left, Selection.Right - width);
-            var input = new AnnotationTextBox
+            return Rectangle.Intersect(Selection, Rectangle.Inflate(content, TextFramePadding, TextFramePadding));
+        }
+
+        private void StartText(Point point, Annotation original = null)
+        {
+            originalText = original;
+            textOrigin = point;
+            editingTextSize = original == null ? textSize : original.EffectiveTextSize;
+            textSizeChanged = false;
+            SelectShape(null);
+            textInput = new AnnotationTextBox
             {
-                Font = markFont, MaxLength = 160, ForeColor = inkColor,
-                AutoSize = false, BorderStyle = BorderStyle.None, AccessibleName = "截图文字",
+                MaxLength = 1024, ForeColor = original == null ? inkColor : original.Ink,
+                Multiline = true, WordWrap = true, AcceptsReturn = true,
+                BorderStyle = BorderStyle.None, AccessibleName = "截图文字",
+                Text = original == null ? "" : original.Value,
             };
-            int height = Math.Min(Selection.Height, input.PreferredHeight);
-            int y = Bound(point.Y, Selection.Top, Selection.Bottom - height);
-            input.Bounds = new Rectangle(x, y, width, height);
-            try
+            Controls.Add(textInput);
+            LayoutTextInput();
+            textInput.TextChanged += (sender, args) => LayoutTextInput();
+            textInput.BringToFront();
+            textInput.SelectionStart = textInput.TextLength;
+            textInput.Focus();
+        }
+
+        private Size MeasureTextInput(Font font, Graphics graphics)
+        {
+            string value = textInput.Text;
+            int width = font.Height;
+            foreach (string line in value.Split('\n'))
             {
-                using (var backdrop = new Bitmap(width, height, PixelFormat.Format24bppRgb))
+                Size measured = TextRenderer.MeasureText(graphics, line.TrimEnd('\r'), font, Size.Empty,
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                width = Math.Max(width, measured.Width);
+            }
+            width = Math.Min(Selection.Width, width + 12);
+            textInput.Width = width;
+            int height = font.Height * textInput.DisplayLineCount + 2;
+            return new Size(width, height);
+        }
+
+        private void LayoutTextInput()
+        {
+            Rectangle before = textInput.Bounds;
+            if (textFont == null || textFont.Size != editingTextSize)
+                SetEditorFont(editingTextSize);
+            Size size;
+            using (Graphics graphics = CreateGraphics())
+            {
+                size = MeasureTextInput(textFont, graphics);
+                if (size.Height > Selection.Height)
+                {
+                    float fit = Math.Max(1f, textFont.Size * Selection.Height / size.Height);
+                    SetEditorFont(fit);
+                    size = MeasureTextInput(textFont, graphics);
+                }
+            }
+            size.Height = Math.Min(Selection.Height, size.Height);
+            int x = Bound(textOrigin.X, Selection.Left, Selection.Right - size.Width);
+            int y = Bound(textOrigin.Y, Selection.Top, Selection.Bottom - size.Height);
+            var bounds = new Rectangle(new Point(x, y), size);
+            if (bounds != before || !textInput.HasBackdrop)
+            {
+                using (var backdrop = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb))
                 using (var surface = new PreviewSurface(backdrop))
                 {
                     using (Graphics graphics = surface.CreateGraphics())
-                        PaintBackdrop(graphics, new Rectangle(Point.Empty, backdrop.Size), input.Location);
-                    input.SetBackdrop(surface);
+                    {
+                        PaintBackdrop(graphics, new Rectangle(Point.Empty, bounds.Size), bounds.Location);
+                        graphics.TranslateTransform(-x, -y);
+                        PaintAnnotations(graphics);
+                    }
+                    textInput.SetBackdrop(surface);
                 }
+                textInput.Bounds = bounds;
+                Invalidate(Rectangle.Union(EditorFrame(before), EditorFrame(bounds)));
             }
-            catch
-            {
-                input.Dispose();
-                throw;
-            }
-            textInput = input;
-            Controls.Add(input);
-            input.BringToFront();
-            input.Focus();
         }
 
-        private void FinishText()
+        private void SetEditorFont(float size)
+        {
+            Font previous = textFont;
+            textFont = new Font(AnnotationFont, size);
+            textInput.Font = textFont;
+            if (previous != null)
+                previous.Dispose();
+        }
+
+        private void FinishText(bool accept = true)
         {
             if (textInput == null)
                 return;
             AnnotationTextBox input = textInput;
+            Annotation original = originalText;
+            Rectangle frame = EditorFrame(input.Bounds);
             textInput = null;
+            originalText = null;
             Controls.Remove(input);
+            if (original != null)
+                SelectShape(original);
             using (input)
+            using (textFont)
             {
                 string value = input.Text;
-                if (!string.IsNullOrWhiteSpace(value))
+                if (accept && (original == null || value != original.Value ||
+                    input.ForeColor != original.Ink || textSizeChanged))
                 {
-                    Point location = input.Location;
-                    var layout = new Size(Selection.Right - location.X, Selection.Bottom - location.Y);
-                    Size measured;
-                    using (Graphics graphics = CreateGraphics())
-                        measured = TextRenderer.MeasureText(graphics, value, markFont, layout, TextLayout);
-                    var content = new Rectangle(location, new Size(Math.Min(layout.Width, measured.Width),
-                        Math.Min(layout.Height, measured.Height)));
-                    Rectangle frame = Rectangle.Intersect(Selection, Rectangle.Inflate(content, TextFramePadding, TextFramePadding));
-                    var annotation = new Annotation(value, input.ForeColor, frame, location, layout);
-                    AddAnnotation(annotation);
-                    SelectShape(annotation);
+                    Annotation annotation = string.IsNullOrWhiteSpace(value) ? null :
+                        new Annotation(value, input.DisplayText(), input.ForeColor, textFont.Size, frame, input.Location, input.Size);
+                    if (original == null && annotation != null)
+                    {
+                        AddAnnotation(annotation);
+                        SelectShape(annotation);
+                    }
+                    else if (original != null)
+                    {
+                        int index = annotations.IndexOf(original);
+                        annotations.RemoveAt(index);
+                        if (annotation != null)
+                            annotations.Insert(index, annotation);
+                        undoActions.Push(() =>
+                        {
+                            if (annotation != null)
+                                annotations.RemoveAt(index);
+                            annotations.Insert(index, original);
+                            SelectShape(original);
+                        });
+                        SelectShape(annotation);
+                    }
                 }
             }
+            textFont = null;
+            Invalidate(frame);
             undoButton.Enabled = undoActions.Count != 0;
         }
 
@@ -918,21 +1050,17 @@ namespace FocusTimeDraft
 
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
         {
-            if (keyData == Keys.Enter && !noteInput.Focused)
+            if (keyData == Keys.Enter && !noteInput.Focused && (textInput == null || !textInput.Focused))
             {
-                // Holding Enter after placing text must not also finish the screenshot.
-                const long PreviousKeyState = 1L << 30;
-                if ((message.LParam.ToInt64() & PreviousKeyState) != 0)
-                    return true;
-                if (textInput != null && textInput.Focused)
-                    FinishText();
-                else
-                    CompleteCapture(pin: false);
+                CompleteCapture(pin: false);
                 return true;
             }
             if (keyData == Keys.Escape)
             {
-                CancelCapture();
+                if (textInput != null)
+                    FinishText(accept: false);
+                else
+                    CancelCapture();
                 return true;
             }
             if (keyData == (Keys.Control | Keys.Z) && textInput == null && !noteInput.Focused)
@@ -979,7 +1107,8 @@ namespace FocusTimeDraft
                 clearSurface.Dispose();
                 shadedSurface.Dispose();
                 badgeFont.Dispose();
-                markFont.Dispose();
+                if (textFont != null)
+                    textFont.Dispose();
                 framePen.Dispose();
                 handleBrush.Dispose();
                 handleOutline.Dispose();
@@ -997,9 +1126,32 @@ namespace FocusTimeDraft
             private const int TransparentBackground = 1;
             private IntPtr backdropBrush;
 
+            public int DisplayLineCount { get { return GetLineFromCharIndex(TextLength) + 1; } }
+            public bool HasBackdrop { get { return backdropBrush != IntPtr.Zero; } }
+
+            public string DisplayText()
+            {
+                string value = Text;
+                var lines = new List<string>();
+                int start = 0;
+                for (int i = 1, count = DisplayLineCount; i < count; i++)
+                {
+                    int next = GetFirstCharIndexFromLine(i);
+                    if (next < start)
+                        break;
+                    lines.Add(value.Substring(start, next - start).TrimEnd('\r', '\n'));
+                    start = next;
+                }
+                lines.Add(value.Substring(start));
+                return string.Join("\r\n", lines);
+            }
+
             public void SetBackdrop(PreviewSurface surface)
             {
+                IntPtr previous = backdropBrush;
                 backdropBrush = surface.CreateBrush();
+                if (previous != IntPtr.Zero)
+                    DeleteObject(previous);
             }
 
             public IntPtr PaintNativeBackground(IntPtr context)
@@ -1037,9 +1189,11 @@ namespace FocusTimeDraft
             private readonly GraphicsPath path;
             private Point origin;
             private readonly string text;
+            private readonly string displayText;
             private readonly Size textLayout;
             private readonly Size textInset;
             private readonly int textOriginalWidth;
+            private readonly float textSize;
             private Point endpoint;
 
             public Annotation(Tool tool, Color color, float width, Point point)
@@ -1052,11 +1206,13 @@ namespace FocusTimeDraft
                     path = new GraphicsPath();
             }
 
-            public Annotation(string text, Color color, Rectangle frame, Point location, Size layout)
+            public Annotation(string text, string displayText, Color color, float textSize, Rectangle frame, Point location, Size layout)
             {
                 tool = Tool.Text;
                 this.text = text;
+                this.displayText = displayText;
                 this.color = color;
+                this.textSize = textSize;
                 origin = frame.Location;
                 endpoint = new Point(frame.Right - 1, frame.Bottom - 1);
                 textLayout = layout;
@@ -1088,7 +1244,21 @@ namespace FocusTimeDraft
                 get { return tool == Tool.Brush || (IsBox ? origin.X != endpoint.X && origin.Y != endpoint.Y : origin != endpoint); }
             }
 
-            public double TextScaleForWidth(int width)
+            public string Value { get { return text; } }
+            public Color Ink { get { return color; } }
+            public float EffectiveTextSize { get { return (float)(textSize * TextScale); } }
+            private double TextScale { get { return TextScaleForWidth(endpoint.X - origin.X); } }
+
+            public Point TextLocation
+            {
+                get
+                {
+                    return new Point(origin.X + (int)Math.Round(textInset.Width * TextScale),
+                        origin.Y + (int)Math.Round(textInset.Height * TextScale));
+                }
+            }
+
+            private double TextScaleForWidth(int width)
             {
                 return Math.Max(1, width) / (double)textOriginalWidth;
             }
@@ -1196,7 +1366,7 @@ namespace FocusTimeDraft
                 return Rectangle.Union(previous, Bounds);
             }
 
-            public void Paint(Graphics graphics, Pen pen, Pen arrow, Font font)
+            public void Paint(Graphics graphics, Pen pen, Pen arrow)
             {
                 if (tool != Tool.Text)
                 {
@@ -1235,17 +1405,11 @@ namespace FocusTimeDraft
                             graphics.DrawLine(pen, origin, endpoint);
                         break;
                     case Tool.Text:
-                        double scale = TextScaleForWidth(endpoint.X - origin.X);
-                        var area = new Rectangle(
-                            origin.X + (int)Math.Round(textInset.Width * scale),
-                            origin.Y + (int)Math.Round(textInset.Height * scale),
-                            Math.Max(1, (int)Math.Round(textLayout.Width * scale)),
-                            Math.Max(1, (int)Math.Round(textLayout.Height * scale)));
-                        if (scale == 1)
-                            TextRenderer.DrawText(graphics, text, font, area, color, TextLayout);
-                        else
-                            using (var scaled = new Font(font.Name, (float)(font.Size * scale), font.Style, font.Unit))
-                                TextRenderer.DrawText(graphics, text, scaled, area, color, TextLayout);
+                        var area = new Rectangle(TextLocation, new Size(
+                            Math.Max(1, (int)Math.Round(textLayout.Width * TextScale)),
+                            Math.Max(1, (int)Math.Round(textLayout.Height * TextScale))));
+                        using (var font = new Font(AnnotationFont, EffectiveTextSize))
+                            TextRenderer.DrawText(graphics, displayText, font, area, color, TextLayout);
                         break;
                 }
             }

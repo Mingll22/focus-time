@@ -393,6 +393,11 @@ function screenshotLayout(){return `
                 <button type="button" data-has-note="true" aria-pressed="false">有备注${icon('check')}</button>
                 <button type="button" data-has-note="false" aria-pressed="false">无备注${icon('check')}</button>
               </div>
+              <div class="screenshot-note-filters" role="group" aria-label="阅读状态">
+                <button type="button" data-unread="" aria-pressed="true">不限状态${icon('check')}</button>
+                <button type="button" data-unread="true" aria-pressed="false">未读${icon('check')}</button>
+                <button type="button" data-unread="false" aria-pressed="false">已读${icon('check')}</button>
+              </div>
             </div>
           </details>
           ${screenshotButton('refresh','自动刷新时间轴','refresh','aria-pressed="false" aria-controls="screenshot-list"')}

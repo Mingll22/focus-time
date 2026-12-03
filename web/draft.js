@@ -68,6 +68,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const searchSlot = get('search-slot');
   const filterMenu = get('filter-menu');
   const noteFilters = [...filterMenu.querySelectorAll('[data-has-note]')];
+  const readFilters = [...filterMenu.querySelectorAll('[data-unread]')];
   const detail = get('detail');
   const detailScroll = detail.querySelector('.screenshot-detail-scroll');
   const mobile = matchMedia('(max-width:760px)');
@@ -83,6 +84,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let dateRange = null;
   let query = '';
   let noteFilter = '';
+  let unreadFilter = '';
   let searchTimer;
   let sheetOpen = false;
   let nextBefore = null;
@@ -116,16 +118,25 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const ordered = () => [...records.values()].sort((a,b) => b.created_at-a.created_at);
   const recordFor = id => records.get(id) ?? (excludedActive?.id === id ? excludedActive : undefined);
   const isForeground = () => list.isConnected && !document.hidden && document.hasFocus();
-  const viewer = mountScreenshotViewer(get('viewer'), {confirmAction, onSave: async (item, png) => {
-    const params = new URLSearchParams({
-      id:item.id, v:new URL(item.url, location.origin).searchParams.get('v') || '0',
-    });
-    const saved = await request('/api/draft/timeline/image?' + params, {
-      method:'POST', headers:{'Content-Type':'image/png'}, body:png,
-    });
-    updateMedia(saved);
-    paint();
-  }});
+  const imageVersion = item => new URL(item.url, location.origin).searchParams.get('v') || '0';
+  const editorParams = item => new URLSearchParams({id:item.id, v:imageVersion(item)});
+  const viewer = mountScreenshotViewer(get('viewer'), {
+    confirmAction,
+    onLoad: item => request('/api/draft/timeline/editor?' + editorParams(item)),
+    onSave: async (item, png, marks) => {
+      const dataURL = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(png);
+      });
+      const saved = await request('/api/draft/timeline/image?' + editorParams(item), {
+        method:'POST', body:JSON.stringify({png:dataURL.split(',')[1], marks}),
+      });
+      updateMedia(saved);
+      paint();
+    },
+  });
 
   function storeSavedRecord(item) {
     if (excludedActive?.id === item.id) excludedActive = undefined;
@@ -134,7 +145,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const fold = value => value.replace(/[A-Z]/g, letter => letter.toLowerCase());
     if ((!dateRange || day >= dateRange.start && day <= dateRange.end) &&
         (!query || fold(item.note).includes(fold(query))) &&
-        (!noteFilter || String(Boolean(item.note.trim())) === noteFilter)) {
+        (!noteFilter || String(Boolean(item.note.trim())) === noteFilter) &&
+        (!unreadFilter || String(item.unread) === unreadFilter)) {
       records.set(item.id, item);
     } else {
       records.delete(item.id);
@@ -256,8 +268,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       option.setAttribute('aria-pressed', String(selected));
       if (selected && noteFilter) filterLabel += '，' + option.textContent.trim();
     }
+    for (const option of readFilters) {
+      const selected = option.dataset.unread === unreadFilter;
+      option.setAttribute('aria-pressed', String(selected));
+      if (selected && unreadFilter) filterLabel += '，' + option.textContent.trim();
+    }
     const toggle = get('filter-toggle');
-    toggle.toggleAttribute('data-active', Boolean(dateRange || noteFilter));
+    toggle.toggleAttribute('data-active', Boolean(dateRange || noteFilter || unreadFilter));
     toggle.setAttribute('aria-label', filterLabel);
     get('search-toggle').toggleAttribute('data-active', Boolean(query));
   }
@@ -337,7 +354,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         : `<span class="screenshot-text-thumb" aria-hidden="true">${icon('file')}</span>`;
       const selected = selecting && picked.has(item.id);
       const current = item.id === currentId;
-      const selectionState = selecting ? `aria-pressed="${selected}"` : current ? 'aria-current="true"' : '';
+      const selectionState = [
+        selecting ? `aria-pressed="${selected}"` : '',
+        current ? 'aria-current="true"' : '',
+      ].join(' ');
       markup += `<li class="screenshot-row${current?' active':''}${selected?' is-picked':''}">
         <button type="button" class="screenshot-record" data-node="${id}" data-focus="node-${id}" ${selectionState}>
           ${thumb}
@@ -345,6 +365,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
             <span class="screenshot-record-heading">
               <time datetime="${new Date(item.created_at*1000).toISOString()}">${time}</time>
               <span class="screenshot-sequence" title="#${sequence}">#${sequence}</span>
+              ${item.unread ? '<span class="screenshot-unread">未读</span>' : ''}
             </span>
             <span class="screenshot-summary" title="${escapeHTML(summary)}">${escapeHTML(summary)}</span>
           </span>
@@ -353,7 +374,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     if (date) markup += '</ul></section>';
     else if (!pendingPage && !listReadFailed) {
-      markup += emptyState(dateRange || query || noteFilter ? '没有匹配的记录' : '暂无记录','','camera');
+      markup += emptyState(dateRange || query || noteFilter || unreadFilter ? '没有匹配的记录' : '暂无记录','','camera');
     }
     if (renderedList === markup) return;
     renderedList = markup;
@@ -420,13 +441,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     loadOlderAtEnd();
   }
 
-  function openRecord(id) {
+  function openRecord(id, showSheet = mobile.matches) {
     if (active !== id) {
       void saveNote(active);
       excludedActive = undefined;
     }
     active = id;
-    sheetOpen = mobile.matches;
+    sheetOpen = showSheet;
     paint();
     detailScroll.scrollTop = 0;
     if (sheetOpen) get(id === newNode ? 'back' : 'close').focus({preventScroll:true});
@@ -499,19 +520,23 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (edit?.note === undefined || edit.composing) return;
     clearTimeout(edit.noteTimer);
     delete edit.noteTimer;
-    if (edit.noteWriting || deleting === id) return;
+    if (edit.noteWriting || deleting === id) return edit.noteWriting;
 
     const value = edit.note;
-    edit.noteWriting = true;
-    delete edit.noteError;
+    edit.noteWriting = persistNote(id, edit, value);
     if (active === id) paintDetail();
+    return edit.noteWriting;
+  }
+
+  async function persistNote(id, edit, value) {
+    delete edit.noteError;
     try {
       const saved = await request('/api/draft/timeline/note', {
         method:'POST', body:JSON.stringify({id, note:value}), keepalive:true,
       });
       mutation++;
       const record = recordFor(id);
-      if (record) storeSavedRecord({...record, note:saved.note});
+      if (record) storeSavedRecord({...record, note:saved.note, note_revision:saved.note_revision, unread:saved.unread});
       if (edit.note === saved.note) delete edit.note;
     } catch (error) {
       if (edits.get(id) === edit && edit.note === value) {
@@ -529,13 +554,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
-  function applyCriteria(range, text, presence = noteFilter) {
+  function applyCriteria(range, text, presence = noteFilter, unread = unreadFilter) {
     if (dateRange?.start === range?.start && dateRange?.end === range?.end &&
-        query === text && noteFilter === presence) return;
+        query === text && noteFilter === presence && unreadFilter === unread) return;
     void saveNote(active);
     dateRange = range;
     query = text;
     noteFilter = presence;
+    unreadFilter = unread;
     pageController?.abort();
     pageController = null;
     pendingPage = null;
@@ -568,6 +594,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     if (query) params.set('q', query);
     if (noteFilter) params.set('has_note', noteFilter);
+    if (unreadFilter) params.set('unread', unreadFilter);
     if (more) params.set('before', nextBefore);
     const url = '/api/draft/timeline' + (params.size ? '?' + params : '');
     const controller = new AbortController();
@@ -619,7 +646,21 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintActions();
     try {
       if (operation === 'copy') {
-        await post('copy', {ids});
+        for (const id of ids) {
+          let edit;
+          while ((edit = edits.get(id))?.note !== undefined) {
+            if (edit.composing) throw new Error('请先完成备注输入');
+            await saveNote(id);
+            if (edit.noteError) throw new Error(edit.noteError);
+          }
+        }
+        const {note_revisions:revisions} = await post('copy', {ids});
+        mutation++;
+        for (const id of ids) {
+          const item = recordFor(id);
+          if (item?.unread && item.note_revision === revisions[id]) storeSavedRecord({...item, unread:false});
+        }
+        paint();
         notify(ids.length===1?'已复制记录':'已按勾选顺序复制 ' + ids.length + ' 条记录');
       } else {
         const response = await fetch('/api/draft/timeline/export', {
@@ -738,8 +779,12 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         notify('单次最多勾选 256 条记录', true);
         return;
       } else picked.add(id);
-      paintList();
-      paintActions();
+      const latest = [...picked].at(-1);
+      if (latest && latest !== active) openRecord(latest, false);
+      else {
+        paintList();
+        paintActions();
+      }
       return;
     }
     openRecord(id);
@@ -895,11 +940,11 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('filter-toggle').focus({preventScroll:true});
     applyCriteria(null, query);
   });
-  for (const option of noteFilters) {
+  for (const option of [...noteFilters, ...readFilters]) {
     option.addEventListener('click', () => {
       filterMenu.open = false;
       get('filter-toggle').focus({preventScroll:true});
-      applyCriteria(dateRange, query, option.dataset.hasNote);
+      applyCriteria(dateRange, query, option.dataset.hasNote, option.dataset.unread);
     });
   }
   get('attach').addEventListener('click', () => {

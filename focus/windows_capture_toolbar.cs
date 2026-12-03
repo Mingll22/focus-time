@@ -137,6 +137,12 @@ namespace FocusTimeDraft
             return button;
         }
 
+        public void SetOption(IconButton button, string label, string glyph)
+        {
+            button.SetLabel(label, glyph);
+            help.SetToolTip(button, label);
+        }
+
         public void AddSeparator()
         {
             separators.Add(nextX + SeparatorWidth / 2);
@@ -173,6 +179,7 @@ namespace FocusTimeDraft
             private readonly CaptureIcon icon;
             private readonly Color swatch;
             private readonly float strokeWidth;
+            private string labelGlyph;
             private bool hovered;
             private bool pressed;
             private bool active;
@@ -187,6 +194,13 @@ namespace FocusTimeDraft
                 TabStop = true;
                 UseVisualStyleBackColor = false;
                 Cursor = Cursors.Hand;
+            }
+
+            internal void SetLabel(string label, string glyph)
+            {
+                AccessibleName = label;
+                labelGlyph = glyph;
+                Invalidate();
             }
 
             public void SetActive(bool value)
@@ -264,6 +278,13 @@ namespace FocusTimeDraft
                         using (var focus = new Pen(primary ? Color.White : Accent) { DashStyle = DashStyle.Dot })
                             graphics.DrawPath(focus, body);
                     }
+                }
+
+                if (labelGlyph != null)
+                {
+                    TextRenderer.DrawText(graphics, labelGlyph, Font, ClientRectangle, foreground,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    return;
                 }
 
                 graphics.PixelOffsetMode = PixelOffsetMode.Half;
