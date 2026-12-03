@@ -257,9 +257,11 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
         ${screenshotTools.map(([tool,title]) =>
           control(tool, title, icon(tool), tool === 'select' ? 'aria-pressed="false"' :
             'aria-pressed="false" aria-expanded="false" aria-controls="editor-options"')).join('')}
-        <span class="editor-divider" aria-hidden="true"></span>
-        ${control('undo','撤销标注',icon('undo'),'disabled')}
-        ${control('remove','删除当前标注',icon('remove'),'disabled')}
+        <div class="screenshot-editor-history-actions">
+          <span class="editor-divider" aria-hidden="true"></span>
+          ${control('undo','撤销标注',icon('undo'),'disabled')}
+          ${control('remove','删除当前标注',icon('remove'),'disabled')}
+        </div>
       </div>
       <div class="screenshot-editor-options-slot">
         <div class="screenshot-editor-options" id="editor-options" aria-label="标注颜色与粗细" role="group" hidden>
