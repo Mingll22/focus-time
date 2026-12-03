@@ -494,7 +494,7 @@
 }
 .screenshot-record {
   min-width:0;width:100%;height:100%;display:grid;
-  grid-template-columns:min(clamp(72.3px,7.08vw,99.4px),calc(100% - 98px)) minmax(0,1fr);
+  grid-template-columns:min(clamp(72.3px,7.08vw,99.4px),calc(100% - 126px)) minmax(0,1fr);
   grid-template-rows:minmax(0,1fr);align-items:center;gap:8px;
   padding:5px 9px 5px 5px;background:transparent;text-align:start;border-radius:8px
 }
@@ -516,7 +516,7 @@
 }
 .screenshot-record-heading time {flex:none;color:var(--ink)}
 .screenshot-sequence {min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
-.screenshot-unread {position:absolute;inset-block-start:6px;inset-inline-end:9px;color:var(--blue);font-size:11px;line-height:1}
+.screenshot-unread {flex:none;margin-inline-start:auto;color:var(--blue);font-size:11px}
 .screenshot-row.active.is-picked {box-shadow:inset 0 0 0 2px var(--blue)}
 #screenshot-detail-time {font-variant-numeric:tabular-nums}
 .screenshot-summary {min-height:1.6em;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -149,7 +149,7 @@ namespace FocusTimeDraft
             using (var arrowhead = new AdjustableArrowCap(4, 5))
                 arrowPen.CustomEndCap = arrowhead;
 
-            toolbar = new CaptureToolbar(PaintBackdrop, "截图工具栏", 44);
+            toolbar = new CaptureToolbar("截图工具栏", 44);
             AddTool(Tool.Selection, CaptureIcon.Select, "选择图形");
             toolButtons[Tool.Selection].SetActive(true);
             toolbar.AddSeparator();
@@ -169,7 +169,7 @@ namespace FocusTimeDraft
             toolbar.AddButton(CaptureIcon.Confirm, "完成（Enter）", () => CompleteCapture(pin: false));
             Controls.Add(toolbar);
 
-            annotationPanel = new CaptureToolbar(PaintBackdrop, "标注颜色和笔画粗细", 34);
+            annotationPanel = new CaptureToolbar("标注颜色和笔画粗细", 34);
             foreach (var entry in InkColors)
             {
                 Color color = entry.Value;
@@ -187,7 +187,7 @@ namespace FocusTimeDraft
             RefreshAnnotationOptions();
             Controls.Add(annotationPanel);
 
-            notePanel = new CapturePanel(PaintBackdrop)
+            notePanel = new CapturePanel
             {
                 AccessibleName = "截图备注", Size = new Size(toolbar.Width, 117), Visible = false,
             };
