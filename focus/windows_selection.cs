@@ -315,9 +315,23 @@ namespace FocusTimeDraft
                 stroke.Paint(graphics, inkPen, arrowPen);
         }
 
+        public Bitmap RenderBaseImage()
+        {
+            return snapshot.Clone(Selection, PixelFormat.Format24bppRgb);
+        }
+
+        public object[] ExportAnnotations()
+        {
+            var marks = new List<object>();
+            foreach (Annotation annotation in annotations)
+                if (annotation.Bounds.IntersectsWith(Selection))
+                    marks.Add(annotation.Export(Selection.Location));
+            return marks.ToArray();
+        }
+
         public Bitmap RenderSelection()
         {
-            Bitmap image = snapshot.Clone(Selection, PixelFormat.Format24bppRgb);
+            Bitmap image = RenderBaseImage();
             if (annotations.Count == 0 && stroke == null)
                 return image;
 
@@ -1366,6 +1380,47 @@ namespace FocusTimeDraft
                 return Rectangle.Union(previous, Bounds);
             }
 
+            private Rectangle TextArea
+            {
+                get
+                {
+                    return new Rectangle(TextLocation, new Size(
+                        Math.Max(1, (int)Math.Round(textLayout.Width * TextScale)),
+                        Math.Max(1, (int)Math.Round(textLayout.Height * TextScale))));
+                }
+            }
+
+            public object Export(Point imageOrigin)
+            {
+                string kind = tool.ToString().ToLowerInvariant();
+                string cssColor = string.Format("#{0:x2}{1:x2}{2:x2}", color.R, color.G, color.B);
+                if (IsText)
+                {
+                    Rectangle area = TextArea;
+                    return new
+                    {
+                        tool = kind, color = cssColor,
+                        text = text.Replace("\r\n", "\n"),
+                        lines = displayText.Replace("\r\n", "\n").Split('\n'),
+                        points = new[] { ImagePoint(area.Location, imageOrigin),
+                            ImagePoint(new Point(area.Right, area.Bottom), imageOrigin) },
+                    };
+                }
+                object[] points;
+                if (tool == Tool.Brush)
+                    points = path.PointCount == 0 ? new[] { ImagePoint(origin, imageOrigin) } :
+                        Array.ConvertAll(path.PathPoints, point => ImagePoint(point, imageOrigin));
+                else
+                    points = new[] { ImagePoint(origin, imageOrigin), ImagePoint(endpoint, imageOrigin) };
+
+                return new { tool = kind, color = cssColor, weight = width, points = points };
+            }
+
+            private static object ImagePoint(PointF point, Point imageOrigin)
+            {
+                return new { x = point.X - imageOrigin.X, y = point.Y - imageOrigin.Y };
+            }
+
             public void Paint(Graphics graphics, Pen pen, Pen arrow)
             {
                 if (tool != Tool.Text)
@@ -1405,11 +1460,8 @@ namespace FocusTimeDraft
                             graphics.DrawLine(pen, origin, endpoint);
                         break;
                     case Tool.Text:
-                        var area = new Rectangle(TextLocation, new Size(
-                            Math.Max(1, (int)Math.Round(textLayout.Width * TextScale)),
-                            Math.Max(1, (int)Math.Round(textLayout.Height * TextScale))));
                         using (var font = new Font(AnnotationFont, EffectiveTextSize))
-                            TextRenderer.DrawText(graphics, displayText, font, area, color, TextLayout);
+                            TextRenderer.DrawText(graphics, displayText, font, TextArea, color, TextLayout);
                         break;
                 }
             }

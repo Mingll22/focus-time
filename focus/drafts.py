@@ -246,7 +246,7 @@ def _install_image(file, data):
 
 def _editor_marks(marks):
     def number(value):
-        return type(value) in (int, float) and 0 <= value <= 2**31 - 1
+        return type(value) in (int, float) and -(2**31 - 1) <= value <= 2**31 - 1
 
     if not isinstance(marks, list):
         raise ValueError("涂鸦数据须为列表")
@@ -267,7 +267,7 @@ def _editor_marks(marks):
                     or not lines or not all(isinstance(line, str) for line in lines)
                     or points[1]["x"] <= points[0]["x"] or points[1]["y"] <= points[0]["y"]):
                 raise ValueError("涂鸦文字无效")
-        elif not number(mark.get("weight")) or not mark["weight"]:
+        elif not number(mark.get("weight")) or mark["weight"] <= 0:
             raise ValueError("涂鸦线宽无效")
     data = json.dumps(marks, ensure_ascii=False, separators=(",", ":"))
     if len(data.encode("utf-8")) > MAX_EDITOR_BYTES:
@@ -519,7 +519,7 @@ class Drafts:
         return self._metadata(node)
 
     def _add_image(self, data, name, expected_mime=None, screenshot=False, reuse_upload=False, note=None, node_id=None,
-                   created_at=None):
+                   created_at=None, editor=None):
         mime = _image_mime(data)
         if expected_mime and mime != expected_mime:
             raise ValueError("图片内容与声明格式不一致")
@@ -531,24 +531,36 @@ class Drafts:
             existing = self._matching_upload(name, mime, data)
             if existing is not None:
                 return self._metadata(existing)
+        version = uuid.uuid4().hex if editor else ORIGINAL_VERSION
         image = {
             "id": uuid.uuid4().hex, "name": name or "图片" + IMAGE_TYPES[mime],
-            "mime": mime, "created_at": time.time() if created_at is None else created_at, "note": note or "", "version": ORIGINAL_VERSION,
+            "mime": mime, "created_at": time.time() if created_at is None else created_at, "note": note or "", "version": version,
         }
-        file = self._image_file(image)
-        temporary = file.with_suffix(".part")
-        installed = False
+        files = [(self._image_file(image), data)]
+        if editor:
+            base_png, marks = editor
+            if _image_mime(base_png) != "image/png" or base_png[16:24] != data[16:24]:
+                raise ValueError("底图须为与渲染图尺寸相同的 PNG")
+            files.append((self._image_file({**image, "version": ORIGINAL_VERSION}), base_png))
+
+        installed = []
         try:
-            _install_image(file, data)
-            installed = True
+            for file, content in files:
+                _install_image(file, content)
+                installed.append(file)
             with closing(self._connect()) as db, db:
                 db.execute("INSERT INTO images VALUES (?, ?, ?, ?)", (image["id"], image["name"], mime, screenshot))
                 db.execute("INSERT INTO timeline (id, image_id, created_at, note, note_revision) VALUES (?, ?, ?, ?, ?)",
                            (image["id"], image["id"], image["created_at"], image["note"], bool(image["note"].strip())))
+                if editor:
+                    db.execute("INSERT INTO image_versions VALUES (?, ?, 0), (?, ?, 1)",
+                               (image["id"], ORIGINAL_VERSION, image["id"], version))
+                    db.execute("INSERT INTO image_editor VALUES (?, ?, ?)", (image["id"], ORIGINAL_VERSION, marks))
                 node = self._get_node(db, image["id"])
         except Exception:
-            temporary.unlink(missing_ok=True)
-            if installed:
+            for file, _ in files:
+                file.with_suffix(".part").unlink(missing_ok=True)
+            for file in installed:
                 file.unlink(missing_ok=True)
             raise
         return self._metadata(node)
@@ -588,9 +600,18 @@ class Drafts:
                 raise
         return self._metadata(node)
 
-    def add_screenshot(self, png_bytes, *, note=""):
+    def add_screenshot(self, png_bytes, *, note="", base_png=None, marks=None):
+        editor = None
+        if base_png is not None or marks is not None:
+            if base_png is None or marks is None:
+                raise ValueError("可编辑截图须同时包含底图和涂鸦")
+            encoded_marks = _editor_marks(marks)
+            if not encoded_marks:
+                raise ValueError("可编辑截图缺少涂鸦对象")
+            editor = (base_png, encoded_marks)
         name = datetime.now().strftime("截图 %Y-%m-%d %H-%M-%S.png")
-        return self._add_image(png_bytes, name, expected_mime="image/png", screenshot=True, note=_note(note))
+        return self._add_image(png_bytes, name, expected_mime="image/png", screenshot=True,
+                               note=_note(note), editor=editor)
 
     def import_bytes(self, data, name, content_type, *, node_id=None, note=None, created_at=None):
         return self._add_image(data, name, expected_mime=UPLOAD_TYPES[content_type], reuse_upload=note is None,

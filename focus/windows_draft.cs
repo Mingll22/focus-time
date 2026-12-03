@@ -261,7 +261,7 @@ namespace FocusTimeDraft
                     }
                     Rectangle selectedArea = selection.Selection;
                     selectedArea.Offset(desktop.Location);
-                    CompleteSelection(selection.RenderSelection(), selectedArea, selection.Pin, selection.Note);
+                    CompleteSelection(selection, selectedArea);
                 }
             }
             catch (Exception failure)
@@ -274,23 +274,31 @@ namespace FocusTimeDraft
             }
         }
 
-        private void CompleteSelection(Bitmap image, Rectangle area, bool pin, string note)
+        private void CompleteSelection(SelectionOverlay selection, Rectangle area)
         {
-            if (pin)
+            if (selection.Pin)
             {
-                ShowPinnedScreenshot(image, area.Location);
+                ShowPinnedScreenshot(selection.RenderSelection(), area.Location);
                 capturePending = false;
                 return;
             }
 
-            using (image)
+            object[] marks = selection.ExportAnnotations();
+            string basePng = null;
+            if (marks.Length != 0)
+                using (Bitmap source = selection.RenderBaseImage())
+                    basePng = Convert.ToBase64String(DesktopImage.PngBytes(source));
+
+            using (Bitmap image = selection.RenderSelection())
             {
                 confirmationScreen = Screen.FromRectangle(area);
                 Send(new
                 {
                     type = "screenshot",
                     png = Convert.ToBase64String(DesktopImage.PngBytes(image)),
-                    note = note,
+                    note = selection.Note,
+                    base_png = basePng,
+                    marks = marks,
                 });
             }
         }

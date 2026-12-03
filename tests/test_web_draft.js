@@ -80,6 +80,18 @@ test('translates shapes without changing size and adjusts each line or arrow end
   }
 });
 
+test('moves annotations clipped by a Windows crop without snapping hidden portions into view', () => {
+  const points = [{x:-20, y:10}, {x:130, y:70}];
+  assert.deepEqual(adjustScreenshotShape('rectangle', points, null, 12, 5, 120, 90),
+    [{x:-20, y:15}, {x:130, y:75}]);
+  const partlyClipped = [{x:-16, y:10}, {x:60, y:70}];
+  assert.deepEqual(adjustScreenshotShape('ellipse', partlyClipped, null, 5, 0, 120, 90),
+    [{x:-11, y:10}, {x:65, y:70}]);
+  const bottomRight = screenshotShapeGrips('rectangle', partlyClipped).at(3);
+  assert.deepEqual(adjustScreenshotShape('rectangle', partlyClipped, bottomRight, 10, 12, 120, 90),
+    [{x:-16, y:10}, {x:70, y:82}]);
+});
+
 test('moves text and proportionally resizes it from all four corners', () => {
   const points = [{x:45, y:45}, {x:105, y:75}];
   const grips = screenshotShapeGrips('text', points);

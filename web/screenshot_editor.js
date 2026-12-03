@@ -69,8 +69,8 @@ function adjustScreenshotShape(tool, points, grip, dx, dy, width, height) {
   if (!dx && !dy) return points;
   const {left, right, top, bottom} = screenshotBounds(points);
   if (!grip) {
-    dx = boundScreenshotPoint(dx, -left, width - right);
-    dy = boundScreenshotPoint(dy, -top, height - bottom);
+    dx = boundScreenshotPoint(dx, Math.min(0, -left), Math.max(0, width - right));
+    dy = boundScreenshotPoint(dy, Math.min(0, -top), Math.max(0, height - bottom));
     return points.map(({x, y}) => ({x:x + dx, y:y + dy}));
   }
   if (grip.endpoint !== undefined) {
@@ -87,9 +87,9 @@ function adjustScreenshotShape(tool, points, grip, dx, dy, width, height) {
     const cornerX = grip.sideX * boxWidth, cornerY = grip.sideY * boxHeight;
     // Project the drag onto the diagonal from the opposite corner.
     const scale = 1 + (dx * cornerX + dy * cornerY) / (cornerX ** 2 + cornerY ** 2);
-    const maxScale = Math.min(
+    const maxScale = Math.max(1, Math.min(
       (grip.sideX < 0 ? anchorX : width - anchorX) / boxWidth,
-      (grip.sideY < 0 ? anchorY : height - anchorY) / boxHeight);
+      (grip.sideY < 0 ? anchorY : height - anchorY) / boxHeight));
     const factor = boundScreenshotPoint(scale, Math.min(1, 7 / boxHeight), maxScale);
     const x = anchorX + cornerX * factor, y = anchorY + cornerY * factor;
     return [
@@ -100,12 +100,12 @@ function adjustScreenshotShape(tool, points, grip, dx, dy, width, height) {
 
   return [
     {
-      x:grip.sideX < 0 ? boundScreenshotPoint(left + dx, 0, right - Math.min(1, right - left)) : left,
-      y:grip.sideY < 0 ? boundScreenshotPoint(top + dy, 0, bottom - Math.min(1, bottom - top)) : top,
+      x:grip.sideX < 0 ? boundScreenshotPoint(left + dx, Math.min(0, left), right - Math.min(1, right - left)) : left,
+      y:grip.sideY < 0 ? boundScreenshotPoint(top + dy, Math.min(0, top), bottom - Math.min(1, bottom - top)) : top,
     },
     {
-      x:grip.sideX > 0 ? boundScreenshotPoint(right + dx, left + Math.min(1, right - left), width) : right,
-      y:grip.sideY > 0 ? boundScreenshotPoint(bottom + dy, top + Math.min(1, bottom - top), height) : bottom,
+      x:grip.sideX > 0 ? boundScreenshotPoint(right + dx, left + Math.min(1, right - left), Math.max(width, right)) : right,
+      y:grip.sideY > 0 ? boundScreenshotPoint(bottom + dy, top + Math.min(1, bottom - top), Math.max(height, bottom)) : bottom,
     },
   ];
 }
@@ -322,6 +322,11 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
     get('close').disabled = busy;
   }
 
+  function visibleGrips(mark) {
+    return screenshotShapeGrips(mark.tool, mark.points).filter(({x, y}) =>
+      x >= 0 && x <= image.naturalWidth && y >= 0 && y <= image.naturalHeight);
+  }
+
   function redraw() {
     if (!editing || !ready || frame) return;
     frame = requestAnimationFrame(() => {
@@ -342,7 +347,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
         }
         preview.fillStyle = '#f1f7f4';
         preview.strokeStyle = '#193a2c';
-        for (const {x, y} of screenshotShapeGrips(selectedShape.tool, selectedShape.points)) {
+        for (const {x, y} of visibleGrips(selectedShape)) {
           const left = boundScreenshotPoint(x - 4 * xScale, 0, image.naturalWidth - 8 * xScale);
           const top = boundScreenshotPoint(y - 4 * yScale, 0, image.naturalHeight - 8 * yScale);
           preview.fillRect(left, top, 8 * xScale, 8 * yScale);
@@ -493,7 +498,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
   function hitGrip(at, geometry) {
     if (!selectedShape) return null;
     let nearest = null, distance = 9;
-    for (const grip of screenshotShapeGrips(selectedShape.tool, selectedShape.points)) {
+    for (const grip of visibleGrips(selectedShape)) {
       const next = Math.hypot((grip.x - at.x) / geometry.xScale, (grip.y - at.y) / geometry.yScale);
       if (next < distance) {
         nearest = grip;
