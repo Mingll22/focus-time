@@ -14,32 +14,47 @@ namespace FocusTimeDraft
         public static readonly Color Accent = Color.FromArgb(38, 113, 87);
         private static readonly Color Outline = Color.FromArgb(204, 218, 209);
         private const int Radius = 12;
-        private readonly Action<Graphics, Rectangle, Point> paintBackdrop;
 
-        public CapturePanel(Action<Graphics, Rectangle, Point> paintBackdrop)
+        public CapturePanel()
         {
-            this.paintBackdrop = paintBackdrop;
             BackColor = Color.FromArgb(250, 252, 250);
             ForeColor = Ink;
             Cursor = Cursors.Default;
             TabStop = false;
             DoubleBuffered = true;
+            ResizeRedraw = true;
+            UpdateRegion();
         }
 
-        protected override void OnPaintBackground(PaintEventArgs args)
+        protected override void OnSizeChanged(EventArgs args)
         {
+            base.OnSizeChanged(args);
+            UpdateRegion();
+        }
+
+        private void UpdateRegion()
+        {
+            // Let Windows expose the live preview at the corners when the panel moves.
+            int radius = Math.Min(Radius, Math.Min(ClientSize.Width, ClientSize.Height) / 2);
+            if (radius == 0)
+                Region = null;
+            else
+                using (GraphicsPath shape = RoundedRectangle(ClientRectangle, radius))
+                    Region = new Region(shape);
+        }
+
+        protected override void OnPaint(PaintEventArgs args)
+        {
+            base.OnPaint(args);
+            int radius = Math.Min(Radius, (Math.Min(ClientSize.Width, ClientSize.Height) - 1) / 2);
+            if (radius <= 0)
+                return;
             Graphics graphics = args.Graphics;
-            // Blend the rounded edge with the preview underneath the floating panel.
-            paintBackdrop(graphics, args.ClipRectangle, Location);
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var bounds = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-            using (GraphicsPath path = RoundedRectangle(bounds, Radius))
-            using (var surface = new SolidBrush(BackColor))
+            var bounds = new RectangleF(0.5f, 0.5f, ClientSize.Width - 1, ClientSize.Height - 1);
+            using (GraphicsPath path = RoundedRectangle(bounds, radius))
             using (var border = new Pen(Outline))
-            {
-                graphics.FillPath(surface, path);
                 graphics.DrawPath(border, path);
-            }
         }
 
         internal static GraphicsPath RoundedRectangle(RectangleF rect, int radius)
@@ -88,8 +103,7 @@ namespace FocusTimeDraft
             graphics.Restore(state);
         }
 
-        public CaptureToolbar(Action<Graphics, Rectangle, Point> paintBackdrop, string name, int buttonHeight)
-            : base(paintBackdrop)
+        public CaptureToolbar(string name, int buttonHeight)
         {
             this.buttonHeight = buttonHeight;
             AccessibleName = name;
@@ -137,6 +151,12 @@ namespace FocusTimeDraft
             return button;
         }
 
+        public void SetOption(IconButton button, string label, string glyph)
+        {
+            button.SetLabel(label, glyph);
+            help.SetToolTip(button, label);
+        }
+
         public void AddSeparator()
         {
             separators.Add(nextX + SeparatorWidth / 2);
@@ -173,6 +193,7 @@ namespace FocusTimeDraft
             private readonly CaptureIcon icon;
             private readonly Color swatch;
             private readonly float strokeWidth;
+            private string labelGlyph;
             private bool hovered;
             private bool pressed;
             private bool active;
@@ -187,6 +208,13 @@ namespace FocusTimeDraft
                 TabStop = true;
                 UseVisualStyleBackColor = false;
                 Cursor = Cursors.Hand;
+            }
+
+            internal void SetLabel(string label, string glyph)
+            {
+                AccessibleName = label;
+                labelGlyph = glyph;
+                Invalidate();
             }
 
             public void SetActive(bool value)
@@ -264,6 +292,13 @@ namespace FocusTimeDraft
                         using (var focus = new Pen(primary ? Color.White : Accent) { DashStyle = DashStyle.Dot })
                             graphics.DrawPath(focus, body);
                     }
+                }
+
+                if (labelGlyph != null)
+                {
+                    TextRenderer.DrawText(graphics, labelGlyph, Font, ClientRectangle, foreground,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    return;
                 }
 
                 graphics.PixelOffsetMode = PixelOffsetMode.Half;

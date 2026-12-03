@@ -1,4 +1,5 @@
 import argparse
+import base64
 import csv
 import hmac
 import io
@@ -16,7 +17,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .drafts import MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing, Drafts
+from .drafts import (
+    MAX_EDITOR_BYTES, MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing, Drafts,
+)
 from .events import InputEvents
 from . import mcp
 from .native import WindowsActivity
@@ -240,14 +243,17 @@ class Handler(BaseHTTPRequestHandler):
             params = parse_qs(query, keep_blank_values=True)
             before = params.get("before", [None])[0]
             limit = int(params.get("limit", ["30"])[0])
-            note_values = params.get("has_note")
-            if note_values is not None and note_values not in (["true"], ["false"]):
-                raise ValueError("has_note 须为 true 或 false")
-            has_note = None if note_values is None else note_values == ["true"]
+            filters = {}
+            for key in ("has_note", "unread"):
+                values = params.get(key)
+                if values is not None:
+                    if values not in (["true"], ["false"]):
+                        raise ValueError(f"{key} 须为 true 或 false")
+                    filters[key] = values == ["true"]
             self.json({**drafts.timeline(before=before, limit=limit,
                                          start=params.get("start", [None])[0],
                                          end=params.get("end", [None])[0],
-                                         q=params.get("q", [None])[0], has_note=has_note),
+                                         q=params.get("q", [None])[0], **filters),
                        "native": self.native_status()})
         elif path == "/api/draft/timeline/legacy-text":
             self.send_bytes(drafts.legacy_text().encode(), "text/plain; charset=utf-8",
@@ -256,8 +262,15 @@ class Handler(BaseHTTPRequestHandler):
             self.json(self.native_status())
         elif path == "/api/draft/mcp":
             self.json(self.mcp_settings(drafts, drafts.mcp_token()))
+        elif path == "/api/draft/timeline/editor":
+            params = parse_qs(query, keep_blank_values=True)
+            image_id = params.get("id", [None])[0]
+            version = params.get("v", [None])[0]
+            self.json(drafts.editor_state(image_id, version))
         elif path.startswith("/api/draft/images/"):
-            data, mime = drafts.read_image(path.removeprefix("/api/draft/images/"))
+            params = parse_qs(query, keep_blank_values=True)
+            data, mime = drafts.read_image(path.removeprefix("/api/draft/images/"),
+                                          editor_version=params.get("editor", [None])[0])
             self.send_bytes(data, mime, same_origin=True)
         else:
             self.json({"error": "未找到"}, 404)
@@ -327,6 +340,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_bytes(file.read_bytes(), mime + "; charset=utf-8")
             else:
                 self.json({"error": "未找到"}, 404)
+        except DraftImageConflict as exc:
+            self.json({"error": str(exc)}, 409)
         except DraftImageMissing as exc:
             self.json({"error": str(exc)}, 404)
         except (ValueError, TypeError) as exc:
@@ -362,11 +377,21 @@ class Handler(BaseHTTPRequestHandler):
         params = parse_qs(query, keep_blank_values=True)
         node_id = params.get("id", [None])[0]
         if path == "/api/draft/timeline/image":
-            if content_type != "image/png":
-                self.json({"error": "仅接受 image/png"}, 415)
-                return
             version = params.get("v", [None])[0]
-            self.json(drafts.replace_image(node_id, self.read_body(MAX_IMAGE_BYTES), expected_version=version))
+            if content_type == "application/json":
+                body = self.read_json(MAX_IMAGE_BYTES * 4 // 3 + MAX_EDITOR_BYTES + 128)
+                png, marks = body.get("png"), body.get("marks")
+                if not isinstance(png, str) or not isinstance(marks, list):
+                    raise ValueError("须提供 PNG 和涂鸦列表")
+                data = base64.b64decode(png, validate=True)
+                if len(data) > MAX_IMAGE_BYTES:
+                    raise ValueError("单张图片不能超过 24 MiB")
+            elif content_type == "image/png":
+                data, marks = self.read_body(MAX_IMAGE_BYTES), None
+            else:
+                self.json({"error": "仅接受 image/png 或 application/json"}, 415)
+                return
+            self.json(drafts.replace_image(node_id, data, expected_version=version, marks=marks))
             return
         if path == "/api/draft/import" and content_type in UPLOAD_TYPES:
             name = params.get("name", [""])[0]
@@ -414,17 +439,16 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.json(self.native_status())
         elif path == "/api/draft/timeline/copy":
-            with drafts.resolve_copy(body.get("ids")) as blocks:
-                native = self.native_status()
-                if not native["available"]:
-                    self.json({"error": native.get("error") or "Windows 桌面剪贴板暂不可用"}, 503)
-                    return
-                try:
+            try:
+                with drafts.resolve_copy(body.get("ids")) as (blocks, revisions):
+                    native = self.native_status()
+                    if not native["available"]:
+                        raise RuntimeError(native.get("error") or "Windows 桌面剪贴板暂不可用")
                     self.server.native_drafts.copy(blocks)
-                except (OSError, RuntimeError) as exc:
-                    self.json({"error": str(exc)}, 503)
-                    return
-            self.json({"copied": True})
+            except (OSError, RuntimeError) as exc:
+                self.json({"error": str(exc)}, 503)
+                return
+            self.json({"copied": True, "note_revisions": revisions})
         else:
             self.json({"error": "未找到"}, 404)
 

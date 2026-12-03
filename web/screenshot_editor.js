@@ -9,6 +9,7 @@ const screenshotGlyphs = {
   rectangle:'M1.5 3h13v10h-13z', ellipse:'M1.5 8a6.5 5 0 1 0 13 0 6.5 5 0 1 0-13 0',
   line:'M2 8h12', arrow:'M2 14 14 2M8 2h6v6', text:'M2 3h12M8 3v11',
   undo:'M5 3 1 7l4 4M2 7C7 7 14 5 14 12.5',
+  remove:'M2.5 4h11M6 4V2.5h4V4M4 4l.8 9h6.4l.8-9M6.8 6.5v4M9.2 6.5v4',
   close:'m2.5 2.5 11 11m0-11-11 11', save:'m2 8 4 4 8-8',
 };
 const screenshotColors = [
@@ -39,7 +40,19 @@ const screenshotCornerGrips = [
 ];
 const screenshotBoxGrips = [...screenshotCornerGrips, ...screenshotSideGrips];
 
+function screenshotBounds(points) {
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const {x, y} of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  return {left, right, top, bottom};
+}
+
 function screenshotShapeGrips(tool, points) {
+  if (tool === 'brush') return [];
   if (tool !== 'text' && !isScreenshotBox(tool)) {
     return points.map((point, endpoint) => ({...point, endpoint, cursor:'crosshair'}));
   }
@@ -54,8 +67,7 @@ function screenshotShapeGrips(tool, points) {
 function adjustScreenshotShape(tool, points, grip, dx, dy, width, height) {
   const [a, b] = points;
   if (!dx && !dy) return points;
-  const left = Math.min(a.x, b.x), right = Math.max(a.x, b.x);
-  const top = Math.min(a.y, b.y), bottom = Math.max(a.y, b.y);
+  const {left, right, top, bottom} = screenshotBounds(points);
   if (!grip) {
     dx = boundScreenshotPoint(dx, -left, width - right);
     dy = boundScreenshotPoint(dy, -top, height - bottom);
@@ -120,8 +132,13 @@ function hitScreenshotShape(mark, point, scale, interior) {
     return interior && point.x >= a.x - inset && point.x <= b.x + inset &&
       point.y >= a.y - inset && point.y <= b.y + inset;
   }
-  if (!isScreenshotShape(mark.tool)) return false;
   const tolerance = Math.max(5 * scale, mark.weight / 2 + 2 * scale);
+  if (mark.tool === 'brush') {
+    if (mark.points.length === 1) return Math.hypot(point.x - a.x, point.y - a.y) <= tolerance;
+    return mark.points.some((next, index) =>
+      index > 0 && nearScreenshotSegment(point, mark.points[index - 1], next, tolerance));
+  }
+  if (!isScreenshotShape(mark.tool)) return false;
   if (!isScreenshotBox(mark.tool)) {
     return nearScreenshotSegment(point, a, b, tolerance) ||
       mark.tool === 'arrow' && screenshotArrowWings(a, b, mark.weight)
@@ -138,7 +155,8 @@ function hitScreenshotShape(mark, point, scale, interior) {
 }
 
 const screenshotTextFont = '"Microsoft YaHei UI", sans-serif';
-const screenshotTextSize = 18;
+const screenshotTextSizes = [['小', 14], ['中', 18], ['大', 28]];
+const screenshotCharacters = new Intl.Segmenter(undefined, {granularity:'grapheme'});
 const screenshotTextLineHeight = 1.2;
 
 function measureScreenshotText(context, fontSize, text) {
@@ -147,15 +165,39 @@ function measureScreenshotText(context, fontSize, text) {
   return context.measureText(text);
 }
 
+function wrapScreenshotText(context, text, width) {
+  const lines = [];
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const word of paragraph.match(/[^\s]+[ \t]*|[ \t]+/g) || []) {
+      if (line && context.measureText(line + word.trimEnd()).width > width) {
+        lines.push(line.trimEnd());
+        line = '';
+      }
+      if (context.measureText(word.trimEnd()).width > width) {
+        for (const {segment} of screenshotCharacters.segment(word)) {
+          if (line && context.measureText(line + segment).width > width) {
+            lines.push(line);
+            line = '';
+          }
+          line += segment;
+        }
+      } else line += word;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
 function drawScreenshotMark(context, mark) {
   const [start, end] = mark.points;
   context.fillStyle = context.strokeStyle = mark.color;
   if (mark.tool === 'text') {
-    const height = end.y - start.y;
+    const lineHeight = (end.y - start.y) / mark.lines.length;
     const {fontBoundingBoxAscent, fontBoundingBoxDescent} =
-      measureScreenshotText(context, height / screenshotTextLineHeight, mark.text);
-    const baseline = (height + fontBoundingBoxAscent - fontBoundingBoxDescent) / 2;
-    context.fillText(mark.text, start.x, start.y + baseline);
+      measureScreenshotText(context, lineHeight / screenshotTextLineHeight, '');
+    const baseline = (lineHeight + fontBoundingBoxAscent - fontBoundingBoxDescent) / 2;
+    mark.lines.forEach((line, index) => context.fillText(line, start.x, start.y + baseline + index * lineHeight));
     return;
   }
   context.lineWidth = mark.weight;
@@ -190,7 +232,7 @@ function drawScreenshotMark(context, mark) {
   context.stroke();
 }
 
-function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
+function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
   const icon = name => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${screenshotGlyphs[name]}"/></svg>`;
   const control = (action, title, body, attrs = '', kind = '') =>
     `<button type="button" class="icon-button ${kind}" data-viewer="${action}" aria-label="${title}" title="${title}" ${attrs}>${body}</button>`;
@@ -207,7 +249,7 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
         <img alt="" draggable="false">
         <canvas class="screenshot-editor-base" aria-hidden="true" hidden></canvas>
         <canvas class="screenshot-editor-ink" aria-label="截图涂鸦画布" hidden></canvas>
-        <input type="text" aria-label="图内文字" maxlength="200" autocomplete="off" hidden>
+        <textarea aria-label="图内文字" maxlength="1024" spellcheck="false" autocomplete="off" hidden></textarea>
       </div>
     </div>
     <div class="screenshot-editor-toolbar" hidden>
@@ -217,6 +259,7 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
             'aria-pressed="false" aria-expanded="false" aria-controls="editor-options"')).join('')}
         <span class="editor-divider" aria-hidden="true"></span>
         ${control('undo','撤销标注',icon('undo'),'disabled')}
+        ${control('remove','删除当前标注',icon('remove'),'disabled')}
       </div>
       <div class="screenshot-editor-options-slot">
         <div class="screenshot-editor-options" id="editor-options" aria-label="标注颜色与粗细" role="group" hidden>
@@ -225,6 +268,8 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
           <span class="editor-divider" aria-hidden="true"></span>
           ${screenshotWeights.map(([label,weight]) => control('weight-'+weight,label+'线条',
             '<span class="editor-weight"></span>','aria-pressed="false"')).join('')}
+          ${screenshotTextSizes.map(([label,size]) => control('size-'+size,label+'字号', label,
+            'aria-pressed="false" hidden','editor-font-size')).join('')}
         </div>
       </div>
     </div>
@@ -238,14 +283,14 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   const image = stack.querySelector('img');
   const base = stack.querySelector('.screenshot-editor-base');
   const canvas = stack.querySelector('.screenshot-editor-ink');
-  const input = stack.querySelector('input');
+  const input = stack.querySelector('textarea');
   input.style.fontFamily = screenshotTextFont;
-  input.style.lineHeight = screenshotTextLineHeight;
   const preview = canvas.getContext('2d');
   const marks = [];
   const undoActions = [];
-  let item, editing, ready, busy, stroke, textMark, pointer, frame, selectedShape;
+  let item, opening, editing, ready, busy, stroke, textMark, pointer, frame, selectedShape;
   let tool = 'brush', color = screenshotColors[0][1], weight = screenshotWeights[1][1];
+  let fontSize = screenshotTextSizes[1][1];
 
   for (const [,color] of screenshotColors) get('color-'+color).firstElementChild.style.backgroundColor = color;
   for (const [,weight] of screenshotWeights) {
@@ -257,9 +302,22 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
       get(name).setAttribute('aria-pressed', name === tool);
       if (name !== 'select') get(name).setAttribute('aria-expanded', name === tool && !options.hidden);
     }
-    for (const [,value] of screenshotColors) get('color-'+value).setAttribute('aria-pressed', value === color);
-    for (const [,value] of screenshotWeights) get('weight-'+value).setAttribute('aria-pressed', value === weight);
+    for (const [,value] of screenshotColors) {
+      get('color-'+value).setAttribute('aria-pressed', value === (textMark?.color ?? selectedShape?.color ?? color));
+    }
+    const textOptions = (selectedShape?.tool ?? tool) === 'text';
+    const selectedWeight = selectedShape?.weight ? selectedShape.weight / pointerGeometry().xScale : weight;
+    options.setAttribute('aria-label', textOptions ? '文字颜色与字号' : '标注颜色与粗细');
+    for (const [,value] of screenshotWeights) {
+      get('weight-'+value).hidden = textOptions;
+      get('weight-'+value).setAttribute('aria-pressed', Math.abs(value - selectedWeight) < 0.01);
+    }
+    for (const [,value] of screenshotTextSizes) {
+      get('size-'+value).hidden = !textOptions;
+      get('size-'+value).setAttribute('aria-pressed', value === fontSize);
+    }
     get('undo').disabled = busy || Boolean(pointer) || !undoActions.length;
+    get('remove').disabled = busy || Boolean(pointer) || !selectedShape;
     get('save').disabled = busy || Boolean(pointer) || !ready || !hasChanges();
     get('close').disabled = busy;
   }
@@ -271,16 +329,16 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
       preview.resetTransform();
       preview.clearRect(0, 0, canvas.width, canvas.height);
       preview.scale(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
-      for (const mark of marks) drawScreenshotMark(preview, mark);
+      for (const mark of marks) if (mark !== textMark?.original) drawScreenshotMark(preview, mark);
       if (stroke) drawScreenshotMark(preview, stroke);
       if (selectedShape) {
         const xScale = image.naturalWidth / stack.clientWidth;
         const yScale = image.naturalHeight / stack.clientHeight;
         preview.lineWidth = xScale;
-        if (selectedShape.tool === 'text') {
-          const [a, b] = selectedShape.points;
-          preview.strokeStyle = '#9cdab8';
-          preview.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        if (selectedShape.tool === 'text' || selectedShape.tool === 'brush') {
+          const {left, top, right, bottom} = screenshotBounds(selectedShape.points);
+          preview.strokeStyle = '#6ba689';
+          preview.strokeRect(left - xScale, top - yScale, right - left + 2 * xScale, bottom - top + 2 * yScale);
         }
         preview.fillStyle = '#f1f7f4';
         preview.strokeStyle = '#193a2c';
@@ -322,7 +380,11 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   resize.observe(stage);
 
   function hasChanges() {
-    return dialog.open && Boolean(marks.length || input.value.trim());
+    if (!dialog.open) return false;
+    if (undoActions.length) return true;
+    const original = textMark?.original;
+    return original ? input.value !== original.text || textMark.color !== original.color || textMark.resized :
+      Boolean(input.value.trim());
   }
 
   function addMark(mark) {
@@ -333,12 +395,56 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
     });
   }
 
+  function updateMark(mark, changes) {
+    const before = {...mark};
+    Object.assign(mark, changes);
+    undoActions.push(() => {
+      Object.assign(mark, before);
+      selectedShape = mark;
+    });
+  }
+
+  function removeMark(mark) {
+    const index = marks.indexOf(mark);
+    marks.splice(index, 1);
+    selectedShape = null;
+    undoActions.push(() => {
+      marks.splice(index, 0, mark);
+      selectedShape = mark;
+    });
+  }
+
+  function startText(origin, original) {
+    const {xScale} = pointerGeometry();
+    const size = original ? (original.points[1].y - origin.y) /
+      (original.lines.length * screenshotTextLineHeight) : fontSize * xScale;
+    textMark = {color:original?.color ?? color, origin, fontSize:size, original};
+    selectedShape = null;
+    input.value = original?.text ?? '';
+    input.style.color = textMark.color;
+    positionTextInput();
+    input.hidden = false;
+    input.focus({preventScroll:true});
+    if (original) input.setSelectionRange(input.value.length, input.value.length);
+    paintTools();
+    redraw();
+  }
+
   function finishText(accept = true) {
     if (!textMark) return;
+    const {original, color, points, lines} = textMark;
     const text = input.value;
-    if (accept && text.trim()) {
-      selectedShape = {tool:'text', text, color:textMark.color, points:textMark.points};
-      addMark(selectedShape);
+    if (original) selectedShape = original;
+    if (accept && original && !text.trim()) {
+      removeMark(original);
+    } else if (accept && text.trim()) {
+      const next = {tool:'text', text, color, points, lines};
+      if (!original) {
+        selectedShape = next;
+        addMark(next);
+      } else if (text !== original.text || color !== original.color || textMark.resized) {
+        updateMark(original, next);
+      }
     }
     textMark = null;
     input.value = '';
@@ -355,22 +461,27 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
 
   function positionTextInput() {
     if (!textMark) return;
-    const {width, xScale, yScale} = pointerGeometry();
-    const {origin, fontSize} = textMark;
-    const metrics = measureScreenshotText(preview, fontSize, input.value);
-    const span = Math.max(1, metrics.width, metrics.actualBoundingBoxRight);
-    const scale = Math.min(1, image.naturalWidth / span,
-      image.naturalHeight / (fontSize * screenshotTextLineHeight));
-    const textWidth = span * scale;
-    const height = fontSize * scale * screenshotTextLineHeight;
-    const x = Math.min(origin.x, image.naturalWidth - textWidth);
-    const y = Math.min(origin.y, Math.max(0, image.naturalHeight - height));
-    textMark.points = [{x, y}, {x:x + textWidth, y:y + height}];
-    const left = x / xScale;
-    input.style.left = left + 'px';
+    const {xScale, yScale} = pointerGeometry();
+    const {origin} = textMark;
+    const padding = Math.min(3 * xScale, image.naturalWidth / 2);
+    let size = textMark.fontSize;
+    measureScreenshotText(preview, size, '');
+    let lines = wrapScreenshotText(preview, input.value, image.naturalWidth - padding);
+    size = Math.min(size, image.naturalHeight / (lines.length * screenshotTextLineHeight));
+    measureScreenshotText(preview, size, '');
+    lines = wrapScreenshotText(preview, input.value, image.naturalWidth - padding);
+    const textWidth = Math.max(1, ...lines.map(line => preview.measureText(line.trimEnd()).width));
+    const width = Math.min(image.naturalWidth, Math.max(size, textWidth) + padding);
+    const height = size * screenshotTextLineHeight * lines.length;
+    const x = Math.max(0, Math.min(origin.x, image.naturalWidth - width));
+    const y = Math.max(0, Math.min(origin.y, image.naturalHeight - height));
+    textMark.lines = lines;
+    textMark.points = [{x, y}, {x:x + width, y:y + height}];
+    input.style.left = x / xScale + 'px';
     input.style.top = y / yScale + 'px';
-    input.style.width = Math.min(Math.max(220, textWidth / xScale + 1), width - left) + 'px';
-    input.style.fontSize = fontSize * scale / xScale + 'px';
+    input.style.width = width / xScale + 'px';
+    input.style.fontSize = size / xScale + 'px';
+    input.style.lineHeight = size * screenshotTextLineHeight / yScale + 'px';
     input.style.height = height / yScale + 'px';
   }
 
@@ -395,7 +506,8 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   function findShape(at, scale) {
     if (selectedShape?.tool === 'text' && hitScreenshotShape(selectedShape, at, scale, true)) return selectedShape;
     if (tool === 'text') return marks.findLast(mark => mark.tool === 'text' && hitScreenshotShape(mark, at, scale, true));
-    const strokeHit = marks.findLast(mark => hitScreenshotShape(mark, at, scale, false));
+    const strokeHit = marks.findLast(mark => (mark.tool !== 'brush' || tool === 'select') &&
+      hitScreenshotShape(mark, at, scale, mark.tool === 'text'));
     if (strokeHit) return strokeHit;
     if (selectedShape && hitScreenshotShape(selectedShape, at, scale, true)) return selectedShape;
     return tool === 'select' ? marks.findLast(mark => hitScreenshotShape(mark, at, scale, true)) : null;
@@ -416,23 +528,31 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
     setCursor(grip, selectedShape);
     if (selectedShape) {
       pointer = {...geometry, id:event.pointerId, start, grip, mark:selectedShape, before:selectedShape.points};
+      options.hidden = false;
     } else if (tool === 'text') {
+      options.hidden = false;
       // The canvas's default mouse action would take focus back from the editor.
       event.preventDefault();
-      start.x = Math.min(start.x, Math.max(0, geometry.width - 80) * geometry.xScale);
-      start.y = Math.min(start.y, Math.max(0, geometry.height - 24) * geometry.yScale);
-      textMark = {color, origin:start, fontSize:screenshotTextSize * geometry.xScale};
-      input.style.color = color;
-      positionTextInput();
-      input.hidden = false;
-      input.focus({preventScroll:true});
+      startText(start);
     } else if (tool !== 'select') {
+      options.hidden = false;
       stroke = {tool, color, weight:weight * geometry.xScale, points:[start]};
       pointer = {...geometry, id:event.pointerId};
     }
     if (pointer) canvas.setPointerCapture(event.pointerId);
     paintTools();
     redraw();
+  });
+
+  canvas.addEventListener('dblclick', event => {
+    if (!ready || busy || pointer || textMark) return;
+    const geometry = pointerGeometry();
+    const at = point(event, geometry);
+    const mark = marks.findLast(mark => mark.tool === 'text' && hitScreenshotShape(mark, at, geometry.xScale, true));
+    if (!mark) return;
+    tool = 'text';
+    options.hidden = false;
+    startText(mark.points[0], mark);
   });
 
   function extend(event) {
@@ -479,6 +599,7 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
       if (stroke.tool === 'brush') {
         if (stroke.points.every(p => p.x === start.x && p.y === start.y)) stroke.points.length = 1;
         addMark(stroke);
+        selectedShape = stroke;
       } else if (Math.hypot(end.x - start.x, end.y - start.y) > pointer.xScale * 2 &&
                  (!isScreenshotBox(stroke.tool) || (end.x !== start.x && end.y !== start.y))) {
         addMark(stroke);
@@ -506,10 +627,11 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   });
   input.addEventListener('blur', () => finishText());
   input.addEventListener('keydown', event => {
-    if (event.isComposing || event.key !== 'Enter' && event.key !== 'Escape') return;
+    if (event.isComposing || event.key !== 'Escape') return;
     event.preventDefault();
     event.stopPropagation();
-    finishText(event.key === 'Enter');
+    finishText(false);
+    get('text').focus({preventScroll:true});
   });
 
   function close() {
@@ -527,7 +649,7 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   async function save() {
     if (busy || pointer || !ready) return;
     finishText();
-    if (!marks.length) return;
+    if (!undoActions.length) return;
     busy = true;
     error.textContent = '';
     paintTools();
@@ -540,8 +662,8 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
       for (const mark of marks) drawScreenshotMark(context, mark);
       const png = await new Promise(resolve => output.toBlob(resolve, 'image/png'));
       if (!png) throw new Error('无法导出图片');
-      await onSave(item, png);
-      marks.length = 0;
+      await onSave(item, png, marks);
+      undoActions.length = 0;
       dialog.close();
     } catch (reason) {
       error.textContent = '保存涂鸦失败。' + reason.message;
@@ -552,24 +674,50 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
     }
   }
 
+  options.addEventListener('pointerdown', event => {
+    if (textMark && event.target.closest('button')) event.preventDefault();
+  });
+
   dialog.addEventListener('click', event => {
     const action = event.target.closest('button[data-viewer]')?.dataset.viewer;
     if (!action || busy || pointer) return;
     if (action === 'save') void save();
     else if (action === 'close') close();
     else if (action === 'undo') undo();
-    else if (action.startsWith('color-')) color = action.slice(6);
-    else if (action.startsWith('weight-')) weight = Number(action.slice(7));
-    else {
+    else if (action === 'remove' && selectedShape) removeMark(selectedShape);
+    else if (action.startsWith('color-')) {
+      color = action.slice(6);
+      if (textMark) input.style.color = textMark.color = color;
+      else if (selectedShape && selectedShape.color !== color) updateMark(selectedShape, {color});
+    } else if (action.startsWith('size-')) {
+      fontSize = Number(action.slice(5));
+      if (!textMark && selectedShape?.tool === 'text') {
+        tool = 'text';
+        startText(selectedShape.points[0], selectedShape);
+      }
+      if (textMark) {
+        textMark.fontSize = fontSize * pointerGeometry().xScale;
+        textMark.resized = true;
+        positionTextInput();
+      }
+    } else if (action.startsWith('weight-')) {
+      weight = Number(action.slice(7));
+      const next = weight * pointerGeometry().xScale;
+      if (selectedShape && selectedShape.weight !== next) updateMark(selectedShape, {weight:next});
+    } else {
       options.hidden = action === 'select' || (tool === action && !options.hidden);
       tool = action;
-      if (action !== 'select') selectedShape = null;
+      selectedShape = null;
       setCursor(null, null);
-      redraw();
     }
     paintTools();
+    redraw();
   });
   dialog.addEventListener('keydown', event => {
+    if (editing && event.target !== input && event.key === 'Delete' && !get('remove').disabled) {
+      event.preventDefault();
+      get('remove').click();
+    }
     if (editing && event.target !== input && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       undo();
@@ -577,7 +725,7 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   });
   dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
   dialog.addEventListener('close', () => {
-    item = null;
+    item = opening = null;
     stroke = textMark = pointer = selectedShape = null;
     input.value = '';
     marks.length = undoActions.length = 0;
@@ -591,13 +739,12 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
   async function open(record, annotate, label) {
     if (dialog.open) return;
     item = record;
+    const session = opening = {};
     editing = annotate;
     ready = busy = false;
     error.textContent = '';
     image.alt = '截图';
-    image.src = record.url;
-    image.hidden = annotate && /\.gif$/i.test(record.path);
-    base.hidden = !image.hidden;
+    image.hidden = base.hidden = true;
     get('name').textContent = label;
     get('save').hidden = !annotate;
     toolbar.hidden = canvas.hidden = !annotate;
@@ -608,13 +755,27 @@ function mountScreenshotViewer(dialog, {onSave, confirmAction}) {
     dialog.setAttribute('aria-label', annotate ? '截图涂鸦' : '查看截图');
     dialog.showModal();
     try {
+      let source = record.url, sourceMime;
+      if (annotate) {
+        const {marks: saved, mime} = await onLoad(record);
+        sourceMime = mime;
+        if (opening !== session || !dialog.open) return;
+        if (saved) {
+          marks.push(...saved);
+          const version = new URL(record.url, location.origin).searchParams.get('v') || '0';
+          source = record.url.split('?')[0] + '?editor=' + version;
+        }
+      }
+      image.src = source;
       await image.decode();
-      if (item !== record || !dialog.open) return;
+      if (opening !== session || !dialog.open) return;
+      image.hidden = sourceMime === 'image/gif';
+      base.hidden = !image.hidden;
       ready = true;
       layout();
       paintTools();
-    } catch {
-      if (item === record && dialog.open) error.textContent = '无法读取截图。';
+    } catch (reason) {
+      if (opening === session && dialog.open) error.textContent = '无法读取截图。' + reason.message;
     }
   }
   return {open, hasChanges};

@@ -158,9 +158,11 @@ class DraftApiTests(unittest.TestCase):
         first = self.import_image(png())
         second = self.import_path(original.as_uri())
         self.assertEqual(second["name"], original.name)
-        self.assertEqual(set(second), {"id", "sequence", "name", "url", "path", "windows_path", "created_at", "note"})
+        self.assertEqual(set(second), {"id", "sequence", "name", "url", "path", "windows_path", "created_at", "note",
+                                       "note_revision", "unread"})
         self.assertEqual(self.import_path(second["path"]), second)
         second["note"] = "图后 <备注>"
+        second.update(note_revision=1, unread=True)
         status, body, _ = self.request("POST", "/api/draft/timeline/note", {"id": second["id"], "note": second["note"]})
         self.assertEqual((status, json.loads(body)), (200, second))
         original.rename(directory / "moved.jpeg")
@@ -307,9 +309,10 @@ class DraftApiTests(unittest.TestCase):
             self.assertEqual(self.request("POST", path, {"id": image["id"], "note": note})[0], 400)
         self.assertEqual(self.request("POST", path, {"id": "f" * 32, "note": "不存在"})[0], 404)
         self.assertEqual(self.timeline()["items"], [image])
-        for note in ("描" * MAX_NOTE_CHARS, ""):
+        for revision, note in enumerate(("描" * MAX_NOTE_CHARS, ""), start=2):
             code, body, _ = self.request("POST", path, {"id": image["id"], "note": note})
-            self.assertEqual((code, json.loads(body)), (200, {**image, "note": note}))
+            self.assertEqual((code, json.loads(body)), (200, {**image, "note": note,
+                                                             "note_revision": revision, "unread": bool(note)}))
         self.assertEqual(self.timeline()["items"][0]["note"], "")
 
     def test_create_edit_and_delete_pictureless_note(self):
@@ -323,10 +326,10 @@ class DraftApiTests(unittest.TestCase):
         for note in ("", "  \n\t", None, "溢" * (MAX_NOTE_CHARS + 1)):
             self.assertEqual(self.request("POST", "/api/draft/timeline/create", {"note": note})[0], 400)
         code, body, _ = self.request("POST", "/api/draft/timeline/note", {"id": node["id"], "note": "纯文本"})
-        self.assertEqual((code, json.loads(body)), (200, {**node, "note": "纯文本"}))
+        self.assertEqual((code, json.loads(body)), (200, {**node, "note": "纯文本", "note_revision": 2}))
         self.stop_server()
         self.start_server()
-        self.assertEqual(self.timeline()["items"], [{**node, "note": "纯文本"}])
+        self.assertEqual(self.timeline()["items"], [{**node, "note": "纯文本", "note_revision": 2}])
         for _ in range(2):
             code, body, _ = self.request("POST", "/api/draft/timeline/delete", {"id": node["id"]})
             self.assertEqual((code, json.loads(body)), (200, {"deleted": True}))
@@ -476,7 +479,7 @@ class DraftApiTests(unittest.TestCase):
                 other = pool.submit(self.request, "POST", attach, png(pixel=b"\0\xff\0"), png_type)
                 status, body, _ = self.request("POST", "/api/draft/timeline/note",
                                                {"id": node["id"], "note": "同步修改"})
-                self.assertEqual((status, json.loads(body)), (200, {**node, "note": "同步修改"}))
+                self.assertEqual((status, json.loads(body)), (200, {**node, "note": "同步修改", "note_revision": 2}))
             finally:
                 release.set()
             status, body, _ = first.result(timeout=5)
@@ -486,6 +489,45 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(attached["note"], "同步修改")
         self.assertEqual(self.request("GET", attached["url"])[:2], (200, png()))
         self.assertEqual(self.timeline()["items"], [attached])
+
+    def test_web_editor_keeps_base_and_all_marks_across_saves_and_restart(self):
+        image = self.drafts.add_screenshot(png())
+        image_id = image["id"]
+        editor = f"/api/draft/timeline/editor?id={image_id}&v="
+        save = f"/api/draft/timeline/image?id={image_id}&v="
+        base = Path(image["windows_path"] or image["path"])
+        self.assertEqual(json.loads(self.request("GET", editor + "0")[1]), {"marks": None, "mime": "image/png"})
+        points = [{"x": 0, "y": 0}, {"x": 1, "y": 1}]
+        marks = [{"tool": tool, "points": points, "weight": 1, "color": "#123456"}
+                 for tool in ("brush", "rectangle", "ellipse", "line", "arrow")]
+        marks.append({"tool": "text", "points": points, "color": "#123456", "text": "两行\n备注",
+                      "lines": ["两行", "备注"]})
+        red, green = png(pixel=b"\xff\0\0"), png(pixel=b"\0\xff\0")
+
+        def save_marks(version, png_bytes):
+            status, body, _ = self.request("POST", save + version, {
+                "png": base64.b64encode(png_bytes).decode(), "marks": marks,
+            })
+            self.assertEqual(status, 200, body)
+            saved = json.loads(body)
+            return saved, saved["url"].split("?v=")[1]
+
+        first, first_version = save_marks("0", red)
+        self.assertEqual(self.request("GET", first["url"])[:2], (200, red))
+        self.assertEqual(self.request("GET", image["url"] + "?editor=" + first_version)[:2], (200, png()))
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(json.loads(self.request("GET", editor + first_version)[1])["marks"], marks)
+        self.assertEqual(self.request("GET", editor + "0")[0], 409)
+        marks[-1]["text"] = "再次编辑"
+        marks[-1]["lines"] = ["再次编辑"]
+        second, second_version = save_marks(first_version, green)
+        self.assertEqual(self.request("GET", second["url"])[:2], (200, green))
+        self.assertEqual(self.request("GET", image["url"] + "?editor=" + second_version)[:2], (200, png()))
+        self.assertEqual(set(self.drafts.images.iterdir()), {base, Path(second["windows_path"] or second["path"])})
+        self.assertEqual(json.loads(self.request("GET", editor + second_version)[1])["marks"], marks)
+        self.assertEqual(self.request("POST", "/api/draft/timeline/delete", {"id": image_id})[0], 200)
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
 
     def test_replace_preserves_node_and_external_original_for_every_format(self):
         replacement = png(pixel=b"\0\xff\0")
@@ -659,6 +701,7 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         current = json.loads(body)
         self.assertEqual(current["note"], "同步新备注")
+        self.assertTrue(current["unread"])
         self.assertEqual(self.timeline()["items"], [current])
         self.assertEqual(snapshotted, [(png(), "此前备注")])
         self.assertEqual(self.request("GET", image["url"])[:2], (200, replacement))
@@ -880,19 +923,29 @@ class DraftApiTests(unittest.TestCase):
         copy_path = "/api/draft/timeline/copy"
         export_path = "/api/draft/timeline/export"
         self.assertEqual(self.request("POST", copy_path, selection)[0], 503)
+        self.assertEqual(self.timeline("?unread=true")["items"], [screenshot])
         native = Mock()
         native.status.return_value = {"available": True, "hotkey": "Ctrl+Alt+Shift+S"}
         self.server.native_drafts = native
         status, body, _ = self.request("POST", copy_path, selection)
-        self.assertEqual((status, json.loads(body)), (200, {"copied": True}))
+        self.assertEqual((status, json.loads(body)), (200, {
+            "copied": True, "note_revisions": {upload["id"]: 0, screenshot["id"]: 1},
+        }))
+        self.assertEqual(self.timeline("?unread=true")["items"], [])
+        self.assertEqual(self.timeline("?unread=false&has_note=true")["items"], [{**screenshot, "unread": False}])
+        same_note = self.drafts.update_note(screenshot["id"], note)
+        self.assertFalse(same_note["unread"])
         native.copy.assert_called_once_with([{"image": upload}, {"image": screenshot}, {"text": note}])
         native.copy.side_effect = RuntimeError("剪贴板正忙")
+        updated = self.drafts.update_note(screenshot["id"], note + "\n新备注")
+        self.assertTrue(updated["unread"])
         status, body, _ = self.request("POST", copy_path, selection)
         self.assertEqual((status, json.loads(body)), (503, {"error": "剪贴板正忙"}))
         status, body, headers = self.request("POST", export_path, selection)
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Type"], "text/html; charset=utf-8")
         self.assertEqual(headers["Content-Disposition"], 'attachment; filename="focus-time-screenshots.html"')
+        self.assertEqual(self.timeline("?unread=true")["items"], [updated])
         gif = b"data:image/gif;base64," + base64.b64encode(GIF)
         image = b"data:image/png;base64," + base64.b64encode(png())
         escaped_note = "说明 &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp;\n第二行".encode()
