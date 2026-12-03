@@ -61,6 +61,26 @@ class ScreenshotClipboardTests(unittest.TestCase):
                 send.assert_called_once_with({"Kind": "finish_capture", "Blocks": blocks})
 
 
+    def test_annotated_capture_copies_rendered_image_and_passes_editor_data(self):
+        rendered = png()
+        base_png = png(pixel=b"\0\xff\0")
+        marks = [{"tool": "line", "color": "#123456", "weight": 2,
+                  "points": [{"x": -5, "y": 0}, {"x": 1, "y": 1}]}]
+        windows_path = r"C:\preview\rendered.png"
+        path = "/mnt/c/preview/rendered.png"
+        save = Mock(return_value={"note": "", "path": path, "windows_path": windows_path})
+        bridge = WindowsDrafts(save)
+        with patch.object(bridge, "_send") as send:
+            bridge._finish_screenshot({
+                "png": base64.b64encode(rendered).decode(), "base_png": base64.b64encode(base_png).decode(),
+                "marks": marks, "note": "",
+            })
+        save.assert_called_once_with(rendered, note="", base_png=base_png, marks=marks)
+        send.assert_called_once_with({
+            "Kind": "finish_capture", "Blocks": [{"Image": {"WindowsPath": windows_path, "Path": path}}],
+        })
+
+
 class DraftApiTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -489,6 +509,50 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(attached["note"], "同步修改")
         self.assertEqual(self.request("GET", attached["url"])[:2], (200, png()))
         self.assertEqual(self.timeline()["items"], [attached])
+
+    def test_native_annotation_capture_publishes_one_record_and_reuses_its_base(self):
+        original = png(pixel=b"\0\0\xff")
+        rendered = png(pixel=b"\xff\0\0")
+        mark = {"tool": "rectangle", "color": "#eb4e45", "weight": 2,
+                "points": [{"x": -5, "y": 0}, {"x": 1, "y": 1}]}
+        with self.assertRaisesRegex(ValueError, "底图"):
+            self.drafts.add_screenshot(rendered, base_png=png(width=2), marks=[mark])
+
+        def fail_base(file, content):
+            if content == original:
+                raise OSError("cannot write base image")
+            _install_image(file, content)
+
+        with patch("focus.drafts._install_image", side_effect=fail_base):
+            with self.assertRaisesRegex(OSError, "cannot write base image"):
+                self.drafts.add_screenshot(rendered, base_png=original, marks=[mark])
+        self.assertEqual(self.timeline()["items"], [])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+
+        image = self.drafts.add_screenshot(rendered, base_png=original, marks=[mark], note="随图备注")
+        self.assertEqual(self.timeline()["items"], [image])
+        self.assertTrue(image["unread"])
+        version = image["url"].split("?v=")[1]
+        source = f'/api/draft/images/{image["id"]}?editor='
+        editor = f'/api/draft/timeline/editor?id={image["id"]}&v='
+        self.assertEqual(self.request("GET", image["url"])[:2], (200, rendered))
+        self.assertEqual(self.request("GET", source + version)[:2], (200, original))
+        self.assertEqual(json.loads(self.request("GET", editor + version)[1])["marks"], [mark])
+
+        updated_mark = {**mark, "color": "#299a6a"}
+        fresh = png(pixel=b"\0\xff\0")
+        code, body, _ = self.request("POST", f'/api/draft/timeline/image?id={image["id"]}&v={version}',
+                                     {"png": base64.b64encode(fresh).decode(), "marks": [updated_mark]})
+        self.assertEqual(code, 200, body)
+        edited = json.loads(body)
+        revised_version = edited["url"].split("?v=")[1]
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(self.timeline()["items"], [edited])
+        self.assertEqual(self.request("GET", source + revised_version)[:2], (200, original))
+        self.assertEqual(self.request("GET", edited["url"])[:2], (200, fresh))
+        self.assertEqual(json.loads(self.request("GET", editor + revised_version)[1])["marks"], [updated_mark])
+        self.assertEqual(len(list(self.drafts.images.iterdir())), 2)
 
     def test_web_editor_keeps_base_and_all_marks_across_saves_and_restart(self):
         image = self.drafts.add_screenshot(png())

@@ -197,7 +197,14 @@ class WindowsDrafts:
     def _finish_screenshot(self, event):
         try:
             png = base64.b64decode(event["png"], validate=True)
-            image = self.add_screenshot(png, note=event.get("note", ""))
+            source = event.get("base_png")
+            marks = event.get("marks")
+            note = event.get("note", "")
+            if source is not None or marks:
+                base_png = base64.b64decode(source, validate=True) if source is not None else None
+                image = self.add_screenshot(png, note=note, base_png=base_png, marks=marks)
+            else:
+                image = self.add_screenshot(png, note=note)
         except Exception as exc:
             logging.exception("截图保存失败")
             reason = str(exc) if isinstance(exc, ValueError) else "请查看本机服务日志"
