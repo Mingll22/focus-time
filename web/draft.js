@@ -83,7 +83,10 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     list.innerHTML = matches.map(tag => {
       const label = escapeHTML(tag.name);
       return item
-        ? `<label class="screenshot-tag-row"><input type="checkbox" value="${tag.id}" ${selected.has(tag.id) ? 'checked' : ''}><span>${label}</span></label>`
+        ? `<label class="screenshot-tag-row screenshot-tag-option">
+          <input class="sr-only" type="checkbox" value="${tag.id}" ${selected.has(tag.id) ? 'checked' : ''}>
+          <span class="screenshot-tag-mark" aria-hidden="true">${icon('check')}</span><span>${label}</span>
+        </label>`
         : `<div class="screenshot-tag-row"><span>${label}</span>
           <button class="icon-button" type="button" data-rename="${tag.id}" aria-label="重命名 ${label}">${icon('pencil')}</button>
           <button class="icon-button" type="button" data-remove="${tag.id}" aria-label="删除 ${label}">${icon('trash')}</button></div>`;
@@ -118,7 +121,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     loaded = false;
     get('tag-title').textContent = item ? '设置记录标签' : '标签管理';
     get('tag-form').hidden = Boolean(item);
-    get('tag-footer').hidden = !item;
+    apply.hidden = !item;
     editTag();
     message();
     search.value = '';
