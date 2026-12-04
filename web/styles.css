@@ -231,7 +231,7 @@
   border-block-start:1px solid var(--line);margin-block-start:22px;padding-block-start:18px
 }
 .settings-group-heading {margin-block-end:8px}
-.settings-group-heading h2 {inline-size:fit-content;font-size:17px;font-weight:650;cursor:help}
+.settings-group-heading h2 {inline-size:fit-content;font-size:17px;font-weight:650}
 .settings-group-heading h2:focus-visible {outline-offset:2px}
 .setting-row {
   display:grid;grid-template-columns:minmax(0,1fr) min(52%,304px);
