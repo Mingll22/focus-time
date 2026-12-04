@@ -406,7 +406,7 @@
 .screenshot-tag-row button[data-remove] {color:var(--red)}
 .screenshot-tag-list .tag-empty {margin:10px 0}
 .screenshot-tag-dialog .save-feedback {margin:0}
-.screenshot-tag-chips {display:flex;gap:6px;margin-bottom:10px;overflow:auto;scrollbar-width:thin}
+.screenshot-tag-chips {display:flex;flex:none;gap:6px;margin-bottom:10px;overflow:auto;scrollbar-width:thin}
 .screenshot-tag-chips span {flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   background:var(--blue-soft);color:var(--blue);border-radius:6px;padding:2px 8px;font-size:12px}
 .screenshot-note-filters {margin-block-start:4px;padding-block-start:4px;border-block-start:1px solid var(--line)}
