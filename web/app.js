@@ -474,9 +474,8 @@ function screenshotLayout(){return `
     </section>
   </div>
   <input type="file" id="screenshot-files" accept="image/png,image/jpeg,image/gif,image/bmp,.bmp" hidden>
-  <dialog class="screenshot-tag-dialog" id="screenshot-tag-dialog" aria-labelledby="screenshot-tag-title">
+  <dialog class="screenshot-tag-dialog" id="screenshot-tag-dialog" aria-label="标签管理">
     <div class="screenshot-tag-head">
-      <h2 id="screenshot-tag-title">标签管理</h2>
       <label class="search-field screenshot-tag-search">${icon('search')}
         <input id="screenshot-tag-search" type="search" aria-label="搜索标签" placeholder="搜索标签" maxlength="64">
       </label>
@@ -490,6 +489,7 @@ function screenshotLayout(){return `
         <input type="checkbox" id="screenshot-tag-new-selected" class="sr-only" aria-label="保存并关联新标签" disabled>
         <label class="screenshot-tag-mark" for="screenshot-tag-new-selected" aria-hidden="true">${icon('check')}</label>
         <input type="text" id="screenshot-tag-new-name" aria-label="新标签名称" placeholder="输入新标签名称" maxlength="64">
+        ${icon('plus')}
       </div>
       <div id="screenshot-tag-existing"></div>
     </div>
