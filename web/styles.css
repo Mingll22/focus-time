@@ -399,7 +399,8 @@
 .screenshot-filter-options :is(#screenshot-tag-filter-clear,#screenshot-tag-filter-toggle) {
   min-width:30px;width:30px;min-height:30px;padding:0;display:grid;place-items:center;background:transparent;color:var(--blue)
 }
-.screenshot-filter-options #screenshot-tag-filter-toggle .icon {visibility:visible;rotate:90deg;transition:rotate .16s ease}
+.screenshot-filter-options :is(#screenshot-tag-filter-clear,#screenshot-tag-filter-toggle) .icon {visibility:visible}
+.screenshot-filter-options #screenshot-tag-filter-toggle .icon {rotate:90deg;transition:rotate .16s ease}
 .screenshot-filter-options #screenshot-tag-filter-toggle[aria-expanded=true] .icon {rotate:-90deg}
 .screenshot-tag-filter-options {
   flex:0 0 100%;max-height:min(176px,25dvh);overflow:auto;overscroll-behavior:contain;

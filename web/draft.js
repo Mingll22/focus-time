@@ -1309,7 +1309,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   });
   get('history').addEventListener('keydown', event => {
     const menu = event.target.closest('.screenshot-list-menu[open]');
-    if (event.key !== 'Escape' || !menu || event.defaultPrevented) return;
+    if (event.key !== 'Escape' || !menu) return;
     event.preventDefault();
     menu.open = false;
     menu.querySelector('summary').focus({preventScroll:true});
@@ -1416,6 +1416,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape' && !tagOptions.hidden) {
       event.preventDefault();
+      event.stopPropagation();
       showTagOptions(false);
       return;
     }
