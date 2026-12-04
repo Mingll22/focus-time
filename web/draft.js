@@ -708,8 +708,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function paintList() {
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
-    const currentId = !selecting && (!mobile.matches || sheetOpen) ? active : null;
-    const creating = currentId === newNode;
+    const currentId = !mobile.matches || sheetOpen || selecting ? active : null;
+    const creating = !selecting && currentId === newNode;
     const today = screenshotDay.format(Date.now());
     let date;
     let markup = `<ul class="screenshot-new"><li class="screenshot-row is-new${creating?' active':''}">
@@ -832,7 +832,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     loadOlderAtEnd();
   }
 
-  function openRecord(id, showSheet = mobile.matches) {
+  function openRecord(id) {
+    const showSheet = mobile.matches;
     if (active !== id) {
       void saveNote(active);
       excludedActive = undefined;
@@ -1168,22 +1169,17 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const row = event.target.closest('[data-node]');
     if (!row || row.disabled) return;
     const id = row.dataset.node;
-    if (selecting) {
-      if (id === newNode) return;
-      if (picked.has(id)) picked.delete(id);
-      else if (picked.size >= 256) {
-        notify('单次最多勾选 256 条记录', true);
-        return;
-      } else picked.add(id);
-      const latest = [...picked].at(-1);
-      if (latest && latest !== active) openRecord(latest, false);
-      else {
-        paintList();
-        paintActions();
-      }
+    if (!selecting || id !== active) {
+      openRecord(id);
       return;
     }
-    openRecord(id);
+    if (picked.has(id)) picked.delete(id);
+    else if (picked.size >= 256) {
+      notify('单次最多勾选 256 条记录', true);
+      return;
+    } else picked.add(id);
+    paintList();
+    paintActions();
   });
 
   function editNote(composing) {
