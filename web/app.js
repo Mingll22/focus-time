@@ -361,8 +361,8 @@ function mountMcpSettings(panel){
 
 function screenshotLayout(){return `
   ${pageHeading('截图时间轴',`<div class="screenshot-actions">
-    ${button('screenshot-tags','标签','tag','outline','id="screenshot-tag-manage" aria-haspopup="dialog"')}
     <kbd id="screenshot-shortcut" hidden></kbd>
+    ${button('screenshot-tags','标签','tag','outline','id="screenshot-tag-manage" aria-haspopup="dialog"')}
     <span id="screenshot-native-status" class="subtle" hidden></span>
   </div>`)}
   <div class="panel screenshot-workspace workspace-fill">
