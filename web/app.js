@@ -166,7 +166,7 @@ function settingControl(key,title,min,max,step){
         <span class="unit">分钟</span>
       </div>
       <input class="range-input" type="range" min="${min}" max="${max}" step="1" value="${value}" data-sync="${key}" aria-label="${title}滑块">
-      <div class="range-labels"><span>${min}</span><span>${max}${key==='daily_goal_minutes'?'（24 小时）':''}</span></div>
+      <div class="range-labels"><span>${min}</span><span>${max}</span></div>
     </div>
   `);
 }
@@ -269,7 +269,7 @@ function settingsLayout(){
             </div>
             ${button('export','导出 CSV','download','soft')}
           </div>
-        `)}
+        `,{className:'export-row'})}
         `)}
       </section>
       <section data-settings-panel="display" hidden>

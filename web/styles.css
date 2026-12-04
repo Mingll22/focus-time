@@ -241,13 +241,23 @@
 .setting-row > :nth-child(2) {min-inline-size:0}
 .setting-row > .segmented {inline-size:100%}
 .setting-row > .segmented button {flex:1;min-inline-size:0;padding-inline:6px}
-.export-controls {display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px}
-.export-dates {flex:1 1 244px;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:6px}
+.setting-row.export-row {grid-template-columns:max-content minmax(0,1fr)}
+.export-controls {
+  display:flex;align-items:center;gap:8px;inline-size:min(100%,420px);justify-self:end
+}
+.export-controls .button {flex:none;gap:5px;padding-inline:10px;white-space:nowrap}
+.export-dates {flex:1;min-inline-size:0;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:6px}
 .export-dates>span {font-size:11px;color:var(--muted);text-align:center}
 .export-dates .date-button {min-height:40px;padding-inline:6px;gap:4px}
 @container settings-body (max-width:480px) {
-  .setting-row {grid-template-columns:minmax(0,1fr);gap:6px}
+  .setting-row,.setting-row.export-row {grid-template-columns:minmax(0,1fr);gap:6px}
   .setting-row.mcp-switch-row {grid-template-columns:minmax(0,1fr) auto;gap:12px}
+  .export-controls {inline-size:100%}
+}
+@container settings-body (max-width:290px) {
+  .export-controls,.export-dates {gap:5px}
+  .export-controls .button {padding-inline:7px}
+  .export-dates .date-button .icon {display:none}
 }
 @media(max-width:760px) {
   .settings-layout {grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
