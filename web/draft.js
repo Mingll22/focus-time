@@ -170,11 +170,11 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   const existing = get('tag-existing');
   const newRow = get('tag-new-row');
   const newName = get('tag-new-name');
+  const newSelected = get('tag-new-selected');
   const search = get('tag-search');
   const name = get('tag-name');
   const submit = get('tag-submit');
   const form = get('tag-form');
-  const create = get('tag-create');
   const cancelEdit = get('tag-cancel-edit');
   const apply = get('tag-save');
   const feedback = get('tag-feedback');
@@ -211,7 +211,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
 
   function setBusy(value) {
     busy = value;
-    for (const control of [apply, submit, name, create, get('tag-close')]) control.disabled = value;
+    for (const control of [apply, submit, name, get('tag-close')]) control.disabled = value;
     list.inert = value;
   }
 
@@ -232,8 +232,9 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     title.textContent = item ? '记录标签' : '标签管理';
     title.classList.toggle('sr-only', Boolean(item));
     form.hidden = Boolean(item);
-    closeNewRow();
-    create.hidden = !item;
+    newRow.hidden = !item;
+    newName.value = '';
+    selectNewTag();
     apply.hidden = !item;
     editTag();
     message();
@@ -276,20 +277,15 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     }
   }
 
-  function closeNewRow() {
-    newRow.hidden = true;
-    newName.value = '';
-    create.setAttribute('aria-expanded', 'false');
+  function selectNewTag() {
+    newSelected.checked = Boolean(newName.value.trim());
+    newSelected.disabled = !newSelected.checked;
   }
 
-  create.addEventListener('click', () => {
-    newRow.hidden = false;
-    create.setAttribute('aria-expanded', 'true');
-    newName.focus();
-  });
-  get('tag-new-cancel').addEventListener('click', () => {
-    closeNewRow();
-    create.focus();
+  newName.addEventListener('input', selectNewTag);
+  newName.addEventListener('compositionend', selectNewTag);
+  newRow.addEventListener('dblclick', event => {
+    if (!event.target.closest('.screenshot-tag-mark')) newName.focus();
   });
   newName.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) apply.click();
@@ -302,7 +298,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     if (loaded) paintList();
   });
   cancelEdit.addEventListener('click', () => { editTag(); name.focus(); });
-  list.addEventListener('change', event => {
+  existing.addEventListener('change', event => {
     if (event.target.matches('input[type=checkbox]')) {
       const {value, checked} = event.target;
       if (checked) selected.add(value);
@@ -345,7 +341,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     setBusy(true);
     message();
     try {
-      await save(item, [...selected], newRow.hidden ? undefined : newName.value.trim() || undefined);
+      await save(item, [...selected], newSelected.checked ? newName.value.trim() : undefined);
       dialog.close();
     } catch (error) {
       message(error.message, true);
