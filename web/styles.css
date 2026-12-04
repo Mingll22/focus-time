@@ -602,29 +602,29 @@
 .screenshot-detail-media {flex:none}
 .screenshot-detail-media:has(+ .screenshot-detail-divider:not([hidden])) {
   block-size:var(--split-size,var(--image-height));min-block-size:var(--split-min-image);
-  max-block-size:calc(100% - var(--split-min-note) - var(--split-handle));
-  border:1px solid var(--line);border-block-end:0;border-radius:11px 11px 0 0;overflow:hidden
+  max-block-size:calc(100% - var(--split-min-note));
+  border:1px solid var(--line);border-radius:11px 11px 0 0;overflow:hidden
 }
 .screenshot-detail-panes:not(.has-custom-split) > .screenshot-detail-media:has(+ .screenshot-detail-divider:not([hidden])) {
-  max-block-size:min(61%,calc(100% - var(--split-min-note) - var(--split-handle)))
+  max-block-size:min(61%,calc(100% - var(--split-min-note)))
 }
 .screenshot-detail-media > .screenshot-attachment:has(> .screenshot-preview:not([hidden])),
 .screenshot-detail-media .screenshot-preview {block-size:100%}
 .screenshot-detail-media .screenshot-preview {border:0;border-radius:0}
 .screenshot-detail-divider {
-  flex:none;min-block-size:var(--split-handle);display:grid;place-items:center;
-  border:1px solid var(--line);background:var(--panel);cursor:row-resize;touch-action:none;user-select:none
+  flex:none;align-self:center;position:relative;z-index:1;inline-size:68px;block-size:var(--split-handle);
+  margin-block:calc(-.5 * var(--split-handle));display:grid;place-items:center;
+  cursor:row-resize;touch-action:none;user-select:none
 }
 .screenshot-detail-divider::before {
   content:"";width:44px;height:16px;border-radius:8px;background:
-    linear-gradient(currentColor,currentColor) center 5px / 20px 2px no-repeat,
-    linear-gradient(currentColor,currentColor) center 9px / 20px 2px no-repeat,var(--muted-bg);
-  color:var(--muted)
+    linear-gradient(currentColor,currentColor) center 5px / 18px 1px no-repeat,
+    linear-gradient(currentColor,currentColor) center 9px / 18px 1px no-repeat,var(--panel);
+  border:1px solid var(--line);color:var(--muted)
 }
-.screenshot-detail-divider:is(:hover,:focus-visible,.is-dragging) {background:var(--blue-soft)}
 .screenshot-detail-divider:focus-visible {outline:none}
 .screenshot-detail-divider:focus-visible::before {outline:2px solid var(--blue);outline-offset:1px}
-.screenshot-detail-divider:is(:hover,:focus-visible,.is-dragging)::before {color:var(--blue)}
+.screenshot-detail-divider:is(:hover,:focus-visible,.is-dragging)::before {background-color:var(--blue-soft);color:var(--blue)}
 .screenshot-detail-divider:not([hidden]) + .screenshot-note-field :is(#screenshot-note,#screenshot-note-reader) {
   border-top:0;border-start-start-radius:0;border-start-end-radius:0
 }

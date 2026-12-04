@@ -181,7 +181,7 @@ function mountScreenshotDivider(get) {
     const styles = getComputedStyle(panes);
     const minimum = parseFloat(styles.getPropertyValue('--split-min-image'));
     const remaining = parseFloat(styles.getPropertyValue('--split-min-note'));
-    const maximum = Math.max(minimum, panes.clientHeight - divider.offsetHeight - remaining);
+    const maximum = Math.max(minimum, panes.clientHeight - remaining);
     return {minimum, maximum};
   }
 
