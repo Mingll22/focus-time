@@ -411,7 +411,15 @@
 .screenshot-tag-row button[data-remove] {color:var(--red)}
 .screenshot-tag-list .tag-empty {margin:10px 0}
 .screenshot-tag-dialog .save-feedback {margin:0}
-.screenshot-tag-chips {display:flex;flex:0 1 auto;min-width:0;gap:6px;overflow:auto;scrollbar-width:thin}
+.screenshot-tag-controls {display:flex;flex:none;align-items:center;gap:6px;min-width:0;margin-bottom:6px}
+.screenshot-tag-chips {display:flex;min-width:0;gap:6px;overflow:auto;scrollbar-width:thin}
+.screenshot-tag-add {
+  display:inline-flex;flex:none;align-items:center;justify-content:center;gap:4px;min-width:30px;min-height:30px;
+  padding:3px 6px;color:var(--blue);background:transparent;border-radius:7px;font-size:12px;white-space:nowrap
+}
+.screenshot-tag-add .icon {width:16px;height:16px}
+.screenshot-tag-add:hover:not(:disabled) {background:var(--blue-soft)}
+.screenshot-tag-add:disabled {opacity:.45}
 .screenshot-tag-chips span {flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   background:var(--blue-soft);color:var(--blue);border-radius:6px;padding:2px 8px;font-size:12px}
 .screenshot-note-filters {margin-block-start:4px;padding-block-start:4px;border-block-start:1px solid var(--line)}
@@ -582,6 +590,7 @@
 :is(.screenshot-preview,.screenshot-attachment):not([hidden]) ~ .screenshot-note-field {margin-top:16px}
 .screenshot-note-field {display:flex;flex-direction:column;min-height:0;max-height:100%}
 .screenshot-detail-tools {flex:none;display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.screenshot-detail-tools .screenshot-tag-controls {flex:0 1 auto;margin-bottom:0}
 .screenshot-note-toolbar {flex:none;display:flex;align-items:center;gap:5px;min-height:32px;margin-inline-start:auto}
 .screenshot-note-toolbar .segmented button {min-height:28px;padding:3px 10px}
 #screenshot-note-outline-toggle {width:32px;height:32px;anchor-name:--note-outline-toggle}

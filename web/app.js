@@ -430,7 +430,6 @@ function screenshotLayout(){return `
             <h2><time id="screenshot-detail-time"></time><span id="screenshot-detail-new" hidden>新建记录</span></h2>
           </div>
           <div class="screenshot-actions">
-            ${screenshotButton('assign-tags','设置记录标签','tag','aria-haspopup="dialog" hidden')}
             ${screenshotButton('attach','添加图片','image','hidden')}
             ${screenshotButton('copy','复制图文','copy','disabled')}
             ${screenshotButton('delete','删除记录','trash')}
@@ -442,7 +441,13 @@ function screenshotLayout(){return `
         </div>
         <div class="screenshot-scroll screenshot-detail-scroll">
           <div class="screenshot-detail-tools">
-            <div class="screenshot-tag-chips" id="screenshot-tag-chips" aria-label="记录标签" hidden></div>
+            <div class="screenshot-tag-controls" id="screenshot-tag-controls" hidden>
+              <div class="screenshot-tag-chips" id="screenshot-tag-chips" aria-label="记录标签" hidden></div>
+              <button type="button" class="screenshot-tag-add" id="screenshot-assign-tags"
+                aria-label="添加或移除记录标签" aria-haspopup="dialog" ${tip('设置记录标签')}>
+                ${icon('plus')}<span id="screenshot-tag-add-label">添加标签</span>
+              </button>
+            </div>
             <div class="screenshot-note-toolbar">
               ${screenshotButton('note-outline-toggle','备注大纲','outline','popovertarget="screenshot-note-outline" aria-controls="screenshot-note-outline" aria-expanded="false" hidden')}
               <div class="segmented" role="group" aria-label="备注视图">

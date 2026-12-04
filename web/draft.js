@@ -547,7 +547,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const edit = edits.get(active);
     const writing = saving !== null || deleting !== null || Boolean(edit?.attachmentWriting);
     const attachment = edit?.attachment;
-    get('assign-tags').hidden = get('copy').hidden = get('delete').hidden = !item;
+    get('tag-controls').hidden = get('copy').hidden = get('delete').hidden = !item;
+    get('tag-add-label').hidden = Boolean(item?.tags?.length);
     get('assign-tags').disabled = writing || selecting;
     get('copy').disabled = !item || !(item.url || item.note.trim()) || !native.available || selectionBusy || writing;
     get('delete').disabled = !item || writing || selectionBusy || importBusy;
