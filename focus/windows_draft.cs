@@ -29,6 +29,7 @@ namespace FocusTimeDraft
         private int activeHotkeyId;
         private string activeHotkey;
         private bool capturePending;
+        private int captureNumber;
         private SelectionOverlay overlay;
         private Screen confirmationScreen;
         private ClipboardConfirmation clipboardConfirmation;
@@ -207,6 +208,8 @@ namespace FocusTimeDraft
                 }
                 Send(new { type = "hotkey_result", request_id = command.RequestId, hotkey = activeHotkey, error = error });
             }
+            else if (command.Kind == "capture_tags" && overlay != null && command.RequestId == captureNumber)
+                overlay.SetTags(command.Tags, command.Error);
             else if (command.Kind == "key_indicator" || command.Kind == "preview_key_indicator")
             {
                 string error = null;
@@ -273,10 +276,12 @@ namespace FocusTimeDraft
                 if (clipboardConfirmation != null)
                     clipboardConfirmation.Close();
                 Rectangle desktop = SystemInformation.VirtualScreen;
+                List<Rectangle> windows = DesktopImage.CaptureWindowBounds();
                 using (Bitmap snapshot = DesktopImage.Capture(desktop))
-                using (var selection = new SelectionOverlay(desktop, snapshot))
+                using (var selection = new SelectionOverlay(desktop, snapshot, windows))
                 {
                     overlay = selection;
+                    Send(new { type = "capture_tags", request_id = ++captureNumber });
                     try
                     {
                         if (selection.ShowDialog() != DialogResult.OK)
@@ -327,6 +332,7 @@ namespace FocusTimeDraft
                     type = "screenshot",
                     png = Convert.ToBase64String(DesktopImage.PngBytes(image)),
                     note = selection.Note,
+                    tag_id = selection.TagId,
                     base_png = basePng,
                     marks = marks,
                 });
@@ -406,8 +412,16 @@ namespace FocusTimeDraft
         public uint Modifiers { get; set; }
         public uint VirtualKey { get; set; }
         public DraftBlock[] Blocks { get; set; }
+        public CaptureTag[] Tags { get; set; }
         public KeyIndicatorSettings Indicator { get; set; }
         public string Error { get; set; }
+    }
+
+    internal sealed class CaptureTag
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public override string ToString() { return Name; }
     }
 
     internal sealed class DraftBlock
@@ -424,6 +438,64 @@ namespace FocusTimeDraft
 
     internal static class DesktopImage
     {
+        public static List<Rectangle> CaptureWindowBounds()
+        {
+            var windows = new List<Rectangle>();
+            IntPtr shellWindow = GetShellWindow();
+            // EnumWindows visits the top-level windows in stacking order before the overlay appears.
+            EnumWindows((window, unused) =>
+            {
+                if (!IsWindowVisible(window) || IsIconic(window) || window == shellWindow)
+                    return true;
+                var className = new StringBuilder(64);
+                GetClassName(window, className, className.Capacity);
+                switch (className.ToString())
+                {
+                    case "Progman":
+                    case "WorkerW":
+                    case "Shell_TrayWnd":
+                    case "Shell_SecondaryTrayWnd":
+                        return true;
+                }
+                int cloaked;
+                const int FrameBounds = 9, Cloaked = 14;
+                if (DwmGetWindowAttribute(window, Cloaked, out cloaked, sizeof(int)) == 0 && cloaked != 0)
+                    return true;
+                WindowRectangle rect;
+                if (DwmGetWindowAttribute(window, FrameBounds, out rect, Marshal.SizeOf(typeof(WindowRectangle))) != 0
+                    && !GetWindowRect(window, out rect))
+                    return true;
+                if (rect.Right > rect.Left && rect.Bottom > rect.Top)
+                    windows.Add(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
+                return true;
+            }, IntPtr.Zero);
+            return windows;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowRectangle
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        private delegate bool WindowCallback(IntPtr window, IntPtr parameter);
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(WindowCallback callback, IntPtr parameter);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr window, StringBuilder name, int length);
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out WindowRectangle rectangle);
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out WindowRectangle value, int size);
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+
         public static Bitmap Capture(Rectangle desktop)
         {
             var snapshot = new Bitmap(desktop.Width, desktop.Height, PixelFormat.Format24bppRgb);

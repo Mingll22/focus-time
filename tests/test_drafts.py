@@ -179,7 +179,7 @@ class DraftApiTests(unittest.TestCase):
         second = self.import_path(original.as_uri())
         self.assertEqual(second["name"], original.name)
         self.assertEqual(set(second), {"id", "sequence", "name", "url", "path", "windows_path", "created_at", "note",
-                                       "note_revision", "unread"})
+                                       "note_revision", "unread", "tags"})
         self.assertEqual(self.import_path(second["path"]), second)
         second["note"] = "图后 <备注>"
         second.update(note_revision=1, unread=True)
@@ -468,7 +468,7 @@ class DraftApiTests(unittest.TestCase):
         with closing(sqlite3.connect(self.drafts.database)) as db, db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM images").fetchone(), (0,))
             db.execute("INSERT INTO images VALUES (?, ?, 'image/png', 0)", (node["id"], "attach.png"))
-            db.execute("INSERT INTO image_versions VALUES (?, '0', 0)", (node["id"],))
+            db.execute("INSERT INTO image_versions (node_id, version, active) VALUES (?, '0', 0)", (node["id"],))
         file.write_bytes(png())
         file.with_suffix(".part").write_bytes(b"interrupted")
         self.stop_server()
@@ -690,7 +690,7 @@ class DraftApiTests(unittest.TestCase):
         partial = file.with_suffix(".part")
         foreign = self.drafts.images / f'{image["id"]}-{"b" * 32}.png'
         with closing(sqlite3.connect(self.drafts.database)) as db, db:
-            db.execute("INSERT INTO image_versions VALUES (?, ?, 0)", (image["id"], staged))
+            db.execute("INSERT INTO image_versions (node_id, version, active) VALUES (?, ?, 0)", (image["id"], staged))
         file.write_bytes(png(pixel=b"\0\xff\0"))
         partial.write_bytes(b"pending PNG")
         foreign.write_bytes(b"untracked file")
@@ -829,7 +829,7 @@ class DraftApiTests(unittest.TestCase):
                            [(edited, "original.jpeg", "image/jpeg", 0), (pending, "old.png", "image/png", 1)])
             db.executemany("INSERT INTO timeline VALUES (?, ?, ?, ?)",
                            [(edited, 1700000000, "已编辑的记录", 0), (pending, 1700000001, "待删除", 1)])
-            db.execute("INSERT INTO image_versions VALUES (?, ?, 1)", (edited, version))
+            db.execute("INSERT INTO image_versions (node_id, version, active) VALUES (?, ?, 1)", (edited, version))
             db.execute("INSERT INTO blocks VALUES (0, NULL, ?)", (edited,))
         self.start_server()
         node, = self.timeline()["items"]

@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import sqlite3
@@ -8,11 +9,12 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from focus.drafts import Drafts
 from focus.server import Server
 from focus.tracker import Tracker
-from test_drafts import png
+from test_drafts import GIF, JPEG, png
 
 
 class McpHttpTests(unittest.TestCase):
@@ -104,9 +106,8 @@ class McpHttpTests(unittest.TestCase):
         token = enabled["token"]
         status, discovery, _ = self.rpc(token, "tools/list")
         self.assertEqual(status, 200)
-        tool, = discovery["result"]["tools"]
-        self.assertEqual(enabled["tools"][0], {**tool, "enabled": True})
-        self.assertEqual([item["enabled"] for item in enabled["tools"]], [True, False, False, False])
+        tool, *other_tools = discovery["result"]["tools"]
+        self.assertEqual(enabled["tools"], [{**entry, "enabled": True} for entry in (tool, *other_tools)])
         self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], enabled["tools"])
         self.assertEqual(tool["title"], "读取截图时间轴")
         self.assertIn("备注关键词", tool["description"])
@@ -118,13 +119,14 @@ class McpHttpTests(unittest.TestCase):
             self.assertEqual(self.request("POST", "/api/draft/mcp", invalid)[0], 400)
         status, body, _ = self.request("POST", "/api/draft/mcp", {"tool": name, "enabled": False})
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["tools"], [{**item, "enabled": False} for item in enabled["tools"]])
-        self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], [])
+        limited = [{**item, "enabled": item["name"] != name} for item in enabled["tools"]]
+        self.assertEqual(json.loads(body)["tools"], limited)
+        self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], other_tools)
         self.assertEqual(self.rpc(token, "tools/call", {"name": name, "arguments": {}})[1]["error"]["code"], -32602)
         self.stop_server()
         self.start_server()
-        self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], [{**item, "enabled": False} for item in enabled["tools"]])
-        self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], [])
+        self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], limited)
+        self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], other_tools)
         status, body, _ = self.request("POST", "/api/draft/mcp", {"enabled": False})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["tools"], [])
@@ -133,12 +135,12 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         restored = json.loads(body)
         self.assertNotEqual(restored["token"], token)
-        self.assertEqual(restored["tools"], [{**item, "enabled": False} for item in enabled["tools"]])
-        self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], [])
+        self.assertEqual(restored["tools"], limited)
+        self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], other_tools)
         status, body, _ = self.request("POST", "/api/draft/mcp", {"tool": name, "enabled": True})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["tools"], enabled["tools"])
-        self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], [tool])
+        self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], [tool, *other_tools])
         self.assertNotIn("error", self.rpc(restored["token"], "tools/call", {"name": name, "arguments": {}})[1])
 
     def test_negotiation_discovery_and_protocol_errors(self):
@@ -155,7 +157,7 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual((code, data), (202, b""))
         self.assertEqual(self.rpc(token, "ping", headers={"MCP-Protocol-Version": "bad"})[0], 400)
         code, body, _ = self.rpc(token, "tools/list")
-        tool, = body["result"]["tools"]
+        tool = body["result"]["tools"][0]
         self.assertEqual(tool["name"], "list_screenshot_timeline")
         self.assertEqual(tool["title"], "读取截图时间轴")
         self.assertIn("keyword", tool["inputSchema"]["properties"])
@@ -180,17 +182,21 @@ class McpHttpTests(unittest.TestCase):
 
         args = {"note": "有图", "created_at": "2024-03-01T12:00:00+08:00",
                 "image": {"mimeType": "image/png", "data": base64.b64encode(png()).decode()}}
+        toggle(create, False)
         self.assertEqual(tool(create, args)[1]["error"]["code"], -32602)
         self.assertEqual(tool(create, args, auth="wrong")[0], 401)
         self.assertEqual(self.drafts.timeline()["items"], [])
         for name in (create, update, delete):
             toggle(name, True)
         discovery = self.rpc(token, "tools/list")[1]["result"]["tools"]
-        self.assertEqual([entry["name"] for entry in discovery], ["list_screenshot_timeline", create, update, delete])
-        hints = {entry["name"]: entry["annotations"] for entry in discovery}
-        self.assertEqual((hints[create]["readOnlyHint"], hints[create]["destructiveHint"], hints[create]["idempotentHint"]), (False, False, False))
-        self.assertEqual((hints[update]["readOnlyHint"], hints[update]["destructiveHint"], hints[update]["idempotentHint"]), (False, True, True))
-        self.assertEqual((hints[delete]["readOnlyHint"], hints[delete]["destructiveHint"], hints[delete]["idempotentHint"]), (False, True, True))
+        aggregate = "update_screenshot_timeline_node"
+        self.assertEqual([entry["name"] for entry in discovery],
+                         ["list_screenshot_timeline", aggregate, "manage_screenshot_tags"])
+        self.assertTrue(discovery[1]["annotations"]["destructiveHint"])
+        toggle(aggregate, False)
+        for alias in (create, update, delete):
+            self.assertEqual(tool(alias, {})[1]["error"]["code"], -32602)
+        toggle(aggregate, True)
         created = tool(create, args)[1]["result"]["structuredContent"]
         sequence = created["sequence"]
         self.assertEqual(created["created_at"], "2024-03-01T12:00:00+08:00")
@@ -220,8 +226,9 @@ class McpHttpTests(unittest.TestCase):
         new_settings = json.loads(self.request("POST", "/api/draft/mcp", {"enabled": True})[1])
         self.assertNotEqual(token, new_settings["token"])
         token = new_settings["token"]
-        self.assertEqual([item["enabled"] for item in new_settings["tools"]], [True, True, False, True])
+        self.assertEqual([item["enabled"] for item in new_settings["tools"]], [True, True, True])
         self.assertEqual(len(self.rpc(token, "tools/list")[1]["result"]["tools"]), 3)
+        self.assertEqual(tool(update, {"sequence": sequence, "note": "旧工具仍已关闭"})[1]["error"]["code"], -32602)
         toggle(update, True)
         next_node = tool(create, {"note": "重启后"})[1]["result"]["structuredContent"]
         self.assertGreater(next_node["sequence"], later["sequence"])
@@ -333,6 +340,48 @@ class McpHttpTests(unittest.TestCase):
             with self.subTest(keyword=bad):
                 self.assertTrue(self.call(token, {"keyword": bad})["isError"])
 
+    def test_tags_compose_with_keyword_and_limit_across_web_mcp_and_capture(self):
+        token = self.enable()
+        def post(path, data, expected=200):
+            status, body, _ = self.request("POST", "/api/draft/" + path, data)
+            self.assertEqual(status, expected, body)
+            return json.loads(body)
+
+        research = post("tags", {"name": " Research 计划 "})
+        work = post("tags", {"name": "工作"})
+        post("tags", {"name": "research 计划"}, 400)
+        first = self.drafts.create_note("关注比赛", created_at=1709280000)
+        second = self.drafts.create_note("关注赛前", created_at=1709280060)
+        self.drafts.create_note("关注其他", created_at=1709280120)
+        post("timeline/tags", {"id": first["id"], "tag_ids": [research["id"], work["id"]]})
+        post("timeline/tags", {"id": second["id"], "tag_ids": [research["id"]]})
+        post("timeline/tags", {"id": second["id"], "tag_ids": ["0" * 32]}, 400)
+        capture = self.drafts.add_screenshot(png(), note="截图", tag_id=research["id"])
+        self.assertEqual(capture["tags"], [research])
+        before = self.call(token, {"keyword": "关注", "tag": " RESEARCH ", "limit": 1})["structuredContent"]
+        self.assertEqual([row["sequence"] for row in before["items"]], [second["sequence"]])
+        self.assertEqual(before["items"][0]["tags"], ["Research 计划"])
+        following = self.call(token, {"keyword": "关注", "tag": "research", "limit": 1,
+                                      "before": before["next_before"]})["structuredContent"]
+        self.assertEqual([row["sequence"] for row in following["items"]], [first["sequence"]])
+        status, body, _ = self.request("GET", "/api/draft/timeline?tag=resea&q=%E5%85%B3%E6%B3%A8&limit=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["next_before"], before["next_before"])
+        status, body, _ = self.request("GET", "/api/draft/timeline?tag_id=" + work["id"] + "&limit=1")
+        self.assertEqual(status, 200)
+        exact = json.loads(body)
+        self.assertEqual([row["sequence"] for row in exact["items"]], [first["sequence"]])
+        self.assertIsNone(exact["next_before"])
+        status, _, _ = self.request("GET", "/api/draft/timeline?tag_id=invalid")
+        self.assertEqual(status, 400)
+        renamed = post("tags", {"id": research["id"], "name": "分析"})
+        self.assertEqual(self.call(token, {"tag": "Research"})["structuredContent"]["items"], [])
+        self.assertEqual(self.drafts.timeline(tag="分析", limit=1)["items"][0]["tags"], [renamed])
+        post("tags/delete", {"id": renamed["id"]})
+        self.assertEqual(self.drafts.timeline(tag="分析")["items"], [])
+        self.assertEqual(self.drafts.timeline(sequence=first["sequence"])["items"][0]["tags"], [work])
+        self.assertEqual(len(self.drafts.timeline(tag="")["items"]), 4)
+
     def test_note_presence_uses_the_same_filter_as_the_web_timeline(self):
         token = self.enable()
         now = datetime(2024, 3, 2, 12, tzinfo=timezone.utc).timestamp()
@@ -353,6 +402,176 @@ class McpHttpTests(unittest.TestCase):
         for bad in (None, "true", 1):
             with self.subTest(has_note=bad):
                 self.assertTrue(self.call(token, {"has_note": bad})["isError"])
+
+    def test_discovery_count_and_note_projection_use_existing_filters(self):
+        token = self.enable()
+        params = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}
+        instructions = self.rpc(token, "initialize", params)[1]["result"]["instructions"]
+        self.assertIn("总结时间轴备注", instructions)
+        self.assertIn("notes_only", instructions)
+        self.assertIn("idempotency_key", instructions)
+        self.request("POST", "/api/draft/mcp", {"tool": "create_screenshot_timeline_node", "enabled": False})
+        self.assertNotIn("idempotency_key", self.rpc(token, "initialize", params)[1]["result"]["instructions"])
+        self.request("POST", "/api/draft/mcp", {"tool": "create_screenshot_timeline_node", "enabled": True})
+        tools = self.rpc(token, "tools/list")[1]["result"]["tools"]
+        self.assertTrue(all(tool["outputSchema"]["type"] == "object" for tool in tools))
+        self.assertEqual(tools[1]["inputSchema"]["properties"]["note"]["maxLength"], 2000)
+
+        tag = self.drafts.save_tag("项目")
+        later = self.drafts.create_note("复盘 A", created_at=1709290000)
+        earlier = self.drafts.create_note("复盘 B", created_at=1709280000)
+        self.drafts.create_note("复盘 未归类", created_at=1709280000)
+        for item in (later, earlier):
+            self.drafts.set_node_tags(item["id"], [tag["id"]])
+        filters = {"keyword": "复盘", "tag": "项目", "has_note": True, "start": "2024-03-01", "end": "2024-03-02"}
+        with patch.object(self.drafts, "_metadata", side_effect=AssertionError("must not assemble image or tag metadata")):
+            counted = self.call(token, {**filters, "count_only": True, "limit": 1})
+            self.assertEqual(counted["structuredContent"], {"count": 2})
+            self.assertEqual(json.loads(counted["content"][0]["text"]), {"count": 2})
+            self.assertEqual(self.call(token, {**filters, "count_only": True, "sequence": earlier["sequence"]})
+                             ["structuredContent"], {"count": 1})
+            first = self.call(token, {**filters, "notes_only": True, "limit": 1})["structuredContent"]
+            self.assertEqual(set(first["items"][0]), {"sequence", "created_at", "note"})
+            self.assertEqual(first["items"][0]["sequence"], later["sequence"])
+            second = self.call(token, {**filters, "notes_only": True, "limit": 1,
+                                       "before": first["next_before"]})["structuredContent"]
+            self.assertEqual(second["items"][0]["sequence"], earlier["sequence"])
+            self.assertIsNone(second["next_before"])
+        for invalid in ({"count_only": "true"}, {"count_only": True, "before": first["next_before"]},
+                        {"count_only": True, "notes_only": True}, {"notes_only": True, "include_images": True}):
+            self.assertTrue(self.call(token, invalid)["isError"])
+
+    def test_keyed_creation_deduplicates_concurrent_retries_and_survives_restart(self):
+        token = self.enable()
+        create = "create_screenshot_timeline_node"
+        self.request("POST", "/api/draft/mcp", {"tool": create, "enabled": True})
+
+        def call(args):
+            return self.rpc(token, "tools/call", {"name": create, "arguments": args})[1]["result"]
+
+        text = {"note": "复盘总结", "idempotency_key": "summary-retry"}
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            copies = list(pool.map(call, [text] * 6))
+        saved = copies[0]["structuredContent"]
+        self.assertTrue(all(reply["structuredContent"] == saved for reply in copies))
+        self.assertEqual(self.drafts.timeline()["items"][0]["note_revision"], saved["note_revision"])
+        self.assertEqual(len(self.drafts.timeline()["items"]), 1)
+        self.assertTrue(call({**text, "note": "不同内容"})["isError"])
+        image = {"idempotency_key": "image-retry", "image": {"mimeType": "image/png",
+                                                           "data": base64.b64encode(png()).decode()}}
+        with patch.object(self.drafts, "_record_timeline_create", side_effect=sqlite3.OperationalError("disk")), self.assertLogs(level="ERROR"):
+            self.assertTrue(call(image)["isError"])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+        media = call(image)["structuredContent"]
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(call(text)["structuredContent"], saved)
+        retried = call(image)["structuredContent"]
+        self.assertEqual(urlsplit(retried["image"]["url"]).path, urlsplit(media["image"]["url"]).path)
+        self.assertEqual(retried["sequence"], media["sequence"])
+        self.assertEqual(retried["created_at"], media["created_at"])
+        self.assertEqual(len(list(self.drafts.images.iterdir())), 1)
+        self.drafts.delete(self.drafts.node_id_for_sequence(saved["sequence"]))
+        self.assertTrue(call(text)["isError"])
+        self.assertEqual(len(self.drafts.timeline()["items"]), 1)
+
+    def test_expected_revision_prevents_overwriting_a_new_web_edit(self):
+        token = self.enable()
+        update = "update_screenshot_timeline_note"
+        self.request("POST", "/api/draft/mcp", {"tool": update, "enabled": True})
+        node = self.drafts.create_note("初稿")
+        current = self.call(token, {"sequence": node["sequence"]})["structuredContent"]["items"][0]
+        args = {"sequence": node["sequence"], "note": "MCP 更新", "expected_note_revision": current["note_revision"]}
+        self.request("POST", "/api/draft/timeline/note", {"id": node["id"], "note": "网页刚刚修改"})
+        stale = self.rpc(token, "tools/call", {"name": update, "arguments": args})[1]["result"]
+        self.assertTrue(stale["isError"])
+        fresh = self.call(token, {"sequence": node["sequence"]})["structuredContent"]["items"][0]
+        self.assertEqual(fresh["note"], "网页刚刚修改")
+        args["expected_note_revision"] = fresh["note_revision"]
+        written = self.rpc(token, "tools/call", {"name": update, "arguments": args})[1]["result"]["structuredContent"]
+        self.assertEqual(written["note"], "MCP 更新")
+        self.assertEqual(written["note_revision"], fresh["note_revision"] + 1)
+
+    def test_aggregate_updates_image_note_tags_and_read_state_atomically(self):
+        token = self.enable()
+
+        def wire(name, args):
+            return self.rpc(token, "tools/call", {"name": name, "arguments": args})[1]["result"]
+
+        def node(**args):
+            return wire("update_screenshot_timeline_node", args)
+
+        def tags(**args):
+            return wire("manage_screenshot_tags", args)["structuredContent"]
+
+        def image(mime, data):
+            return {"mimeType": mime, "data": base64.b64encode(data).decode()}
+
+        tag = tags(name="复盘")
+        self.assertEqual(tags(keyword="复")["items"], [tag])
+        first = node(note="新建的备注", image=image("image/png", png()), idempotency_key="aggregate-first",
+                     tag_ids=[tag["id"]], unread=False)["structuredContent"]
+        self.assertEqual(node(note="新建的备注", image=image("image/png", png()), idempotency_key="aggregate-first",
+                              tag_ids=[tag["id"]], unread=False)["structuredContent"], first)
+        seq = first["sequence"]
+        self.assertFalse(first["unread"])
+        self.assertEqual(first["tags"], ["复盘"])
+
+        old_files = set(self.drafts.images.iterdir())
+        rolled_back = node(sequence=seq, note="失败的备注", tag_ids=["1" * 32], image=image("image/jpeg", JPEG),
+                           unread=True, expected_note_revision=first["note_revision"])
+        self.assertTrue(rolled_back["isError"])
+        self.assertEqual(set(self.drafts.images.iterdir()), old_files)
+        original = self.call(token, {"sequence": seq})["structuredContent"]["items"][0]
+        self.assertEqual((original["note"], original["tags"], original["unread"]),
+                         (first["note"], first["tags"], False))
+
+        changed = node(sequence=seq, note="更新的备注", tag_ids=[], unread=True, image=image("image/jpeg", JPEG),
+                       expected_note_revision=first["note_revision"])["structuredContent"]
+        self.assertEqual(changed["note_revision"], first["note_revision"] + 1)
+        self.assertEqual(changed["note"], "更新的备注")
+        self.assertTrue(changed["unread"])
+        self.assertEqual(changed["tag_ids"], [])
+        image_path = urlsplit(changed["image"]["url"]).path
+        status, data, headers = self.request("GET", image_path)
+        self.assertEqual((status, data, headers["Content-Type"]), (200, JPEG, "image/jpeg"))
+        self.assertTrue(all(not file.exists() for file in old_files))
+        self.assertEqual(self.call(token, {"unread": True, "count_only": True})["structuredContent"], {"count": 1})
+        self.assertTrue(node(sequence=seq, note="", image=None, tag_ids=[],
+                             expected_note_revision=first["note_revision"])["isError"])
+
+        cleared_note = node(sequence=seq, note="")["structuredContent"]
+        self.assertIsNotNone(cleared_note["image"])
+        self.assertFalse(cleared_note["unread"])
+        self.assertTrue(node(sequence=seq, unread=True)["structuredContent"]["unread"])
+        self.assertFalse(node(sequence=seq, unread=False)["structuredContent"]["unread"])
+        no_image = node(sequence=seq, note="保留记录", image=None, tag_ids=[tag["id"]])["structuredContent"]
+        self.assertIsNone(no_image["image"])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+        restored = node(sequence=seq, image=image("image/gif", GIF))["structuredContent"]
+        self.assertEqual(restored["sequence"], seq)
+        self.assertEqual(self.request("GET", urlsplit(restored["image"]["url"]).path)[1], GIF)
+        self.assertEqual(tags(id=tag["id"], name="项目")["name"], "项目")
+        self.assertTrue(tags(id=tag["id"], name="")["deleted"])
+        self.assertEqual(self.call(token, {"sequence": seq})["structuredContent"]["items"][0]["tags"], [])
+        self.assertTrue(node(sequence=seq)["isError"])
+        self.assertTrue(node(sequence=seq, note="", image=None, tag_ids=[])["structuredContent"]["deleted"])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+
+    def test_aggregate_default_and_legacy_denials_have_consistent_discovery(self):
+        token = self.enable()
+        aggregate = "update_screenshot_timeline_node"
+        legacy = "delete_screenshot_timeline_node"
+        self.drafts.set_mcp_tool_enabled(legacy, False)
+        enabled = json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"]
+        self.assertEqual({tool["name"]: tool["enabled"] for tool in enabled},
+                         {"list_screenshot_timeline": True, aggregate: False, "manage_screenshot_tags": True})
+        self.assertEqual(self.rpc(token, "tools/call", {"name": aggregate, "arguments": {"note": "禁止"}})[1]
+                         ["error"]["code"], -32602)
+        self.drafts.set_mcp_tool_enabled(aggregate, True)
+        self.assertIn("result", self.rpc(token, "tools/call", {"name": aggregate, "arguments": {"note": "开启"}})[1])
+        self.assertEqual(self.rpc(token, "tools/call", {"name": legacy, "arguments": {"sequence": 1}})[1]
+                         ["error"]["code"], -32602)
 
     def test_image_size_cap_and_missing_image_fallback(self):
         token = self.enable()
