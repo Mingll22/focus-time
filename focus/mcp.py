@@ -1,6 +1,7 @@
 """Stateless MCP tools for the local screenshot timeline."""
 import base64
 import binascii
+import hashlib
 import json
 import logging
 import math
@@ -9,7 +10,10 @@ import sqlite3
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 
-from .drafts import IMAGE_TYPES, MAX_NOTE_CHARS, MAX_TAG_CHARS, DraftDeleteError, DraftImageConflict, DraftImageMissing
+from .drafts import (
+    IMAGE_TYPES, MAX_NOTE_CHARS, MAX_TAG_CHARS,
+    DraftDeleteError, DraftImageConflict, DraftImageMissing, DraftNoteConflict,
+)
 from .tracker import TZ
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
@@ -17,10 +21,38 @@ MAX_INLINE_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 12 * 1024 * 1024
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 TIMESTAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]([0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]+))?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
+MAX_IDEMPOTENCY_KEY_CHARS = 128
+SQLITE_MAX_INT = 9223372036854775807
+_NOTE_FIELDS = {
+    "sequence": {"type": "integer", "minimum": 1},
+    "created_at": {"type": "string", "format": "date-time"},
+    "note": {"type": "string"},
+}
+_IMAGE_FIELD = {
+    "type": ["object", "null"], "additionalProperties": False, "required": ["name", "url"],
+    "properties": {
+        "name": {"type": "string"}, "url": {"type": "string", "format": "uri"},
+        "content_index": {"type": "integer", "minimum": 1},
+        "error": {"type": "string", "enum": ["inline_size_limit", "unavailable"]},
+    },
+}
+_MUTATION_FIELDS = {**_NOTE_FIELDS, "image": _IMAGE_FIELD, "note_revision": {"type": "integer", "minimum": 0}}
+_FULL_FIELDS = {**_MUTATION_FIELDS, "tags": {"type": "array", "items": {"type": "string"}}}
+
+
+def _object_schema(fields):
+    return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
+
+
+_PAGE_FIELDS = {
+    "items": {"type": "array", "items": {"oneOf": [_object_schema(_NOTE_FIELDS), _object_schema(_FULL_FIELDS)]}},
+    "next_before": {"type": ["string", "null"]},
+}
+_COUNT_FIELDS = {"count": {"type": "integer", "minimum": 0}}
 TOOL = {
     "name": "list_screenshot_timeline",
     "title": "读取截图时间轴",
-    "description": "可按日期范围、编号、是否有备注、备注关键词和标签筛选，组合条件取交集。结果按时间倒序排列。用 limit 显式限制本页结果条数，普通查询最多 50 条，内联图片最多 5 条。",
+    "description": "可按日期范围、编号、是否有备注、备注关键词和标签筛选，组合条件取交集。结果按时间倒序排列。用 limit 显式限制本页结果条数，普通查询最多 50 条，内联图片最多 5 条。统计用 count_only，整理备注用 notes_only。",
     "inputSchema": {
         "type": "object", "additionalProperties": False,
         "properties": {
@@ -35,28 +67,39 @@ TOOL = {
             "before": {"type": "string", "description": "Cursor returned by a prior call with the same filters."},
             "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "本页最多返回多少条记录。默认 20 条，范围 1–50；include_images=true 时默认与上限均为 5。"},
             "include_images": {"type": "boolean", "default": False},
+            "count_only": {"type": "boolean", "default": False,
+                           "description": "只返回符合筛选的总数，忽略 limit；请省略 before 且关闭 notes_only 和 include_images。"},
+            "notes_only": {"type": "boolean", "default": False,
+                           "description": "每条仅返回 sequence、created_at 和 note，可分页；请关闭 include_images。"},
         },
     },
+    "outputSchema": {"type": "object", "oneOf": [_object_schema(_PAGE_FIELDS), _object_schema(_COUNT_FIELDS)]},
     "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
 }
 CREATE = {
     "name": "create_screenshot_timeline_node", "title": "新建截图时间轴节点",
     "description": "新建备注或图片节点，可指定带时区的创建时间。",
     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-        "note": {"type": "string", "description": "备注文本，最多 2000 字符。"},
+        "note": {"type": "string", "maxLength": MAX_NOTE_CHARS, "description": "备注文本，最多 2000 字符。"},
         "created_at": {"type": "string", "description": "带明确时区偏移的 RFC3339 时间；省略时使用当前时间。"},
+        "idempotency_key": {"type": "string", "minLength": 1, "maxLength": MAX_IDEMPOTENCY_KEY_CHARS,
+                            "description": "为一次新建生成唯一键；只在以相同内容重试该请求时复用。"},
         "image": {"type": "object", "additionalProperties": False, "required": ["mimeType", "data"],
                   "properties": {"mimeType": {"type": "string", "enum": list(IMAGE_TYPES)},
                                  "data": {"type": "string", "description": "图片原始字节的 Base64，最多 8 MiB。"}}},
     }},
+    "outputSchema": _object_schema(_MUTATION_FIELDS),
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
 }
 UPDATE = {
     "name": "update_screenshot_timeline_note", "title": "修改时间轴备注",
-    "description": "按编号完整替换备注；允许清空备注，图片保持不变。",
+    "description": "按编号完整替换备注。可提供读取到的 expected_note_revision 以防止覆盖新修改。",
     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["sequence", "note"], "properties": {
-        "sequence": {"type": "integer", "minimum": 1}, "note": {"type": "string", "maxLength": 2000},
+        "sequence": {"type": "integer", "minimum": 1}, "note": {"type": "string", "maxLength": MAX_NOTE_CHARS},
+        "expected_note_revision": {"type": "integer", "minimum": 0,
+                                   "description": "普通列表或上次写入返回的 note_revision。版本不一致时拒绝修改。"},
     }},
+    "outputSchema": _object_schema(_MUTATION_FIELDS),
     "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
 }
 DELETE = {
@@ -64,13 +107,14 @@ DELETE = {
     "description": "按编号永久删除记录及其受管图片。",
     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["sequence"],
                     "properties": {"sequence": {"type": "integer", "minimum": 1}}},
+    "outputSchema": _object_schema({"sequence": _NOTE_FIELDS["sequence"], "deleted": {"type": "boolean", "const": True}}),
     "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
 }
 TOOLS = [TOOL, CREATE, UPDATE, DELETE]
 
 
 def tool_enabled(settings, name):
-    return settings.get(name, name == TOOL["name"])
+    return settings.get(name, True)
 
 
 def _timestamp(value):
@@ -118,6 +162,23 @@ def _range(arguments):
         raise ValueError("日期范围无效") from exc
 
 
+def _flag(arguments, name, default=False):
+    value = arguments.get(name, default)
+    if name in arguments and type(value) is not bool:
+        raise ValueError(f"{name} 须为布尔值")
+    return value
+
+
+def _tool_result(structured, extra_content=()):
+    return {"content": [{"type": "text", "text": json.dumps(structured, ensure_ascii=False)}] + list(extra_content),
+            "structuredContent": structured}
+
+
+def _note_fields(node):
+    return {"sequence": node["sequence"], "created_at": datetime.fromtimestamp(node["created_at"], TZ).isoformat(),
+            "note": node["note"]}
+
+
 def list_timeline(drafts, arguments, url):
     if not isinstance(arguments, dict) or set(arguments) - TOOL["inputSchema"]["properties"].keys():
         raise ValueError("工具参数无效")
@@ -130,12 +191,14 @@ def list_timeline(drafts, arguments, url):
     tag = arguments.get("tag", "")
     if not isinstance(tag, str):
         raise ValueError("tag 须为文本")
-    has_note = arguments.get("has_note")
-    if "has_note" in arguments and type(has_note) is not bool:
-        raise ValueError("has_note 须为布尔值")
-    include_images = arguments.get("include_images", False)
-    if type(include_images) is not bool:
-        raise ValueError("include_images 须为布尔值")
+    has_note = _flag(arguments, "has_note", None)
+    include_images = _flag(arguments, "include_images")
+    count_only = _flag(arguments, "count_only")
+    notes_only = _flag(arguments, "notes_only")
+    if count_only and (notes_only or include_images or "before" in arguments):
+        raise ValueError("count_only 统计全部匹配记录，不能与 notes_only、include_images 或 before 一起使用")
+    if notes_only and include_images:
+        raise ValueError("notes_only 不能与 include_images 一起使用")
     limit = arguments.get("limit", 5 if include_images else 20)
     if type(limit) is not int or not 1 <= limit <= (5 if include_images else 50):
         raise ValueError("limit 超出允许范围")
@@ -143,7 +206,11 @@ def list_timeline(drafts, arguments, url):
     if "before" in arguments and not isinstance(before, str):
         raise ValueError("before 须为分页游标")
     result = drafts.timeline(before=before, limit=limit, sequence=sequence, q=keyword, has_note=has_note, tag=tag,
-                             **_range(arguments))
+                             count_only=count_only, notes_only=notes_only, **_range(arguments))
+    if count_only:
+        return _tool_result(result)
+    if notes_only:
+        return _tool_result({"items": [_note_fields(row) for row in result["items"]], "next_before": result["next_before"]})
     contents = []
     used = 0
     items = []
@@ -162,31 +229,47 @@ def list_timeline(drafts, arguments, url):
                         contents.append({"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": mime})
                 except (DraftImageMissing, OSError):
                     image["error"] = "unavailable"
-        items.append({"sequence": row["sequence"], "created_at": datetime.fromtimestamp(row["created_at"], TZ).isoformat(),
-                      "note": row["note"], "image": image, "tags": [tag["name"] for tag in row["tags"]]})
-    structured = {"items": items, "next_before": result["next_before"]}
-    return {"content": [{"type": "text", "text": json.dumps(structured, ensure_ascii=False)}] + contents,
-            "structuredContent": structured}
+        items.append({**_note_fields(row), "image": image, "note_revision": row["note_revision"],
+                      "tags": [tag["name"] for tag in row["tags"]]})
+    return _tool_result({"items": items, "next_before": result["next_before"]}, contents)
 
 
 def _sequence(value):
-    if type(value) is not int or not 1 <= value <= 9223372036854775807:
+    if type(value) is not int or not 1 <= value <= SQLITE_MAX_INT:
         raise ValueError("sequence 须为正整数")
     return value
 
 
 def _node_result(node, url):
-    item = {"sequence": node["sequence"], "created_at": datetime.fromtimestamp(node["created_at"], TZ).isoformat(),
-            "note": node["note"], "image": None if node["url"] is None else {"name": node["name"], "url": url + node["url"]}}
-    return {"content": [{"type": "text", "text": json.dumps(item, ensure_ascii=False)}], "structuredContent": item}
+    image = None if node["url"] is None else {"name": node["name"], "url": url + node["url"]}
+    return _tool_result({**_note_fields(node), "note_revision": node["note_revision"], "image": image})
+
+
+def _creation_key(arguments):
+    if "idempotency_key" not in arguments:
+        return None
+    key = arguments["idempotency_key"]
+    if (not isinstance(key, str) or not key.strip() or len(key) > MAX_IDEMPOTENCY_KEY_CHARS
+            or any(ord(char) < 32 for char in key)):
+        raise ValueError(f"idempotency_key 须为 1 至 {MAX_IDEMPOTENCY_KEY_CHARS} 个字符的单行非空文本")
+    return key
+
+
+def _creation_identity(key, note, created_at, mime=None, data=b""):
+    if key is None:
+        return None
+    digest = hashlib.sha256(json.dumps([note, created_at, mime], separators=(",", ":")).encode("utf-8"))
+    digest.update(data)
+    return key, digest.hexdigest()
 
 
 def create_timeline_node(drafts, arguments, url):
-    if not isinstance(arguments, dict) or set(arguments) - {"note", "created_at", "image"}:
+    if not isinstance(arguments, dict) or set(arguments) - CREATE["inputSchema"]["properties"].keys():
         raise ValueError("工具参数无效")
     note = arguments.get("note", "")
-    if not isinstance(note, str):
-        raise ValueError("备注须为文本")
+    if not isinstance(note, str) or len(note) > MAX_NOTE_CHARS:
+        raise ValueError(f"备注须为不超过 {MAX_NOTE_CHARS} 个字符的文本")
+    key = _creation_key(arguments)
     created_at = None
     if "created_at" in arguments:
         if not isinstance(arguments["created_at"], str):
@@ -197,7 +280,8 @@ def create_timeline_node(drafts, arguments, url):
         except (OverflowError, OSError) as exc:
             raise ValueError("创建时间无效") from exc
     if "image" not in arguments:
-        node = drafts.create_note(note, created_at=created_at)
+        options = {"idempotency": _creation_identity(key, note, created_at)} if key is not None else {}
+        node = drafts.create_note(note, created_at=created_at, **options)
     else:
         image = arguments["image"]
         if (not isinstance(image, dict) or set(image) != {"mimeType", "data"}
@@ -213,15 +297,21 @@ def create_timeline_node(drafts, arguments, url):
         if len(data) > MAX_INLINE_BYTES:
             raise ValueError("图片超过 8 MiB 限制")
         mime = image["mimeType"]
-        node = drafts.import_bytes(data, "图片" + IMAGE_TYPES[mime], mime, note=note, created_at=created_at)
+        node = drafts.import_bytes(data, "图片" + IMAGE_TYPES[mime], mime, note=note, created_at=created_at,
+                                   idempotency=_creation_identity(key, note, created_at, mime, data))
     return _node_result(node, url)
 
 
 def update_timeline_note(drafts, arguments, url):
-    if not isinstance(arguments, dict) or set(arguments) != {"sequence", "note"}:
+    required = {"sequence", "note"}
+    if (not isinstance(arguments, dict) or not required.issubset(arguments)
+            or set(arguments) - UPDATE["inputSchema"]["properties"].keys()):
         raise ValueError("工具参数无效")
+    revision = arguments.get("expected_note_revision")
+    if "expected_note_revision" in arguments and (type(revision) is not int or not 0 <= revision <= SQLITE_MAX_INT):
+        raise ValueError("expected_note_revision 须为非负整数")
     node_id = drafts.node_id_for_sequence(_sequence(arguments["sequence"]))
-    return _node_result(drafts.update_note(node_id, arguments["note"]), url)
+    return _node_result(drafts.update_note(node_id, arguments["note"], expected_revision=revision), url)
 
 
 def delete_timeline_node(drafts, arguments, url):
@@ -229,8 +319,7 @@ def delete_timeline_node(drafts, arguments, url):
         raise ValueError("工具参数无效")
     sequence = _sequence(arguments["sequence"])
     drafts.delete(drafts.node_id_for_sequence(sequence, include_deleting=True))
-    result = {"sequence": sequence, "deleted": True}
-    return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "structuredContent": result}
+    return _tool_result({"sequence": sequence, "deleted": True})
 
 
 HANDLERS = {TOOL["name"]: list_timeline, CREATE["name"]: create_timeline_node,
@@ -260,9 +349,19 @@ def handle(message, drafts, url):
         if not isinstance(version, str) or not isinstance(params.get("capabilities"), dict) or not isinstance(params.get("clientInfo"), dict):
             response["error"] = {"code": -32602, "message": "Invalid initialization parameters"}
         else:
+            settings = drafts.mcp_tool_settings()
+            instructions = ["Focus Time 提供本机截图时间轴。"]
+            if tool_enabled(settings, TOOL["name"]):
+                instructions.append(
+                    "可按日期、编号、关键词和标签查询。有总结时间轴备注的请求时，"
+                    "优先读取 has_note=true、notes_only=true 的记录，并按 next_before 分页。只统计数量时使用 count_only。"
+                )
+            if tool_enabled(settings, CREATE["name"]):
+                instructions.append("用户要求保存总结时，可以新建备注；使用同一个 idempotency_key 重试同一次写入。")
             response["result"] = {"protocolVersion": version if version in VERSIONS else VERSIONS[0],
                                   "capabilities": {"tools": {}},
-                                  "serverInfo": {"name": "focus-time", "version": "1.0.0"}}
+                                  "serverInfo": {"name": "focus-time", "version": "1.0.0"},
+                                  "instructions": "".join(instructions)}
     elif method == "ping":
         response["result"] = {}
     elif method == "tools/list":
@@ -275,7 +374,7 @@ def handle(message, drafts, url):
         else:
             try:
                 response["result"] = HANDLERS[name](drafts, params.get("arguments", {}), url)
-            except (ValueError, TypeError, DraftImageMissing, DraftImageConflict, DraftDeleteError) as exc:
+            except (ValueError, TypeError, DraftImageMissing, DraftImageConflict, DraftDeleteError, DraftNoteConflict) as exc:
                 response["result"] = {"content": [{"type": "text", "text": str(exc)}], "isError": True}
             except (OSError, sqlite3.Error):
                 logging.exception("MCP 时间轴操作失败")
