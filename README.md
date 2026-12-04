@@ -113,17 +113,20 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 | `before`、`limit` | 分页游标和每页条数。默认 20 条，最多 50 条 |
 | `include_images` | 默认为 `false`，每条有图记录返回本机图片 URL。设为 `true` 时返回 MCP 图片内容，单页最多 5 条。图片超过内联限制时仍可使用 URL |
 
-每条记录含数据库序号、北京时间、完整备注、标签名称及图片信息。备注保留原文，图片与记录通过结构化结果中的 `content_index` 关联。
+| `count_only` | 只返回 `{"count": N}`，沿用所有筛选条件并统计完整集合。忽略单页 `limit`，不要同时传 `before`、`notes_only=true` 或 `include_images=true` |
+| `notes_only` | 每条只返回 `sequence`、`created_at`、`note`，可用 `next_before` 翻页。整理备注时可与 `has_note=true` 同用 |
+
+MCP 初始化会说明当前启用工具能处理的时间轴任务。普通列表每条包含编号、北京时间、完整备注、版本 `note_revision`、标签名称和图片信息。图片与记录通过结构化结果中的 `content_index` 关联。所有工具声明 `outputSchema`。集成客户端可优先读取 `structuredContent`，服务仍按 MCP 兼容性约定在 `content` 中提供一份 JSON 文本。
 
 写入工具默认关闭，需在「设置 → MCP → MCP 工具」逐项启用。各开关独立保存；关闭 MCP 后再开启仍保留工具选择。使用同一授权值的客户端可调用已启用的工具：
 
 | 工具 | 参数与行为 |
 | --- | --- |
-| `create_screenshot_timeline_node` | `note` 为备注；`created_at` 可选，须为带明确时区偏移的 RFC 3339 时间，省略时使用当前时间；`image` 可选，为 `{"mimeType":"image/png","data":"<Base64>"}` 形式的单张图片。备注和图片至少提供一项。图片支持 PNG、JPEG、GIF、BMP，解码后最多 8 MiB，经验证后保存为受管副本；不读取客户端路径或 URL |
-| `update_screenshot_timeline_note` | `sequence` 和完整 `note` 必填，以新文本替换原备注；允许空文本，图片不变 |
+| `create_screenshot_timeline_node` | `note` 为备注；`created_at` 可选，须为带明确时区偏移的 RFC 3339 时间，省略时使用当前时间；`image` 可选，为 `{"mimeType":"image/png","data":"<Base64>"}` 形式的单张图片。备注和图片至少提供一项。可选 `idempotency_key` 最长 128 字符；同一逻辑请求重试使用相同键与内容。图片支持 PNG、JPEG、GIF、BMP，解码后最多 8 MiB，经验证后保存为受管副本；不读取客户端路径或 URL |
+| `update_screenshot_timeline_note` | `sequence` 和完整 `note` 必填，以新文本替换原备注；允许空文本。可携带 `expected_note_revision` 保护读取后发生的编辑，发现版本不一致时重新读取 |
 | `delete_screenshot_timeline_node` | `sequence` 必填，永久删除记录及其受管图片 |
 
-新建或修改成功时返回记录编号、时间、备注和图片信息，删除返回编号及 `deleted`。编号持续递增且删除后不复用，与创建时间排序相互独立。工具业务或存储错误通过 MCP 的 `isError` 返回；未启用的工具不能调用。
+新建或修改成功时返回记录编号、时间、备注和图片信息，删除返回编号及 `deleted`。编号持续递增且删除后不复用，与创建时间排序相互独立。新建与幂等键绑定在同一 SQLite 事务中，相同请求返回原记录，键相同而内容不同会被拒绝。删除记录后，已用的键仍保留以防迟到的重试重新创建节点。工具业务或存储错误通过 MCP 的 `isError` 返回；未启用的工具不能调用。
 
 ## 计时口径
 

@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import sqlite3
@@ -8,6 +9,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from focus.drafts import Drafts
 from focus.server import Server
@@ -388,6 +390,94 @@ class McpHttpTests(unittest.TestCase):
         for bad in (None, "true", 1):
             with self.subTest(has_note=bad):
                 self.assertTrue(self.call(token, {"has_note": bad})["isError"])
+
+    def test_discovery_count_and_note_projection_use_existing_filters(self):
+        token = self.enable()
+        params = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}
+        instructions = self.rpc(token, "initialize", params)[1]["result"]["instructions"]
+        self.assertIn("总结时间轴备注", instructions)
+        self.assertIn("notes_only", instructions)
+        self.assertNotIn("idempotency_key", instructions)
+        self.request("POST", "/api/draft/mcp", {"tool": "create_screenshot_timeline_node", "enabled": True})
+        self.assertIn("idempotency_key", self.rpc(token, "initialize", params)[1]["result"]["instructions"])
+        tools = self.rpc(token, "tools/list")[1]["result"]["tools"]
+        self.assertTrue(all(tool["outputSchema"]["type"] == "object" for tool in tools))
+        self.assertEqual(tools[1]["inputSchema"]["properties"]["note"]["maxLength"], 2000)
+
+        tag = self.drafts.save_tag("项目")
+        later = self.drafts.create_note("复盘 A", created_at=1709290000)
+        earlier = self.drafts.create_note("复盘 B", created_at=1709280000)
+        self.drafts.create_note("复盘 未归类", created_at=1709280000)
+        for item in (later, earlier):
+            self.drafts.set_node_tags(item["id"], [tag["id"]])
+        filters = {"keyword": "复盘", "tag": "项目", "has_note": True, "start": "2024-03-01", "end": "2024-03-02"}
+        with patch.object(self.drafts, "_metadata", side_effect=AssertionError("must not assemble image or tag metadata")):
+            counted = self.call(token, {**filters, "count_only": True, "limit": 1})
+            self.assertEqual(counted["structuredContent"], {"count": 2})
+            self.assertEqual(json.loads(counted["content"][0]["text"]), {"count": 2})
+            self.assertEqual(self.call(token, {**filters, "count_only": True, "sequence": earlier["sequence"]})
+                             ["structuredContent"], {"count": 1})
+            first = self.call(token, {**filters, "notes_only": True, "limit": 1})["structuredContent"]
+            self.assertEqual(set(first["items"][0]), {"sequence", "created_at", "note"})
+            self.assertEqual(first["items"][0]["sequence"], later["sequence"])
+            second = self.call(token, {**filters, "notes_only": True, "limit": 1,
+                                       "before": first["next_before"]})["structuredContent"]
+            self.assertEqual(second["items"][0]["sequence"], earlier["sequence"])
+            self.assertIsNone(second["next_before"])
+        for invalid in ({"count_only": "true"}, {"count_only": True, "before": first["next_before"]},
+                        {"count_only": True, "notes_only": True}, {"notes_only": True, "include_images": True}):
+            self.assertTrue(self.call(token, invalid)["isError"])
+
+    def test_keyed_creation_deduplicates_concurrent_retries_and_survives_restart(self):
+        token = self.enable()
+        create = "create_screenshot_timeline_node"
+        self.request("POST", "/api/draft/mcp", {"tool": create, "enabled": True})
+
+        def call(args):
+            return self.rpc(token, "tools/call", {"name": create, "arguments": args})[1]["result"]
+
+        text = {"note": "复盘总结", "idempotency_key": "summary-retry"}
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            copies = list(pool.map(call, [text] * 6))
+        saved = copies[0]["structuredContent"]
+        self.assertTrue(all(reply["structuredContent"] == saved for reply in copies))
+        self.assertEqual(self.drafts.timeline()["items"][0]["note_revision"], saved["note_revision"])
+        self.assertEqual(len(self.drafts.timeline()["items"]), 1)
+        self.assertTrue(call({**text, "note": "不同内容"})["isError"])
+        image = {"idempotency_key": "image-retry", "image": {"mimeType": "image/png",
+                                                           "data": base64.b64encode(png()).decode()}}
+        with patch.object(self.drafts, "_record_timeline_create", side_effect=sqlite3.OperationalError("disk")), self.assertLogs(level="ERROR"):
+            self.assertTrue(call(image)["isError"])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+        media = call(image)["structuredContent"]
+        self.stop_server()
+        self.start_server()
+        self.assertEqual(call(text)["structuredContent"], saved)
+        retried = call(image)["structuredContent"]
+        self.assertEqual(urlsplit(retried["image"]["url"]).path, urlsplit(media["image"]["url"]).path)
+        self.assertEqual(retried["sequence"], media["sequence"])
+        self.assertEqual(retried["created_at"], media["created_at"])
+        self.assertEqual(len(list(self.drafts.images.iterdir())), 1)
+        self.drafts.delete(self.drafts.node_id_for_sequence(saved["sequence"]))
+        self.assertTrue(call(text)["isError"])
+        self.assertEqual(len(self.drafts.timeline()["items"]), 1)
+
+    def test_expected_revision_prevents_overwriting_a_new_web_edit(self):
+        token = self.enable()
+        update = "update_screenshot_timeline_note"
+        self.request("POST", "/api/draft/mcp", {"tool": update, "enabled": True})
+        node = self.drafts.create_note("初稿")
+        current = self.call(token, {"sequence": node["sequence"]})["structuredContent"]["items"][0]
+        args = {"sequence": node["sequence"], "note": "MCP 更新", "expected_note_revision": current["note_revision"]}
+        self.request("POST", "/api/draft/timeline/note", {"id": node["id"], "note": "网页刚刚修改"})
+        stale = self.rpc(token, "tools/call", {"name": update, "arguments": args})[1]["result"]
+        self.assertTrue(stale["isError"])
+        fresh = self.call(token, {"sequence": node["sequence"]})["structuredContent"]["items"][0]
+        self.assertEqual(fresh["note"], "网页刚刚修改")
+        args["expected_note_revision"] = fresh["note_revision"]
+        written = self.rpc(token, "tools/call", {"name": update, "arguments": args})[1]["result"]["structuredContent"]
+        self.assertEqual(written["note"], "MCP 更新")
+        self.assertEqual(written["note_revision"], fresh["note_revision"] + 1)
 
     def test_image_size_cap_and_missing_image_fallback(self):
         token = self.enable()
