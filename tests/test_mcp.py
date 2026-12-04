@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from focus.drafts import Drafts
 from focus.server import Server
 from focus.tracker import Tracker
-from test_drafts import png
+from test_drafts import GIF, JPEG, png
 
 
 class McpHttpTests(unittest.TestCase):
@@ -189,11 +189,14 @@ class McpHttpTests(unittest.TestCase):
         for name in (create, update, delete):
             toggle(name, True)
         discovery = self.rpc(token, "tools/list")[1]["result"]["tools"]
-        self.assertEqual([entry["name"] for entry in discovery], ["list_screenshot_timeline", create, update, delete])
-        hints = {entry["name"]: entry["annotations"] for entry in discovery}
-        self.assertEqual((hints[create]["readOnlyHint"], hints[create]["destructiveHint"], hints[create]["idempotentHint"]), (False, False, False))
-        self.assertEqual((hints[update]["readOnlyHint"], hints[update]["destructiveHint"], hints[update]["idempotentHint"]), (False, True, True))
-        self.assertEqual((hints[delete]["readOnlyHint"], hints[delete]["destructiveHint"], hints[delete]["idempotentHint"]), (False, True, True))
+        aggregate = "update_screenshot_timeline_node"
+        self.assertEqual([entry["name"] for entry in discovery],
+                         ["list_screenshot_timeline", aggregate, "manage_screenshot_tags"])
+        self.assertTrue(discovery[1]["annotations"]["destructiveHint"])
+        toggle(aggregate, False)
+        for alias in (create, update, delete):
+            self.assertEqual(tool(alias, {})[1]["error"]["code"], -32602)
+        toggle(aggregate, True)
         created = tool(create, args)[1]["result"]["structuredContent"]
         sequence = created["sequence"]
         self.assertEqual(created["created_at"], "2024-03-01T12:00:00+08:00")
@@ -223,8 +226,9 @@ class McpHttpTests(unittest.TestCase):
         new_settings = json.loads(self.request("POST", "/api/draft/mcp", {"enabled": True})[1])
         self.assertNotEqual(token, new_settings["token"])
         token = new_settings["token"]
-        self.assertEqual([item["enabled"] for item in new_settings["tools"]], [True, True, False, True])
+        self.assertEqual([item["enabled"] for item in new_settings["tools"]], [True, True, True])
         self.assertEqual(len(self.rpc(token, "tools/list")[1]["result"]["tools"]), 3)
+        self.assertEqual(tool(update, {"sequence": sequence, "note": "旧工具仍已关闭"})[1]["error"]["code"], -32602)
         toggle(update, True)
         next_node = tool(create, {"note": "重启后"})[1]["result"]["structuredContent"]
         self.assertGreater(next_node["sequence"], later["sequence"])
@@ -487,6 +491,87 @@ class McpHttpTests(unittest.TestCase):
         written = self.rpc(token, "tools/call", {"name": update, "arguments": args})[1]["result"]["structuredContent"]
         self.assertEqual(written["note"], "MCP 更新")
         self.assertEqual(written["note_revision"], fresh["note_revision"] + 1)
+
+    def test_aggregate_updates_image_note_tags_and_read_state_atomically(self):
+        token = self.enable()
+
+        def wire(name, args):
+            return self.rpc(token, "tools/call", {"name": name, "arguments": args})[1]["result"]
+
+        def node(**args):
+            return wire("update_screenshot_timeline_node", args)
+
+        def tags(**args):
+            return wire("manage_screenshot_tags", args)["structuredContent"]
+
+        def image(mime, data):
+            return {"mimeType": mime, "data": base64.b64encode(data).decode()}
+
+        tag = tags(name="复盘")
+        self.assertEqual(tags(keyword="复")["items"], [tag])
+        first = node(note="新建的备注", image=image("image/png", png()), idempotency_key="aggregate-first",
+                     tag_ids=[tag["id"]], unread=False)["structuredContent"]
+        self.assertEqual(node(note="新建的备注", image=image("image/png", png()), idempotency_key="aggregate-first",
+                              tag_ids=[tag["id"]], unread=False)["structuredContent"], first)
+        seq = first["sequence"]
+        self.assertFalse(first["unread"])
+        self.assertEqual(first["tags"], ["复盘"])
+
+        old_files = set(self.drafts.images.iterdir())
+        rolled_back = node(sequence=seq, note="失败的备注", tag_ids=["1" * 32], image=image("image/jpeg", JPEG),
+                           unread=True, expected_note_revision=first["note_revision"])
+        self.assertTrue(rolled_back["isError"])
+        self.assertEqual(set(self.drafts.images.iterdir()), old_files)
+        original = self.call(token, {"sequence": seq})["structuredContent"]["items"][0]
+        self.assertEqual((original["note"], original["tags"], original["unread"]),
+                         (first["note"], first["tags"], False))
+
+        changed = node(sequence=seq, note="更新的备注", tag_ids=[], unread=True, image=image("image/jpeg", JPEG),
+                       expected_note_revision=first["note_revision"])["structuredContent"]
+        self.assertEqual(changed["note_revision"], first["note_revision"] + 1)
+        self.assertEqual(changed["note"], "更新的备注")
+        self.assertTrue(changed["unread"])
+        self.assertEqual(changed["tag_ids"], [])
+        image_path = urlsplit(changed["image"]["url"]).path
+        status, data, headers = self.request("GET", image_path)
+        self.assertEqual((status, data, headers["Content-Type"]), (200, JPEG, "image/jpeg"))
+        self.assertTrue(all(not file.exists() for file in old_files))
+        self.assertEqual(self.call(token, {"unread": True, "count_only": True})["structuredContent"], {"count": 1})
+        self.assertTrue(node(sequence=seq, note="", image=None, tag_ids=[],
+                             expected_note_revision=first["note_revision"])["isError"])
+
+        cleared_note = node(sequence=seq, note="")["structuredContent"]
+        self.assertIsNotNone(cleared_note["image"])
+        self.assertFalse(cleared_note["unread"])
+        self.assertTrue(node(sequence=seq, unread=True)["structuredContent"]["unread"])
+        self.assertFalse(node(sequence=seq, unread=False)["structuredContent"]["unread"])
+        no_image = node(sequence=seq, note="保留记录", image=None, tag_ids=[tag["id"]])["structuredContent"]
+        self.assertIsNone(no_image["image"])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+        restored = node(sequence=seq, image=image("image/gif", GIF))["structuredContent"]
+        self.assertEqual(restored["sequence"], seq)
+        self.assertEqual(self.request("GET", urlsplit(restored["image"]["url"]).path)[1], GIF)
+        self.assertEqual(tags(id=tag["id"], name="项目")["name"], "项目")
+        self.assertTrue(tags(id=tag["id"], name="")["deleted"])
+        self.assertEqual(self.call(token, {"sequence": seq})["structuredContent"]["items"][0]["tags"], [])
+        self.assertTrue(node(sequence=seq)["isError"])
+        self.assertTrue(node(sequence=seq, note="", image=None, tag_ids=[])["structuredContent"]["deleted"])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+
+    def test_aggregate_default_and_legacy_denials_have_consistent_discovery(self):
+        token = self.enable()
+        aggregate = "update_screenshot_timeline_node"
+        legacy = "delete_screenshot_timeline_node"
+        self.drafts.set_mcp_tool_enabled(legacy, False)
+        enabled = json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"]
+        self.assertEqual({tool["name"]: tool["enabled"] for tool in enabled},
+                         {"list_screenshot_timeline": True, aggregate: False, "manage_screenshot_tags": True})
+        self.assertEqual(self.rpc(token, "tools/call", {"name": aggregate, "arguments": {"note": "禁止"}})[1]
+                         ["error"]["code"], -32602)
+        self.drafts.set_mcp_tool_enabled(aggregate, True)
+        self.assertIn("result", self.rpc(token, "tools/call", {"name": aggregate, "arguments": {"note": "开启"}})[1])
+        self.assertEqual(self.rpc(token, "tools/call", {"name": legacy, "arguments": {"sequence": 1}})[1]
+                         ["error"]["code"], -32602)
 
     def test_image_size_cap_and_missing_image_fallback(self):
         token = self.enable()
