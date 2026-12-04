@@ -28,6 +28,8 @@ MAX_EDITOR_BYTES = 2 * 1024 * 1024
 MAX_SELECTION_NODES = 256
 MAX_EXPORT_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_NOTE_CHARS = 2000
+MAX_TAG_CHARS = 64
+_TAG_CASE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 # Match the timeline editor's String.trim() when classifying saved notes.
 _NOTE_WHITESPACE = ("\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
                     "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
@@ -281,6 +283,15 @@ def _node_id(value):
     return value
 
 
+def _tag_text(value, *, allow_empty=False):
+    if not isinstance(value, str) or len(value) > MAX_TAG_CHARS or any(ord(c) < 32 for c in value):
+        raise ValueError(f"标签须为不超过 {MAX_TAG_CHARS} 个字符的单行文字")
+    text = value.strip()
+    if not text and not allow_empty:
+        raise ValueError("请输入标签名称")
+    return text
+
+
 def _note(value):
     if not isinstance(value, str) or len(value) > MAX_NOTE_CHARS or "\0" in value:
         raise ValueError(f"备注最多 {MAX_NOTE_CHARS} 个字符")
@@ -377,6 +388,22 @@ class Drafts:
                 db.execute("BEGIN IMMEDIATE")
                 self._migrate_timeline(db)
                 self._migrate_legacy(db)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS tags (
+                        id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+                        created_at REAL NOT NULL
+                    )
+                """)
+                if not any(column["name"] == "created_at" for column in db.execute("PRAGMA table_info(tags)")):
+                    db.execute("ALTER TABLE tags ADD COLUMN created_at REAL NOT NULL DEFAULT 0")
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS timeline_tags (
+                        node_id TEXT NOT NULL REFERENCES timeline(id) ON DELETE CASCADE,
+                        tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                        PRIMARY KEY (node_id, tag_id)
+                    )
+                """)
+                db.execute("CREATE INDEX IF NOT EXISTS timeline_tags_by_tag ON timeline_tags (tag_id, node_id)")
             pending = db.execute("SELECT id FROM timeline WHERE deleting = 1").fetchall()
             for row in pending:
                 try:
@@ -475,8 +502,83 @@ class Drafts:
             return self.images / f"{image_id}-{version}{extension}"
         return self.images / (image_id + extension)
 
-    def _metadata(self, image):
+    def list_tags(self):
+        with closing(self._connect()) as db:
+            return [dict(row) for row in db.execute("SELECT id, name FROM tags ORDER BY created_at DESC, rowid DESC")]
+
+    def save_tag(self, name, tag_id=None):
+        name = _tag_text(name)
+        try:
+            with closing(self._connect()) as db, db:
+                if tag_id is None:
+                    tag_id = uuid.uuid4().hex
+                    db.execute("INSERT INTO tags (id, name, name_key, created_at) VALUES (?, ?, ?, ?)",
+                               (tag_id, name, name.translate(_TAG_CASE), time.time()))
+                elif not db.execute("UPDATE tags SET name = ?, name_key = ? WHERE id = ?",
+                                    (name, name.translate(_TAG_CASE), _node_id(tag_id))).rowcount:
+                    raise DraftImageMissing("找不到这个标签")
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("已有同名标签") from exc
+        return {"id": tag_id, "name": name}
+
+    def delete_tag(self, tag_id):
+        with closing(self._connect()) as db, db:
+            if not db.execute("DELETE FROM tags WHERE id = ?", (_node_id(tag_id),)).rowcount:
+                raise DraftImageMissing("找不到这个标签")
+
+    @staticmethod
+    def _set_tags(db, node_id, tag_ids):
+        if not isinstance(tag_ids, list):
+            raise ValueError("请提供标签编号列表")
+        tag_ids = list(dict.fromkeys(_node_id(tag_id) for tag_id in tag_ids))
+        db.execute("DELETE FROM timeline_tags WHERE node_id = ?", (node_id,))
+        try:
+            db.executemany("INSERT INTO timeline_tags VALUES (?, ?)", [(node_id, tag_id) for tag_id in tag_ids])
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("所选标签已删除，请重新选择") from exc
+
+    @staticmethod
+    def _tags_for(db, node_ids):
+        if not node_ids:
+            return {}
+        placeholders = ",".join("?" for _ in node_ids)
+        rows = db.execute(f"""
+            SELECT link.node_id, tags.id, tags.name FROM timeline_tags AS link
+            JOIN tags ON tags.id = link.tag_id WHERE link.node_id IN ({placeholders})
+            ORDER BY tags.created_at DESC, tags.rowid DESC
+        """, node_ids)
+        result = {}
+        for row in rows:
+            result.setdefault(row["node_id"], []).append({"id": row["id"], "name": row["name"]})
+        return result
+
+    def set_node_tags(self, node_id, tag_ids, *, new_tag_name=None):
+        node_id = _node_id(node_id)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            node = self._get_node(db, node_id)
+            if node is None:
+                raise DraftImageMissing("找不到这条记录")
+            if new_tag_name is not None:
+                name = _tag_text(new_tag_name)
+                if not isinstance(tag_ids, list):
+                    raise ValueError("请提供标签编号列表")
+                key = name.translate(_TAG_CASE)
+                db.execute("""
+                    INSERT INTO tags (id, name, name_key, created_at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(name_key) DO NOTHING
+                """, (uuid.uuid4().hex, name, key, time.time()))
+                tag_ids = [*tag_ids, db.execute("SELECT id FROM tags WHERE name_key = ?", (key,)).fetchone()[0]]
+            self._set_tags(db, node_id, tag_ids)
+            tags = self._tags_for(db, [node_id]).get(node_id, [])
+        return self._metadata(node, tags)
+
+    def _metadata(self, image, tags=None):
+        if tags is None:
+            with closing(self._connect()) as db:
+                tags = self._tags_for(db, [image["id"]]).get(image["id"], [])
         note_state = {
+            "tags": tags,
             "note_revision": image["note_revision"],
             "unread": bool(image["note"].strip()) and image["note_revision"] > image["read_revision"],
         }
@@ -519,7 +621,7 @@ class Drafts:
         return self._metadata(node)
 
     def _add_image(self, data, name, expected_mime=None, screenshot=False, reuse_upload=False, note=None, node_id=None,
-                   created_at=None, editor=None):
+                   created_at=None, editor=None, tag_id=None):
         mime = _image_mime(data)
         if expected_mime and mime != expected_mime:
             raise ValueError("图片内容与声明格式不一致")
@@ -552,6 +654,8 @@ class Drafts:
                 db.execute("INSERT INTO images VALUES (?, ?, ?, ?)", (image["id"], image["name"], mime, screenshot))
                 db.execute("INSERT INTO timeline (id, image_id, created_at, note, note_revision) VALUES (?, ?, ?, ?, ?)",
                            (image["id"], image["id"], image["created_at"], image["note"], bool(image["note"].strip())))
+                if tag_id is not None:
+                    self._set_tags(db, image["id"], [tag_id])
                 if editor:
                     db.execute("INSERT INTO image_versions VALUES (?, ?, 0), (?, ?, 1)",
                                (image["id"], ORIGINAL_VERSION, image["id"], version))
@@ -600,7 +704,7 @@ class Drafts:
                 raise
         return self._metadata(node)
 
-    def add_screenshot(self, png_bytes, *, note="", base_png=None, marks=None):
+    def add_screenshot(self, png_bytes, *, note="", base_png=None, marks=None, tag_id=None):
         editor = None
         if base_png is not None or marks is not None:
             if base_png is None or marks is None:
@@ -611,7 +715,7 @@ class Drafts:
             editor = (base_png, encoded_marks)
         name = datetime.now().strftime("截图 %Y-%m-%d %H-%M-%S.png")
         return self._add_image(png_bytes, name, expected_mime="image/png", screenshot=True,
-                               note=_note(note), editor=editor)
+                               note=_note(note), editor=editor, tag_id=tag_id)
 
     def import_bytes(self, data, name, content_type, *, node_id=None, note=None, created_at=None):
         return self._add_image(data, name, expected_mime=UPLOAD_TYPES[content_type], reuse_upload=note is None,
@@ -734,7 +838,8 @@ class Drafts:
             return self._read_image(image), self._effective_mime(image)
 
     def timeline(self, before=None, limit=30, start=None, end=None, q=None, *,
-                 has_note=None, unread=None, sequence=None, timestamp_start=None, timestamp_end=None):
+                 has_note=None, unread=None, sequence=None, timestamp_start=None, timestamp_end=None,
+                 tag=None, tag_id=None):
         if not 1 <= limit <= MAX_TIMELINE_PAGE:
             raise ValueError(f"每页须为 1 至 {MAX_TIMELINE_PAGE} 条记录")
         filters, args = [], []
@@ -766,6 +871,16 @@ class Drafts:
         if unread is not None:
             filters.append("(timeline.note_revision > timeline.read_revision AND trim(timeline.note, ?) <> '') = ?")
             args.extend((_NOTE_WHITESPACE, unread))
+        if tag is not None:
+            tag = _tag_text(tag, allow_empty=True).translate(_TAG_CASE)
+            if tag:
+                filters.append("""EXISTS (SELECT 1 FROM timeline_tags AS link JOIN tags ON tags.id = link.tag_id
+                                  WHERE link.node_id = timeline.id AND instr(tags.name_key, ?) > 0)""")
+                args.append(tag)
+        if tag_id is not None:
+            filters.append("""EXISTS (SELECT 1 FROM timeline_tags AS link
+                              WHERE link.node_id = timeline.id AND link.tag_id = ?)""")
+            args.append(_node_id(tag_id))
         if before is not None:
             timestamp, _, node_id = before.partition("~")
             try:
@@ -779,14 +894,16 @@ class Drafts:
             args.extend((created_at, node_id))
         conditions = "".join(f" AND {condition}" for condition in filters)
         with closing(self._connect()) as db:
+            db.execute("BEGIN")
             rows = db.execute(f"""
                 SELECT {_NODE_COLUMNS} {_NODE_JOIN} WHERE deleting = 0 {conditions}
                 ORDER BY created_at DESC, timeline.id DESC LIMIT ?
             """, (*args, limit + 1)).fetchall()
             has_legacy_text = db.execute(f"SELECT 1 FROM blocks WHERE {_LEGACY_TEXT_FILTER} LIMIT 1").fetchone()
-        page = rows[:limit]
+            page = rows[:limit]
+            tags = self._tags_for(db, [row["id"] for row in page])
         cursor = f'{page[-1]["created_at"]}~{page[-1]["id"]}' if len(rows) > limit else None
-        result = {"items": [self._metadata(image) for image in page], "next_before": cursor}
+        result = {"items": [self._metadata(row, tags.get(row["id"], [])) for row in page], "next_before": cursor}
         if has_legacy_text:
             result["legacy_text_url"] = "/api/draft/timeline/legacy-text"
         return result

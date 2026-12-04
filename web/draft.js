@@ -4,6 +4,7 @@ const draftImageTypes = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp',
 };
 const draftImageMaxBytes = 24 * 1024 * 1024;
+const foldSearchText = value => value.replace(/[A-Z]/g, letter => letter.toLowerCase());
 
 function draftPath(line) {
   const candidate = line.trim().replace(/^"([^"]+)"$/, '$1');
@@ -60,6 +61,197 @@ function screenshotDraftTransaction(database, mode, operation) {
   });
 }
 
+function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, record, refresh, save}) {
+  const dialog = get('tag-dialog');
+  const list = get('tag-list');
+  const existing = get('tag-existing');
+  const newRow = get('tag-new-row');
+  const newName = get('tag-new-name');
+  const newSelected = get('tag-new-selected');
+  const search = get('tag-search');
+  const name = get('tag-name');
+  const submit = get('tag-submit');
+  const form = get('tag-form');
+  const cancelEdit = get('tag-cancel-edit');
+  const apply = get('tag-save');
+  const feedback = get('tag-feedback');
+  let tags = [], item, editing, selected, busy = false, loaded = false;
+
+  function message(text = '', error = false) {
+    feedback.textContent = text;
+    feedback.classList.toggle('error', error);
+  }
+
+  function paintList() {
+    const query = foldSearchText(search.value.trim());
+    const matches = tags.filter(tag => foldSearchText(tag.name).includes(query));
+    existing.innerHTML = matches.map(tag => {
+      const label = escapeHTML(tag.name);
+      return item
+        ? `<label class="screenshot-tag-row screenshot-tag-option">
+          <input class="sr-only" type="checkbox" value="${tag.id}" ${selected.has(tag.id) ? 'checked' : ''}>
+          <span class="screenshot-tag-mark" aria-hidden="true">${icon('check')}</span><span>${label}</span>
+        </label>`
+        : `<div class="screenshot-tag-row"><span>${label}</span>
+          <button class="icon-button" type="button" data-rename="${tag.id}" aria-label="重命名 ${label}">${icon('pencil')}</button>
+          <button class="icon-button" type="button" data-remove="${tag.id}" aria-label="删除 ${label}">${icon('trash')}</button></div>`;
+    }).join('') || `<p class="subtle tag-empty">${!loaded ? '正在读取标签…' : query ? '没有匹配的标签' : '暂无标签'}</p>`;
+  }
+
+  function editTag(tag) {
+    editing = tag?.id;
+    name.value = tag?.name ?? '';
+    name.placeholder = tag ? '标签名称' : '新标签名称';
+    submit.textContent = tag ? '保存' : '新建';
+    cancelEdit.hidden = !tag;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    for (const control of [apply, submit, name, get('tag-close')]) control.disabled = value;
+    list.inert = value;
+  }
+
+  async function fetchTags() {
+    tags = (await request('/api/draft/tags')).items;
+    loaded = true;
+    paintList();
+  }
+
+  async function open(node = null) {
+    if (dialog.open) return;
+    item = node;
+    selected = new Set(node?.tags?.map(tag => tag.id));
+    tags = [];
+    loaded = false;
+    dialog.setAttribute('aria-label', item ? '记录标签' : '标签管理');
+    form.hidden = Boolean(item);
+    newRow.hidden = !item;
+    newName.value = '';
+    selectNewTag();
+    apply.hidden = !item;
+    editTag();
+    message();
+    search.value = '';
+    setBusy(true);
+    paintList();
+    dialog.showModal();
+    search.focus();
+    try {
+      await fetchTags();
+      const available = new Set(tags.map(tag => tag.id));
+      selected = new Set([...selected].filter(id => available.has(id)));
+    } catch (error) {
+      existing.textContent = '';
+      message(error.message, true);
+    } finally {
+      setBusy(false);
+      apply.disabled = !loaded;
+    }
+  }
+
+  async function mutate(path, body) {
+    if (busy) return false;
+    setBusy(true);
+    message();
+    try {
+      const result = await request(path, {method:'POST', body:JSON.stringify(body)});
+      if (result.deleted) tags = tags.filter(tag => tag.id !== body.id);
+      else if (body.id) tags = tags.map(tag => tag.id === result.id ? result : tag);
+      else tags = [result, ...tags];
+      loaded = true;
+      paintList();
+      refresh(tags);
+      return true;
+    } catch (error) {
+      message(error.message, true);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function selectNewTag() {
+    newSelected.checked = Boolean(newName.value.trim());
+    newSelected.disabled = !newSelected.checked;
+  }
+
+  newName.addEventListener('input', selectNewTag);
+  newName.addEventListener('compositionend', selectNewTag);
+  newRow.addEventListener('dblclick', event => {
+    if (!event.target.closest('.screenshot-tag-mark')) newName.focus();
+  });
+  newName.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) apply.click();
+  });
+  get('tag-manage').addEventListener('click', () => void open());
+  get('assign-tags').addEventListener('click', () => { const node = record(); if (node) void open(node); });
+  get('tag-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  search.addEventListener('input', () => {
+    if (loaded) paintList();
+  });
+  cancelEdit.addEventListener('click', () => { editTag(); name.focus(); });
+  existing.addEventListener('change', event => {
+    if (event.target.matches('input[type=checkbox]')) {
+      const {value, checked} = event.target;
+      if (checked) selected.add(value);
+      else selected.delete(value);
+    }
+  });
+  list.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const {rename, remove} = button.dataset;
+    const tag = tags.find(tag => tag.id === (rename ?? remove));
+    if (!tag) return;
+    if (rename) {
+      editTag(tag);
+      name.focus();
+      name.select();
+    } else {
+      confirmAction(`删除标签「${escapeHTML(tag.name)}」？`, '删除标签', async () => {
+        if (await mutate('/api/draft/tags/delete', {id:tag.id})) {
+          if (editing === tag.id) editTag();
+          search.focus();
+        }
+      });
+    }
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!name.value.trim()) {
+      message('请输入标签名称', true);
+      name.focus();
+      return;
+    }
+    if (await mutate('/api/draft/tags', editing ? {id:editing, name:name.value} : {name:name.value})) {
+      editTag();
+      name.focus();
+    }
+  });
+  apply.addEventListener('click', async () => {
+    if (!item || busy || !loaded) return;
+    setBusy(true);
+    message();
+    try {
+      await save(item, [...selected], newSelected.checked ? newName.value.trim() : undefined);
+      dialog.close();
+    } catch (error) {
+      message(error.message, true);
+      try {
+        await fetchTags();
+      } catch {
+        loaded = false;
+      }
+      selected = new Set([...selected].filter(id => tags.some(tag => tag.id === id)));
+    } finally {
+      setBusy(false);
+      apply.disabled = !loaded;
+    }
+  });
+}
+
 function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText, icon, confirmAction, openDateRange}) {
   const elements = new Map([...root.querySelectorAll('[id^=screenshot-]')].map(element => [element.id, element]));
   const get = id => elements.get('screenshot-' + id);
@@ -67,6 +259,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const search = get('search');
   const searchSlot = get('search-slot');
   const filterMenu = get('filter-menu');
+  const tagFilterInput = get('tag-filter');
+  const tagOptions = get('tag-filter-options');
+  const tagToggle = get('tag-filter-toggle');
   const noteFilters = [...filterMenu.querySelectorAll('[data-has-note]')];
   const readFilters = [...filterMenu.querySelectorAll('[data-unread]')];
   const detail = get('detail');
@@ -85,7 +280,11 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let query = '';
   let noteFilter = '';
   let unreadFilter = '';
-  let searchTimer;
+  let tagFilter = '';
+  let tagId = '';
+  let tagChoices, tagLoad, tagError;
+  let activeTagOption = -1;
+  let searchTimer, tagTimer;
   let sheetOpen = false;
   let nextBefore = null;
   let loadedExtra = false;
@@ -142,9 +341,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (excludedActive?.id === item.id) excludedActive = undefined;
     const day = dateRange && dayName(item);
     // Match SQLite's literal substring search, which folds ASCII letters.
-    const fold = value => value.replace(/[A-Z]/g, letter => letter.toLowerCase());
     if ((!dateRange || day >= dateRange.start && day <= dateRange.end) &&
-        (!query || fold(item.note).includes(fold(query))) &&
+        (!query || foldSearchText(item.note).includes(foldSearchText(query))) &&
+        (!tagFilter || item.tags?.some(tag => tagId ? tag.id === tagId : foldSearchText(tag.name).includes(foldSearchText(tagFilter)))) &&
         (!noteFilter || String(Boolean(item.note.trim())) === noteFilter) &&
         (!unreadFilter || String(item.unread) === unreadFilter)) {
       records.set(item.id, item);
@@ -260,7 +459,17 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function paintFilters() {
-    get('range-value').textContent = dateRange ? dateRange.start + ' 至 ' + dateRange.end : '全部日期';
+    const rangeValue = get('range-value');
+    const rangeButton = get('range');
+    if (dateRange) {
+      const {start, end} = dateRange;
+      const sameYear = start.slice(0, 4) === end.slice(0, 4);
+      rangeValue.textContent = start === end ? start : start + ' 至 ' + (sameYear ? end.slice(5) : end);
+      rangeButton.setAttribute('aria-label', start === end ? '日期，' + start : '日期范围，' + start + ' 至 ' + end);
+    } else {
+      rangeValue.textContent = '全部日期';
+      rangeButton.removeAttribute('aria-label');
+    }
     get('range-clear').hidden = !dateRange;
     let filterLabel = dateRange ? '筛选，已选日期范围' : '筛选';
     for (const option of noteFilters) {
@@ -274,7 +483,11 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       if (selected && unreadFilter) filterLabel += '，' + option.textContent.trim();
     }
     const toggle = get('filter-toggle');
-    toggle.toggleAttribute('data-active', Boolean(dateRange || noteFilter || unreadFilter));
+    get('tag-filter-clear').hidden = !tagFilterInput.value;
+    if (tagFilter) filterLabel += '，标签 ' + tagFilter;
+    const hasFilters = Boolean(dateRange || noteFilter || unreadFilter || tagFilter);
+    get('filter-reset').disabled = !(hasFilters || query || search.value.trim() || tagFilterInput.value.trim());
+    toggle.toggleAttribute('data-active', hasFilters);
     toggle.setAttribute('aria-label', filterLabel);
     get('search-toggle').toggleAttribute('data-active', Boolean(query));
   }
@@ -293,7 +506,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const edit = edits.get(active);
     const writing = saving !== null || deleting !== null || Boolean(edit?.attachmentWriting);
     const attachment = edit?.attachment;
-    get('copy').hidden = get('delete').hidden = !item;
+    get('tag-controls').hidden = get('copy').hidden = get('delete').hidden = !item;
+    get('tag-add-label').hidden = Boolean(item?.tags?.length);
+    get('assign-tags').disabled = writing || selecting;
     get('copy').disabled = !item || !(item.url || item.note.trim()) || !native.available || selectionBusy || writing;
     get('delete').disabled = !item || writing || selectionBusy || importBusy;
     for (const id of ['expand', 'annotate', 'preview-open']) {
@@ -323,8 +538,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
   function paintList() {
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
-    const currentId = !selecting && (!mobile.matches || sheetOpen) ? active : null;
-    const creating = currentId === newNode;
+    const currentId = !mobile.matches || sheetOpen || selecting ? active : null;
+    const creating = !selecting && currentId === newNode;
     const today = screenshotDay.format(Date.now());
     let date;
     let markup = `<ul class="screenshot-new"><li class="screenshot-row is-new${creating?' active':''}">
@@ -374,7 +589,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     if (date) markup += '</ul></section>';
     else if (!pendingPage && !listReadFailed) {
-      markup += emptyState(dateRange || query || noteFilter || unreadFilter ? '没有匹配的记录' : '暂无记录','','camera');
+      markup += emptyState(dateRange || query || noteFilter || unreadFilter || tagFilter ? '没有匹配的记录' : '暂无记录','','camera');
     }
     if (renderedList === markup) return;
     renderedList = markup;
@@ -391,6 +606,11 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('detail-empty').hidden = visible;
     get('detail-content').hidden = !visible;
     if (!visible) return;
+    const chips = get('tag-chips');
+    const labels = item?.tags ?? [];
+    chips.hidden = !labels.length;
+    const tagMarkup = labels.map(tag => `<span title="${escapeHTML(tag.name)}">${escapeHTML(tag.name)}</span>`).join('');
+    if (chips.innerHTML !== tagMarkup) chips.innerHTML = tagMarkup;
 
     const edit = edits.get(active);
     const attachment = edit?.attachment;
@@ -441,7 +661,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     loadOlderAtEnd();
   }
 
-  function openRecord(id, showSheet = mobile.matches) {
+  function openRecord(id) {
+    const showSheet = mobile.matches;
     if (active !== id) {
       void saveNote(active);
       excludedActive = undefined;
@@ -554,14 +775,16 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
-  function applyCriteria(range, text, presence = noteFilter, unread = unreadFilter) {
+  function applyCriteria(range, text, presence = noteFilter, unread = unreadFilter, tag = tagFilter, selectedTag = tagId) {
     if (dateRange?.start === range?.start && dateRange?.end === range?.end &&
-        query === text && noteFilter === presence && unreadFilter === unread) return;
+        query === text && noteFilter === presence && unreadFilter === unread && tagFilter === tag && tagId === selectedTag) return;
     void saveNote(active);
     dateRange = range;
     query = text;
     noteFilter = presence;
     unreadFilter = unread;
+    tagFilter = tag;
+    tagId = selectedTag;
     pageController?.abort();
     pageController = null;
     pendingPage = null;
@@ -595,6 +818,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (query) params.set('q', query);
     if (noteFilter) params.set('has_note', noteFilter);
     if (unreadFilter) params.set('unread', unreadFilter);
+    if (tagId) params.set('tag_id', tagId);
+    else if (tagFilter) params.set('tag', tagFilter);
     if (more) params.set('before', nextBefore);
     const url = '/api/draft/timeline' + (params.size ? '?' + params : '');
     const controller = new AbortController();
@@ -772,22 +997,17 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const row = event.target.closest('[data-node]');
     if (!row || row.disabled) return;
     const id = row.dataset.node;
-    if (selecting) {
-      if (id === newNode) return;
-      if (picked.has(id)) picked.delete(id);
-      else if (picked.size >= 256) {
-        notify('单次最多勾选 256 条记录', true);
-        return;
-      } else picked.add(id);
-      const latest = [...picked].at(-1);
-      if (latest && latest !== active) openRecord(latest, false);
-      else {
-        paintList();
-        paintActions();
-      }
+    if (!selecting || id !== active) {
+      openRecord(id);
       return;
     }
-    openRecord(id);
+    if (picked.has(id)) picked.delete(id);
+    else if (picked.size >= 256) {
+      notify('单次最多勾选 256 条记录', true);
+      return;
+    } else picked.add(id);
+    paintList();
+    paintActions();
   });
 
   function editNote(composing) {
@@ -936,17 +1156,196 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     openDateRange(dateRange, range => applyCriteria(range, query));
   });
   get('range-clear').addEventListener('click', () => {
-    filterMenu.open = false;
-    get('filter-toggle').focus({preventScroll:true});
+    get('range').focus({preventScroll:true});
     applyCriteria(null, query);
   });
   for (const option of [...noteFilters, ...readFilters]) {
     option.addEventListener('click', () => {
-      filterMenu.open = false;
-      get('filter-toggle').focus({preventScroll:true});
       applyCriteria(dateRange, query, option.dataset.hasNote, option.dataset.unread);
     });
   }
+  get('filter-reset').addEventListener('click', () => {
+    clearTimeout(searchTimer);
+    clearTimeout(tagTimer);
+    search.value = tagFilterInput.value = '';
+    showSearch(false);
+    showTagOptions(false);
+    get('range').focus({preventScroll:true});
+    applyCriteria(null, '', '', '', '', '');
+    paintFilters();
+  });
+  function applyTagSearch(name = tagFilterInput.value.trim(), id = '') {
+    clearTimeout(tagTimer);
+    applyCriteria(dateRange, query, noteFilter, unreadFilter, name, id);
+    paintFilters();
+  }
+
+  function paintTagOptions() {
+    const typed = tagFilterInput.value.trim();
+    const search = tagId && typed === tagFilter ? '' : foldSearchText(typed);
+    const matches = (tagChoices ?? []).filter(tag => foldSearchText(tag.name).includes(search));
+    const choices = search ? matches : [{id:'', name:'全部标签'}, ...matches];
+    tagFilterInput.removeAttribute('aria-activedescendant');
+    activeTagOption = -1;
+    tagOptions.replaceChildren(...choices.map(({id, name}, index) => {
+      const option = document.createElement('div');
+      option.id = 'screenshot-tag-option-' + index;
+      option.dataset.tagId = id;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(id === tagId && (Boolean(id) || !tagFilter)));
+      option.textContent = name;
+      return option;
+    }));
+    const status = tagLoad ? '正在读取标签…' : tagError || (search && !matches.length ? '没有匹配的标签' : '');
+    if (status) {
+      const message = document.createElement('p');
+      message.setAttribute('role', 'status');
+      message.textContent = status;
+      tagOptions.append(message);
+    }
+  }
+
+  function showTagOptions(open) {
+    const changed = tagOptions.hidden === open;
+    tagOptions.hidden = !open;
+    tagFilterInput.setAttribute('aria-expanded', String(open));
+    tagToggle.setAttribute('aria-expanded', String(open));
+    tagToggle.setAttribute('aria-label', open ? '收起标签选项' : '展开标签选项');
+    if (!open) {
+      tagFilterInput.removeAttribute('aria-activedescendant');
+      return;
+    }
+    if (changed && !tagLoad) {
+      tagError = '';
+      const load = request('/api/draft/tags');
+      tagLoad = load;
+      load.then(({items}) => {
+        if (tagLoad === load) tagChoices = items;
+      }).catch(error => {
+        if (tagLoad === load) tagError = error.message;
+      }).finally(() => {
+        if (tagLoad !== load) return;
+        tagLoad = undefined;
+        if (!tagOptions.hidden) paintTagOptions();
+      });
+    }
+    paintTagOptions();
+  }
+
+  function chooseTag(option) {
+    const id = option.dataset.tagId;
+    const name = id ? option.textContent : '';
+    tagFilterInput.value = name;
+    applyTagSearch(name, id);
+    tagFilterInput.focus({preventScroll:true});
+    showTagOptions(false);
+  }
+
+  tagFilterInput.addEventListener('focus', () => showTagOptions(true));
+  tagFilterInput.addEventListener('click', () => {
+    if (tagOptions.hidden) showTagOptions(true);
+  });
+  tagFilterInput.addEventListener('input', event => {
+    clearTimeout(tagTimer);
+    showTagOptions(true);
+    paintFilters();
+    if (!event.isComposing) tagTimer = setTimeout(() => applyTagSearch(), 200);
+  });
+  tagFilterInput.addEventListener('compositionend', () => {
+    applyTagSearch();
+    paintTagOptions();
+  });
+  tagFilterInput.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape' && !tagOptions.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      showTagOptions(false);
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (tagOptions.hidden) showTagOptions(true);
+      const options = [...tagOptions.querySelectorAll('[role=option]')];
+      if (!options.length) return;
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      activeTagOption = activeTagOption < 0 && step < 0 ? options.length - 1 :
+        (activeTagOption + step + options.length) % options.length;
+      const option = options[activeTagOption];
+      tagOptions.querySelector('.is-active')?.classList.remove('is-active');
+      option.classList.add('is-active');
+      tagFilterInput.setAttribute('aria-activedescendant', option.id);
+      option.scrollIntoView({block:'nearest'});
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const option = !tagOptions.hidden && tagOptions.querySelector('.is-active');
+      if (option) chooseTag(option);
+      else {
+        if (tagFilterInput.value.trim() !== tagFilter) applyTagSearch();
+        showTagOptions(false);
+      }
+    }
+  });
+  tagToggle.addEventListener('click', () => {
+    const open = tagOptions.hidden;
+    if (open) tagFilterInput.focus({preventScroll:true});
+    showTagOptions(open);
+  });
+  tagOptions.addEventListener('mousedown', event => event.preventDefault());
+  tagOptions.addEventListener('click', event => {
+    const option = event.target.closest('[role=option]');
+    if (option) chooseTag(option);
+  });
+  get('tag-filter-area').addEventListener('focusout', event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) showTagOptions(false);
+  });
+  filterMenu.addEventListener('toggle', () => {
+    if (!filterMenu.open) showTagOptions(false);
+  });
+  get('tag-filter-clear').addEventListener('click', () => {
+    tagFilterInput.value = '';
+    applyTagSearch();
+    tagFilterInput.focus();
+    showTagOptions(true);
+  });
+  mountTimelineTags(get, {request, escapeHTML, icon, confirmAction,
+    record: () => recordFor(active),
+    refresh: tags => {
+      mutation++;
+      if (tags) {
+        tagLoad = tagError = undefined;
+        tagChoices = tags;
+        const names = new Map(tags.map(tag => [tag.id, tag]));
+        if (tagId && !names.has(tagId)) {
+          tagFilterInput.value = '';
+          applyTagSearch('', '');
+        } else if (tagId && tagFilterInput.value === tagFilter) {
+          tagFilterInput.value = tagFilter = names.get(tagId);
+        }
+        for (const item of [...records.values(), ...(excludedActive ? [excludedActive] : [])]) {
+          if (item.tags?.length) storeSavedRecord({...item, tags:item.tags.map(tag => names.get(tag.id)).filter(Boolean)});
+        }
+      }
+      paint();
+      // A rename may also make previously excluded records match.
+      if (tagFilter) {
+        pageController?.abort();
+        pendingPage = null;
+        records.clear();
+        nextBefore = null;
+        picked.clear();
+        loadedExtra = olderPageFailed = false;
+        void loadPage();
+      }
+    },
+    save: async (item, ids, newName) => {
+      const saved = await post('tags', {id:item.id, tag_ids:ids, new_tag_name:newName});
+      mutation++;
+      const current = recordFor(item.id) ?? item;
+      storeSavedRecord({...current, tags:saved.tags});
+      paint();
+    },
+  });
   get('attach').addEventListener('click', () => {
     attachmentId = active;
     get('files').click();
@@ -985,7 +1384,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   });
 
   document.addEventListener('paste', event => {
-    if (!list.isConnected || get('viewer').open) return;
+    if (!list.isConnected || get('viewer').open || get('tag-dialog').open) return;
     const data = event.clipboardData;
     if (!data) return;
     const files = [...data.files];

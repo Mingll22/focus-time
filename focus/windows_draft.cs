@@ -27,6 +27,7 @@ namespace FocusTimeDraft
         private int activeHotkeyId;
         private string activeHotkey;
         private bool capturePending;
+        private int captureNumber;
         private SelectionOverlay overlay;
         private Screen confirmationScreen;
         private ClipboardConfirmation clipboardConfirmation;
@@ -199,6 +200,8 @@ namespace FocusTimeDraft
                 }
                 Send(new { type = "hotkey_result", request_id = command.RequestId, hotkey = activeHotkey, error = error });
             }
+            else if (command.Kind == "capture_tags" && overlay != null && command.RequestId == captureNumber)
+                overlay.SetTags(command.Tags, command.Error);
             else if (command.Kind == "finish_capture")
             {
                 capturePending = false;
@@ -247,6 +250,7 @@ namespace FocusTimeDraft
                 using (var selection = new SelectionOverlay(desktop, snapshot))
                 {
                     overlay = selection;
+                    Send(new { type = "capture_tags", request_id = ++captureNumber });
                     try
                     {
                         if (selection.ShowDialog() != DialogResult.OK)
@@ -297,6 +301,7 @@ namespace FocusTimeDraft
                     type = "screenshot",
                     png = Convert.ToBase64String(DesktopImage.PngBytes(image)),
                     note = selection.Note,
+                    tag_id = selection.TagId,
                     base_png = basePng,
                     marks = marks,
                 });
@@ -376,7 +381,15 @@ namespace FocusTimeDraft
         public uint Modifiers { get; set; }
         public uint VirtualKey { get; set; }
         public DraftBlock[] Blocks { get; set; }
+        public CaptureTag[] Tags { get; set; }
         public string Error { get; set; }
+    }
+
+    internal sealed class CaptureTag
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public override string ToString() { return Name; }
     }
 
     internal sealed class DraftBlock

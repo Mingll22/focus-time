@@ -83,6 +83,7 @@ namespace FocusTimeDraft
         private readonly CaptureToolbar.IconButton noteButton;
         private readonly CapturePanel notePanel;
         private readonly TextBox noteInput;
+        private readonly CaptureTagPicker tagPicker;
         private readonly Font noteFont = new Font("Microsoft YaHei UI", 10);
         private readonly Font noteLabelFont = new Font("Microsoft YaHei UI", 9, FontStyle.Bold);
         private readonly List<Annotation> annotations = new List<Annotation>();
@@ -114,6 +115,12 @@ namespace FocusTimeDraft
         public Rectangle Selection { get; private set; }
         public bool Pin { get; private set; }
         public string Note { get { return noteInput.Text; } }
+        public string TagId { get { return tagPicker.TagId; } }
+
+        public void SetTags(CaptureTag[] tags, string error)
+        {
+            tagPicker.SetTags(tags, error);
+        }
 
         public SelectionOverlay(Rectangle desktop, Bitmap snapshot)
         {
@@ -167,7 +174,7 @@ namespace FocusTimeDraft
             undoButton.Enabled = false;
             removeButton = toolbar.AddButton(CaptureIcon.Remove, "删除当前标注（Delete）", RemoveSelectedAnnotation);
             removeButton.Enabled = false;
-            noteButton = toolbar.AddButton(CaptureIcon.Note, "截图备注", ToggleNote);
+            noteButton = toolbar.AddButton(CaptureIcon.Note, "截图备注和标签", ToggleNote);
             toolbar.AddButton(CaptureIcon.Pin, "置顶截图", () => CompleteCapture(pin: true));
             toolbar.AddSeparator();
             toolbar.AddButton(CaptureIcon.Cancel, "取消（Esc）", CancelCapture);
@@ -194,7 +201,7 @@ namespace FocusTimeDraft
 
             notePanel = new CapturePanel
             {
-                AccessibleName = "截图备注", Size = new Size(toolbar.Width, 117), Visible = false,
+                AccessibleName = "截图备注", Size = new Size(toolbar.Width, 152), Visible = false,
             };
             var noteLabel = new Label
             {
@@ -207,7 +214,15 @@ namespace FocusTimeDraft
                 Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical,
                 BorderStyle = BorderStyle.None, MaxLength = 2000, AccessibleName = "截图备注",
             };
+            var tagLabel = new Label
+            {
+                Text = "标签", Font = noteLabelFont, AutoSize = true, Location = new Point(12, 118),
+            };
+            tagPicker = new CaptureTagPicker(this, noteFont, new Rectangle(62, 110, notePanel.Width - 74, 30));
+            SetTags(null, "正在读取标签…");
             notePanel.Controls.Add(noteLabel);
+            notePanel.Controls.Add(tagLabel);
+            notePanel.Controls.Add(tagPicker);
             notePanel.Controls.Add(noteInput);
             Controls.Add(notePanel);
         }
@@ -782,6 +797,7 @@ namespace FocusTimeDraft
 
         private void ShowToolbar()
         {
+            tagPicker.Close();
             Rectangle display = MonitorArea(new Point(desktop.Left + Selection.Right - 1,
                 desktop.Top + Selection.Bottom - 1));
             Control panel = openPanel == ToolbarPanel.Annotation ? annotationPanel :
@@ -1088,25 +1104,27 @@ namespace FocusTimeDraft
 
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
         {
-            if (keyData == Keys.Enter && !noteInput.Focused && (textInput == null || !textInput.Focused))
+            if (keyData == Keys.Enter && !noteInput.Focused && !tagPicker.HasFocus && (textInput == null || !textInput.Focused))
             {
                 CompleteCapture(pin: false);
                 return true;
             }
             if (keyData == Keys.Escape)
             {
+                if (tagPicker.Close())
+                    return true;
                 if (textInput != null)
                     FinishText(accept: false);
                 else
                     CancelCapture();
                 return true;
             }
-            if (keyData == Keys.Delete && textInput == null && !noteInput.Focused && activeShape != null)
+            if (keyData == Keys.Delete && textInput == null && !noteInput.Focused && !tagPicker.HasFocus && activeShape != null)
             {
                 RemoveSelectedAnnotation();
                 return true;
             }
-            if (keyData == (Keys.Control | Keys.Z) && textInput == null && !noteInput.Focused)
+            if (keyData == (Keys.Control | Keys.Z) && textInput == null && !noteInput.Focused && !tagPicker.HasFocus)
             {
                 Undo();
                 return true;
