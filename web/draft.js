@@ -237,6 +237,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const search = get('search');
   const searchSlot = get('search-slot');
   const filterMenu = get('filter-menu');
+  const tagFilterInput = get('tag-filter');
   const noteFilters = [...filterMenu.querySelectorAll('[data-has-note]')];
   const readFilters = [...filterMenu.querySelectorAll('[data-unread]')];
   const detail = get('detail');
@@ -256,7 +257,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let noteFilter = '';
   let unreadFilter = '';
   let tagFilter = '';
-  let searchTimer;
+  let searchTimer, tagTimer;
   let sheetOpen = false;
   let nextBefore = null;
   let loadedExtra = false;
@@ -445,6 +446,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       if (selected && unreadFilter) filterLabel += '，' + option.textContent.trim();
     }
     const toggle = get('filter-toggle');
+    get('tag-filter-clear').hidden = !tagFilterInput.value;
     if (tagFilter) filterLabel += '，标签 ' + tagFilter;
     toggle.toggleAttribute('data-active', Boolean(dateRange || noteFilter || unreadFilter || tagFilter));
     toggle.setAttribute('aria-label', filterLabel);
@@ -1128,12 +1130,29 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       applyCriteria(dateRange, query, option.dataset.hasNote, option.dataset.unread);
     });
   }
-  const tagFilterInput = get('tag-filter');
-  let tagTimer;
-  tagFilterInput.addEventListener('input', event => {
-    if (event.isComposing) return;
+  function applyTagSearch() {
     clearTimeout(tagTimer);
-    tagTimer = setTimeout(() => applyCriteria(dateRange, query, noteFilter, unreadFilter, tagFilterInput.value.trim()), 200);
+    applyCriteria(dateRange, query, noteFilter, unreadFilter, tagFilterInput.value.trim());
+    paintFilters();
+  }
+
+  tagFilterInput.addEventListener('input', event => {
+    clearTimeout(tagTimer);
+    paintFilters();
+    if (!event.isComposing) tagTimer = setTimeout(applyTagSearch, 200);
+  });
+  tagFilterInput.addEventListener('compositionend', applyTagSearch);
+  tagFilterInput.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    applyTagSearch();
+    filterMenu.open = false;
+    get('filter-toggle').focus({preventScroll:true});
+  });
+  get('tag-filter-clear').addEventListener('click', () => {
+    tagFilterInput.value = '';
+    applyTagSearch();
+    tagFilterInput.focus();
   });
   mountTimelineTags(get, {request, escapeHTML, icon, confirmAction,
     record: () => recordFor(active),
