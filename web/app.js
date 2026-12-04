@@ -17,6 +17,7 @@ const paths = {
   copy:'M8 7h12v13H8zM16 7V4H4v12h4', trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
   download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5', save:'M4 3h14l3 3v15H3V3zM7 3v6h9V3M7 21v-8h10v8',
   menu:'M4 6h16M4 12h16M4 18h16', check:'m5 12 5 5L20 7', refresh:'M20 7a9 9 0 1 0 1 9M20 3v5h-5', close:'m6 6 12 12M18 6 6 18',
+  reset:'M3 12a9 9 0 1 1 2.6 6.4M3 4v8h8',
   plus:'M5 12h14M12 5v14', expand:'M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5',
   pencil:'m15 5 4 4M4 20l4-1 12-12-4-4L4 15z',
   image:'M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M16 9h.01',
@@ -387,30 +388,46 @@ function screenshotLayout(){return `
           <details id="screenshot-filter-menu" class="filter-menu screenshot-list-menu">
             <summary id="screenshot-filter-toggle" class="icon-button" aria-label="筛选" ${tip('筛选')}>${icon('filter')}</summary>
             <div class="filter-options screenshot-filter-options">
-              <button id="screenshot-range" type="button" aria-haspopup="dialog">
-                ${icon('calendar')}<span>日期范围<small id="screenshot-range-value">全部日期</small></span>${icon('chevron')}
-              </button>
-              <button id="screenshot-range-clear" type="button" hidden>清除日期范围</button>
-              <div id="screenshot-tag-filter-area" class="screenshot-tag-filter screenshot-search-control">
-                <label class="search-field">${icon('tag')}
-                  <input id="screenshot-tag-filter" type="text" role="combobox" inputmode="search"
-                    aria-label="按标签筛选" aria-autocomplete="list" aria-expanded="false"
-                    aria-controls="screenshot-tag-filter-options" placeholder="搜索标签" autocomplete="off" maxlength="64">
-                </label>
-                ${screenshotButton('tag-filter-clear','清除标签筛选','close','hidden')}
-                ${screenshotButton('tag-filter-toggle','展开标签选项','chevron','aria-controls="screenshot-tag-filter-options" aria-expanded="false"')}
+              <div class="screenshot-filter-heading">
+                <strong>筛选</strong>
+                <button type="button" id="screenshot-filter-reset" class="icon-button" aria-label="清空全部筛选" disabled>
+                  ${icon('reset')}
+                </button>
+              </div>
+              <div class="screenshot-filter-date">
+                <button id="screenshot-range" type="button" aria-haspopup="dialog">
+                  ${icon('calendar')}<span>日期范围</span><small id="screenshot-range-value">全部日期</small>${icon('chevron')}
+                </button>
+                ${screenshotButton('range-clear','清除日期范围','close','hidden')}
+              </div>
+              <div class="screenshot-filter-group" role="group" aria-label="是否有备注">
+                <span aria-hidden="true">备注</span>
+                <div class="segmented">
+                  <button type="button" data-has-note="" aria-pressed="true" aria-label="不限备注">全部</button>
+                  <button type="button" data-has-note="true" aria-pressed="false">有备注</button>
+                  <button type="button" data-has-note="false" aria-pressed="false">无备注</button>
+                </div>
+              </div>
+              <div class="screenshot-filter-group" role="group" aria-label="阅读状态">
+                <span aria-hidden="true">状态</span>
+                <div class="segmented">
+                  <button type="button" data-unread="" aria-pressed="true" aria-label="不限状态">全部</button>
+                  <button type="button" data-unread="true" aria-pressed="false">未读</button>
+                  <button type="button" data-unread="false" aria-pressed="false">已读</button>
+                </div>
+              </div>
+              <div id="screenshot-tag-filter-area" class="screenshot-tag-filter">
+                <div class="screenshot-tag-filter-field screenshot-search-control">
+                  <label class="search-field">${icon('tag')}
+                    <input id="screenshot-tag-filter" type="text" role="combobox" inputmode="search"
+                      aria-label="按标签筛选" aria-autocomplete="list" aria-expanded="false"
+                      aria-controls="screenshot-tag-filter-options" placeholder="搜索标签" autocomplete="off" maxlength="64">
+                  </label>
+                  ${screenshotButton('tag-filter-clear','清除标签筛选','close','hidden')}
+                  ${screenshotButton('tag-filter-toggle','展开标签选项','chevron','aria-controls="screenshot-tag-filter-options" aria-expanded="false"')}
+                </div>
                 <div id="screenshot-tag-filter-options" class="screenshot-tag-filter-options"
                   role="listbox" aria-label="可选标签" hidden></div>
-              </div>
-              <div class="screenshot-note-filters" role="group" aria-label="是否有备注">
-                <button type="button" data-has-note="" aria-pressed="true">不限备注${icon('check')}</button>
-                <button type="button" data-has-note="true" aria-pressed="false">有备注${icon('check')}</button>
-                <button type="button" data-has-note="false" aria-pressed="false">无备注${icon('check')}</button>
-              </div>
-              <div class="screenshot-note-filters" role="group" aria-label="阅读状态">
-                <button type="button" data-unread="" aria-pressed="true">不限状态${icon('check')}</button>
-                <button type="button" data-unread="true" aria-pressed="false">未读${icon('check')}</button>
-                <button type="button" data-unread="false" aria-pressed="false">已读${icon('check')}</button>
               </div>
             </div>
           </details>

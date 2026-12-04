@@ -643,7 +643,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const toggle = get('filter-toggle');
     get('tag-filter-clear').hidden = !tagFilterInput.value;
     if (tagFilter) filterLabel += '，标签 ' + tagFilter;
-    toggle.toggleAttribute('data-active', Boolean(dateRange || noteFilter || unreadFilter || tagFilter));
+    const hasFilters = Boolean(dateRange || noteFilter || unreadFilter || tagFilter);
+    get('filter-reset').disabled = !(hasFilters || query || search.value.trim() || tagFilterInput.value.trim());
+    toggle.toggleAttribute('data-active', hasFilters);
     toggle.setAttribute('aria-label', filterLabel);
     get('search-toggle').toggleAttribute('data-active', Boolean(query));
   }
@@ -1320,17 +1322,24 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     openDateRange(dateRange, range => applyCriteria(range, query));
   });
   get('range-clear').addEventListener('click', () => {
-    filterMenu.open = false;
-    get('filter-toggle').focus({preventScroll:true});
+    get('range').focus({preventScroll:true});
     applyCriteria(null, query);
   });
   for (const option of [...noteFilters, ...readFilters]) {
     option.addEventListener('click', () => {
-      filterMenu.open = false;
-      get('filter-toggle').focus({preventScroll:true});
       applyCriteria(dateRange, query, option.dataset.hasNote, option.dataset.unread);
     });
   }
+  get('filter-reset').addEventListener('click', () => {
+    clearTimeout(searchTimer);
+    clearTimeout(tagTimer);
+    search.value = tagFilterInput.value = '';
+    showSearch(false);
+    showTagOptions(false);
+    get('range').focus({preventScroll:true});
+    applyCriteria(null, '', '', '', '', '');
+    paintFilters();
+  });
   function applyTagSearch(name = tagFilterInput.value.trim(), id = '') {
     clearTimeout(tagTimer);
     applyCriteria(dateRange, query, noteFilter, unreadFilter, name, id);
