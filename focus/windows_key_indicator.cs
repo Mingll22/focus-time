@@ -189,12 +189,13 @@ namespace FocusTimeDraft
             using (var pen = new Pen(locked ? ForeColor : inactive))
                 args.Graphics.DrawPath(pen, frame);
             using (var glyph = new GraphicsPath())
+            using (StringFormat format = StringFormat.GenericTypographic)
             using (var transform = new Matrix())
             using (var ink = new SolidBrush(locked ? ForeColor : inactive))
             {
                 // The font's line box differs from the visible shape, particularly for digits and arrows.
                 glyph.AddString(keycap, keyFont.FontFamily, (int)keyFont.Style, keyFont.Size,
-                    PointF.Empty, StringFormat.GenericTypographic);
+                    PointF.Empty, format);
                 RectangleF bounds = glyph.GetBounds();
                 transform.Translate(key.X + (key.Width - bounds.Width) / 2 - bounds.X,
                     key.Y + (key.Height - bounds.Height) / 2 - bounds.Y);
