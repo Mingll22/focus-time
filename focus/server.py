@@ -24,7 +24,7 @@ from .events import InputEvents
 from . import mcp
 from .native import WindowsActivity
 from .tracker import INPUT_IDLE_ALGORITHM, Tracker, TZ
-from .windows_draft import HOTKEY_TEXT, WindowsDrafts
+from .windows_draft import HOTKEY_TEXT, KEY_INDICATOR_DEFAULTS, WindowsDrafts
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -258,6 +258,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/draft/timeline/legacy-text":
             self.send_bytes(drafts.legacy_text().encode(), "text/plain; charset=utf-8",
                             filename="focus-time-legacy-draft.txt", same_origin=True)
+        elif path == "/api/draft/key-indicator":
+            native = self.server.native_drafts
+            self.json(native.key_indicator_status() if native else {"available": False, "settings": KEY_INDICATOR_DEFAULTS})
         elif path == "/api/draft/hotkey":
             self.json(self.native_status())
         elif path == "/api/draft/mcp":
@@ -427,6 +430,19 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/draft/timeline/export":
             self.send_bytes(drafts.export_html(body.get("ids")), "text/html; charset=utf-8",
                             filename="focus-time-screenshots.html", same_origin=True)
+        elif path == "/api/draft/key-indicator":
+            native = self.server.native_drafts
+            if native is None or not native.status()["available"]:
+                self.json({"error": "锁定键提示需要 Windows 桌面组件"}, 503)
+                return
+            try:
+                if body == {"preview": True} and body["preview"] is True:
+                    native.preview_key_indicator()
+                    self.json({"shown": True})
+                else:
+                    self.json(native.configure_key_indicator(body))
+            except RuntimeError as exc:
+                self.json({"error": str(exc)}, 409)
         elif path == "/api/draft/hotkey":
             native = self.native_status()
             if not native["hotkey_configurable"]:

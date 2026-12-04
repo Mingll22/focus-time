@@ -61,7 +61,7 @@ const button = (action,text,symbol='',type='soft',extra='') => `<button type="bu
 const arrow = (action,label,symbol='chevron',extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" ${extra}>${icon(symbol)}</button>`;
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
 const settingsSections = [
-  ['focus','专注','target'], ['screenshot','截图','camera'], ['mcp','MCP','link'],
+  ['focus','专注','target'], ['screenshot','截图','camera'], ['keyboard','键盘','keyboard'], ['mcp','MCP','link'],
   ['export','导出','download'], ['display','显示','computer'], ['about','关于','info'],
 ];
 
@@ -194,6 +194,38 @@ function settingsLayout(){
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
         </form>
       </section>
+      <section data-settings-panel="keyboard" hidden>
+        <div class="setting-row">
+          <div><h3 id="key-indicator-title">锁定键提示</h3>
+            <span class="subtle">Caps Lock、Num Lock、Scroll Lock</span></div>
+          <button type="button" id="key-indicator-enable" class="switch" role="switch"
+            aria-labelledby="key-indicator-title" aria-checked="false" disabled></button>
+        </div>
+        <div class="setting-row">
+          <h3><label for="key-indicator-style">样式</label></h3>
+          <select id="key-indicator-style" class="setting-select" disabled>
+            <option value="dark">深色</option><option value="light">浅色</option><option value="green">森林绿</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <h3><label for="key-indicator-position">位置</label></h3>
+          <select id="key-indicator-position" class="setting-select" disabled>
+            <option value="top-left">左上</option><option value="top-center">顶部居中</option>
+            <option value="top-right">右上</option><option value="bottom-left">左下</option>
+            <option value="bottom-center">底部居中</option><option value="bottom-right">右下</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <h3><label for="key-indicator-size">大小</label></h3>
+          <select id="key-indicator-size" class="setting-select" disabled>
+            <option value="small">小</option><option value="medium" selected>标准</option><option value="large">大</option>
+          </select>
+        </div>
+        <div class="setting-row key-indicator-actions">
+          <p id="key-indicator-feedback" class="save-feedback" role="status"></p>
+          ${button('key-indicator-preview','预览提示','','outline','id="key-indicator-preview" disabled')}
+        </div>
+      </section>
       <section id="mcp-settings" data-settings-panel="mcp" hidden>
         ${panelHead('MCP')}
         <div class="setting-row mcp-switch-row">
@@ -258,9 +290,49 @@ function paintSettingsSection(main){
   panel.dataset.mounted='true';
   if(section==='screenshot'){
     mountHotkeySettings($('#hotkey-form',panel),{request,onUpdate:status=>screenshotTimeline?.showNative(status)});
+  }else if(section==='keyboard'){
+    mountKeyIndicatorSettings(panel);
   }else if(section==='mcp'){
     mountMcpSettings(panel);
   }
+}
+
+function mountKeyIndicatorSettings(panel){
+  const endpoint='/api/draft/key-indicator';
+  const enabled=$('#key-indicator-enable',panel);
+  const preview=$('#key-indicator-preview',panel);
+  const feedback=$('#key-indicator-feedback',panel);
+  const selects=['style','position','size'].map(key=>[key,$('#key-indicator-'+key,panel)]);
+  let settings, available=false;
+
+  function message(text='',error=false){
+    feedback.textContent=text;
+    feedback.classList.toggle('error',error);
+  }
+  function paint(busy=false){
+    if(settings){
+      enabled.setAttribute('aria-checked',String(settings.enabled));
+      for(const [key,control] of selects) control.value=settings[key];
+    }
+    for(const control of [enabled,preview,...selects.map(([,control])=>control)]) control.disabled=busy||!available;
+  }
+  async function update(body){
+    paint(true);
+    message();
+    try{
+      const data=await request(endpoint,{method:'POST',body:JSON.stringify(body)});
+      if(!body.preview) ({settings,available}=data);
+    }catch(error){message(error.message,true);}
+    finally{paint();}
+  }
+  enabled.addEventListener('click',()=>void update({...settings,enabled:!settings.enabled}));
+  for(const [key,control] of selects) control.addEventListener('change',()=>void update({...settings,[key]:control.value}));
+  preview.addEventListener('click',()=>void update({preview:true}));
+  void request(endpoint).then(data=>{
+    ({settings,available}=data);
+    paint();
+    if(!available) message('锁定键提示需要 Windows 桌面组件');
+  }).catch(error=>message(error.message,true));
 }
 
 function chartStyleControl(key,title){

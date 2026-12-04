@@ -17,6 +17,22 @@ HOTKEY_TEXT = "Ctrl+Alt+Shift+S"
 _HOTKEY_MODIFIERS = {"Ctrl": 0x02, "Alt": 0x01, "Shift": 0x04}
 
 
+KEY_INDICATOR_DEFAULTS = {"enabled": False, "style": "dark", "position": "top-left", "size": "medium"}
+_KEY_INDICATOR_OPTIONS = {
+    "style": ("dark", "light", "green"),
+    "position": ("top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"),
+    "size": ("small", "medium", "large"),
+}
+
+
+def validate_key_indicator(settings):
+    if (not isinstance(settings, dict) or settings.keys() != KEY_INDICATOR_DEFAULTS.keys()
+            or type(settings["enabled"]) is not bool
+            or any(settings[key] not in values for key, values in _KEY_INDICATOR_OPTIONS.items())):
+        raise ValueError("锁定键提示设置无效")
+    return settings
+
+
 def parse_hotkey(value):
     if not isinstance(value, str) or len(value) > 48:
         raise ValueError("请输入截图快捷键，例如 Ctrl+Alt+S")
@@ -40,6 +56,7 @@ try {
         (Join-Path $sourceDirectory 'windows_selection.cs')
         (Join-Path $sourceDirectory 'windows_capture_toolbar.cs')
         (Join-Path $sourceDirectory 'windows_clipboard_confirmation.cs')
+        (Join-Path $sourceDirectory 'windows_key_indicator.cs')
     )
     Add-Type -LiteralPath $sources -ReferencedAssemblies @(
         'System.dll', 'System.Core.dll', 'System.Drawing.dll',
@@ -48,7 +65,7 @@ try {
     [FocusTimeDraft.DesktopHost]::Run(
         $env:FOCUS_TIME_DRAFT_HOTKEY -eq '1', $env:FOCUS_TIME_HOTKEY_TEXT,
         [uint32]$env:FOCUS_TIME_HOTKEY_MODIFIERS, [uint32]$env:FOCUS_TIME_HOTKEY_KEY,
-        $env:FOCUS_TIME_HOTKEY_PATH
+        $env:FOCUS_TIME_HOTKEY_PATH, $env:FOCUS_TIME_KEY_INDICATOR_PATH, $env:FOCUS_TIME_KEY_INDICATOR
     )
 } catch {
     [Console]::Error.WriteLine($_.Exception.ToString())
@@ -62,6 +79,7 @@ class WindowsDrafts:
         self.add_screenshot = add_screenshot
         self.register_hotkey = register_hotkey
         self.hotkey_path = hotkey_path
+        self.key_indicator_path = hotkey_path.with_name("key-indicator.json") if hotkey_path else None
         self._hotkey = HOTKEY_TEXT
         self._state_lock = threading.Lock()
         self._write_lock = threading.Lock()
@@ -92,6 +110,11 @@ class WindowsDrafts:
             hotkey, modifiers, key = parse_hotkey(self._hotkey)
             powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
             try:
+                indicator = self._read_key_indicator()
+            except (ValueError, OSError):
+                logging.exception("读取锁定键提示设置失败，使用默认设置")
+                indicator = KEY_INDICATOR_DEFAULTS
+            try:
                 self._process = subprocess.Popen(
                     [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-STA",
                      "-Command", _DESKTOP_COMMAND],
@@ -101,7 +124,9 @@ class WindowsDrafts:
                          "FOCUS_TIME_HOTKEY_TEXT": hotkey,
                          "FOCUS_TIME_HOTKEY_MODIFIERS": str(modifiers),
                          "FOCUS_TIME_HOTKEY_KEY": str(key),
-                         "FOCUS_TIME_HOTKEY_PATH": str(self.hotkey_path or "")},
+                         "FOCUS_TIME_HOTKEY_PATH": str(self.hotkey_path or ""),
+                         "FOCUS_TIME_KEY_INDICATOR_PATH": str(self.key_indicator_path or ""),
+                         "FOCUS_TIME_KEY_INDICATOR": json.dumps(indicator)},
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW,
                 )
@@ -158,6 +183,26 @@ class WindowsDrafts:
         hotkey, modifiers, key = parse_hotkey(value)
         self._request("hotkey", Hotkey=hotkey, Modifiers=modifiers, VirtualKey=key)
         return self.status()
+
+    def _read_key_indicator(self):
+        if self.key_indicator_path:
+            try:
+                return validate_key_indicator(json.loads(self.key_indicator_path.read_text(encoding="utf-8")))
+            except FileNotFoundError:
+                pass
+        return KEY_INDICATOR_DEFAULTS.copy()
+
+    def key_indicator_status(self):
+        status = self.status()
+        return {"settings": self._read_key_indicator(),
+                "available": bool(self.key_indicator_path) and status["available"]}
+
+    def configure_key_indicator(self, settings):
+        self._request("key_indicator", Indicator=validate_key_indicator(settings))
+        return self.key_indicator_status()
+
+    def preview_key_indicator(self):
+        self._request("preview_key_indicator")
 
     def _request(self, kind, **payload):
         with self._state_lock:
@@ -238,7 +283,7 @@ class WindowsDrafts:
                     self._finish_screenshot(event)
                 elif kind == "capture_result" and event.get("error"):
                     logging.warning("%s", event["error"])
-                elif kind in ("copy_result", "hotkey_result"):
+                elif kind in ("copy_result", "hotkey_result", "key_indicator_result"):
                     with self._state_lock:
                         pending = self._pending_request
                         if pending and pending[0] == event["request_id"]:
