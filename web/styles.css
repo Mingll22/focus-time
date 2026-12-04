@@ -225,15 +225,23 @@
 .settings-link[aria-current=page] {background:var(--blue-soft);color:var(--blue);font-weight:650}
 .settings-link:focus-visible {outline-offset:-3px}
 .settings-grid {
-  min-width:0;padding:clamp(16px,3vw,32px);container:settings-body / inline-size
+  min-width:0;padding:clamp(16px,2vw,28px);container:settings-body / inline-size
 }
-.settings-grid > [data-settings-panel] {max-inline-size:800px;margin-inline:auto}
 .settings-group + .settings-group {
   border-block-start:1px solid var(--line);margin-block-start:22px;padding-block-start:18px
 }
-.settings-group-heading {margin-block-end:10px}
+.settings-group-heading {display:flex;align-items:center;gap:5px;margin-block-end:8px}
 .settings-group-heading h2 {font-size:17px;font-weight:650}
-.settings-group-heading p {margin-block-start:4px;color:var(--muted);font-size:13px}
+.icon-button.contextual-help {
+  flex:none;inline-size:28px;block-size:28px;min-height:0;padding:0;
+  color:var(--muted);background:transparent;border-radius:7px
+}
+.contextual-help .icon {width:15px;height:15px}
+.icon-button.contextual-help:is(:hover,:focus-visible) {color:var(--blue);background:var(--blue-soft)}
+.icon-button.contextual-help:focus-visible {outline-offset:0}
+@media (pointer:coarse) {
+  .icon-button.contextual-help {inline-size:36px;block-size:36px}
+}
 .setting-row {
   display:grid;grid-template-columns:minmax(0,1fr) min(52%,304px);
   align-items:center;gap:16px;padding-block:8px

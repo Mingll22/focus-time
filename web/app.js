@@ -57,6 +57,10 @@ media.addEventListener('change',applyPrefs);applyPrefs();
 const timeText = timestamp => new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:prefs.hour12}).format(new Date(timestamp*1000));
 const intervalEndText=timestamp=>Math.abs(timestamp-dayDate(addDays(model.selectedDay,1)).getTime()/1000)<.01?(prefs.hour12?'次日凌晨12':'24:00'):timeText(timestamp);
 const tip = text => `data-tip="${escapeHTML(text)}"`;
+function contextualHelp(label,description){
+  return `<button type="button" class="icon-button contextual-help" aria-label="${escapeHTML(label)}"
+    aria-description="${escapeHTML(description)}" ${tip(description)}>${icon('info')}</button>`;
+}
 const button = (action,text,symbol='',type='soft',extra='') => `<button type="button" class="button ${type}" data-action="${action}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 const arrow = (action,label,symbol='chevron',extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" ${extra}>${icon(symbol)}</button>`;
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
@@ -190,7 +194,7 @@ function settingsGroup(id,title,description,content,hidden=false){
   return `<section class="settings-group" id="${id}" aria-labelledby="${id}-heading"${hidden?' hidden':''}>
     <header class="settings-group-heading">
       <h2 id="${id}-heading">${title}</h2>
-      <p>${description}</p>
+      ${contextualHelp(title+'说明',description)}
     </header>
     ${content}
   </section>`;
@@ -1349,6 +1353,11 @@ document.addEventListener('pointerover',e=>{const target=tipElement(e.target);if
 document.addEventListener('pointerout',e=>{const from=tipElement(e.target),to=tipElement(e.relatedTarget);if(from&&from!==to){if(to){from.classList.remove('chart-hovered');showTip(to);}else hideTip();}});
 document.addEventListener('focusin',e=>{const target=tipElement(e.target);if(target)showTip(target);});
 document.addEventListener('focusout',hideTip);
+document.addEventListener('click',event=>{
+  const help=event.target.closest('.contextual-help');
+  if(help)showTip(help);
+  else if(tipTarget?.classList.contains('contextual-help'))hideTip();
+});
 document.addEventListener('scroll',hideTip,true);addEventListener('resize',hideTip);
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){hideTip();$$('.filter-menu[open]').forEach(el=>el.open=false);}
