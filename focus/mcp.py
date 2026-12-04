@@ -26,7 +26,7 @@ SQLITE_MAX_INT = 9223372036854775807
 _NOTE_FIELDS = {
     "sequence": {"type": "integer", "minimum": 1},
     "created_at": {"type": "string", "format": "date-time"},
-    "note": {"type": "string", "maxLength": MAX_NOTE_CHARS},
+    "note": {"type": "string"},
 }
 _IMAGE_FIELD = {
     "type": ["object", "null"], "additionalProperties": False, "required": ["name", "url"],
@@ -352,7 +352,10 @@ def handle(message, drafts, url):
             settings = drafts.mcp_tool_settings()
             instructions = ["Focus Time 提供本机截图时间轴。"]
             if tool_enabled(settings, TOOL["name"]):
-                instructions.append("可按日期、编号、关键词和标签查询。有总结时间轴备注的请求时，优先读取 has_note=true、notes_only=true 的记录，并按 next_before 分页。只统计数量时使用 count_only。")
+                instructions.append(
+                    "可按日期、编号、关键词和标签查询。有总结时间轴备注的请求时，"
+                    "优先读取 has_note=true、notes_only=true 的记录，并按 next_before 分页。只统计数量时使用 count_only。"
+                )
             if tool_enabled(settings, CREATE["name"]):
                 instructions.append("用户要求保存总结时，可以新建备注；使用同一个 idempotency_key 重试同一次写入。")
             response["result"] = {"protocolVersion": version if version in VERSIONS else VERSIONS[0],
