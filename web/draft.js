@@ -171,6 +171,62 @@ function mountScreenshotNote(get, escapeHTML) {
   };
 }
 
+function mountScreenshotDivider(get) {
+  const panes = get('detail-panes');
+  const media = get('detail-media');
+  const divider = get('detail-divider');
+  let drag;
+
+  function limits() {
+    const styles = getComputedStyle(panes);
+    const minimum = parseFloat(styles.getPropertyValue('--split-min-image'));
+    const remaining = parseFloat(styles.getPropertyValue('--split-min-note'));
+    const maximum = Math.max(minimum, panes.clientHeight - divider.offsetHeight - remaining);
+    return {minimum, maximum};
+  }
+
+  function reportPosition() {
+    if (divider.hidden || !divider.offsetHeight) return;
+    const {minimum, maximum} = limits();
+    const fraction = maximum === minimum ? 0 : (media.offsetHeight - minimum) / (maximum - minimum);
+    divider.setAttribute('aria-valuenow', String(Math.round(Math.min(1, Math.max(0, fraction)) * 100)));
+  }
+
+  function resize(height) {
+    const {minimum, maximum} = limits();
+    const clamped = Math.min(maximum, Math.max(minimum, height));
+    panes.style.setProperty('--split-size', (clamped * 100 / panes.clientHeight) + '%');
+    panes.classList.add('has-custom-split');
+  }
+
+  divider.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    divider.focus({preventScroll:true});
+    divider.setPointerCapture(event.pointerId);
+    drag = {id:event.pointerId, y:event.clientY, lastY:event.clientY, height:media.offsetHeight};
+    divider.classList.add('is-dragging');
+    event.preventDefault();
+  });
+  divider.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId || event.clientY === drag.lastY) return;
+    drag.lastY = event.clientY;
+    resize(drag.height + event.clientY - drag.y);
+  });
+  divider.addEventListener('lostpointercapture', event => {
+    if (drag?.id !== event.pointerId) return;
+    drag = undefined;
+    divider.classList.remove('is-dragging');
+  });
+  divider.addEventListener('keydown', event => {
+    const directions = {ArrowUp:-16, ArrowDown:16, Home:-Infinity, End:Infinity};
+    const offset = directions[event.key];
+    if (offset === undefined) return;
+    event.preventDefault();
+    resize(media.offsetHeight + offset);
+  });
+  new ResizeObserver(reportPosition).observe(media);
+}
+
 function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, record, refresh, save}) {
   const dialog = get('tag-dialog');
   const list = get('tag-list');
@@ -378,6 +434,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const scroll = get('scroll');
   const note = get('note');
   const noteView = mountScreenshotNote(get, escapeHTML);
+  mountScreenshotDivider(get);
   const edits = new Map();
   const picked = new Set();
   const newNode = 'new';
@@ -600,6 +657,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const edit = edits.get(active);
     const writing = saving !== null || deleting !== null || Boolean(edit?.attachmentWriting);
     const attachment = edit?.attachment;
+    get('detail-media').hidden = !(item?.url || attachment);
+    get('detail-divider').hidden = !(item?.url || attachment?.preview);
     get('tag-controls').hidden = get('copy').hidden = get('delete').hidden = !item;
     get('tag-add-label').hidden = Boolean(item?.tags?.length);
     get('assign-tags').disabled = writing || selecting;
