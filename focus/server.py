@@ -254,7 +254,8 @@ class Handler(BaseHTTPRequestHandler):
                                          start=params.get("start", [None])[0],
                                          end=params.get("end", [None])[0],
                                          q=params.get("q", [None])[0],
-                                         tag=params.get("tag", [None])[0], **filters),
+                                         tag=params.get("tag", [None])[0],
+                                         tag_id=params.get("tag_id", [None])[0], **filters),
                        "native": self.native_status()})
         elif path == "/api/draft/tags":
             self.json({"items": drafts.list_tags()})

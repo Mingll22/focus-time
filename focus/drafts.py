@@ -877,7 +877,7 @@ class Drafts:
 
     def timeline(self, before=None, limit=30, start=None, end=None, q=None, *,
                  has_note=None, unread=None, sequence=None, timestamp_start=None, timestamp_end=None,
-                 tag=None, count_only=False, notes_only=False):
+                 tag=None, tag_id=None, count_only=False, notes_only=False):
         if not 1 <= limit <= MAX_TIMELINE_PAGE:
             raise ValueError(f"每页须为 1 至 {MAX_TIMELINE_PAGE} 条记录")
         filters, args = [], []
@@ -915,6 +915,10 @@ class Drafts:
                 filters.append("""EXISTS (SELECT 1 FROM timeline_tags AS link JOIN tags ON tags.id = link.tag_id
                                   WHERE link.node_id = timeline.id AND instr(tags.name_key, ?) > 0)""")
                 args.append(tag)
+        if tag_id is not None:
+            filters.append("""EXISTS (SELECT 1 FROM timeline_tags AS link
+                              WHERE link.node_id = timeline.id AND link.tag_id = ?)""")
+            args.append(_node_id(tag_id))
         if count_only and (before is not None or notes_only):
             raise ValueError("仅计数时不使用分页游标或备注模式")
         if before is not None:
