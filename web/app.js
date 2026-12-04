@@ -396,7 +396,7 @@ function screenshotLayout(){return `
               </div>
               <div class="screenshot-filter-date">
                 <button id="screenshot-range" type="button" aria-haspopup="dialog">
-                  ${icon('calendar')}<span>日期范围</span><small id="screenshot-range-value">全部日期</small>${icon('chevron')}
+                  ${icon('calendar')}<span>日期</span><small id="screenshot-range-value">全部日期</small>${icon('chevron')}
                 </button>
                 ${screenshotButton('range-clear','清除日期范围','close','hidden')}
               </div>

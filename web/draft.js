@@ -627,7 +627,17 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function paintFilters() {
-    get('range-value').textContent = dateRange ? dateRange.start + ' 至 ' + dateRange.end : '全部日期';
+    const rangeValue = get('range-value');
+    const rangeButton = get('range');
+    if (dateRange) {
+      const {start, end} = dateRange;
+      const sameYear = start.slice(0, 4) === end.slice(0, 4);
+      rangeValue.textContent = start === end ? start : start + ' 至 ' + (sameYear ? end.slice(5) : end);
+      rangeButton.setAttribute('aria-label', start === end ? '日期，' + start : '日期范围，' + start + ' 至 ' + end);
+    } else {
+      rangeValue.textContent = '全部日期';
+      rangeButton.removeAttribute('aria-label');
+    }
     get('range-clear').hidden = !dateRange;
     let filterLabel = dateRange ? '筛选，已选日期范围' : '筛选';
     for (const option of noteFilters) {
