@@ -57,7 +57,7 @@ _COUNT_FIELDS = {"count": {"type": "integer", "minimum": 0}}
 TOOL = {
     "name": "list_screenshot_timeline",
     "title": "读取截图时间轴",
-    "description": "可按日期范围、编号、是否有备注、备注关键词和标签筛选，组合条件取交集。结果按时间倒序排列。用 limit 显式限制本页结果条数，普通查询最多 50 条，内联图片最多 5 条。统计用 count_only，整理备注用 notes_only。",
+    "description": "可按日期范围、编号、是否有备注、备注关键词、涂鸦文字和标签筛选，组合条件取交集。结果按时间倒序排列。用 limit 显式限制本页结果条数，普通查询最多 50 条，内联图片最多 5 条。统计用 count_only，整理备注用 notes_only。",
     "inputSchema": {
         "type": "object", "additionalProperties": False,
         "properties": {
@@ -68,7 +68,7 @@ TOOL = {
                          "description": "true 仅返回有非空白备注的记录，false 仅返回无备注或备注纯空白的记录。省略时不限。"},
             "unread": {"type": "boolean", "description": "筛选未读或已读节点。省略时不限。"},
             "keyword": {"type": "string", "maxLength": MAX_NOTE_CHARS,
-                        "description": "搜索备注包含的文字，忽略关键词首尾空白和 ASCII 大小写。可与日期、编号及是否有备注组合。"},
+                        "description": "匹配备注或任一文本涂鸦包含的文字，忽略关键词首尾空白和 ASCII 大小写。可与日期、编号及是否有备注组合。"},
             "tag": {"type": "string", "maxLength": MAX_TAG_CHARS, "description": "匹配包含该文字的任一标签名，忽略英文大小写与首尾空白。留空时查询全部标签和无标签记录。"},
             "before": {"type": "string", "description": "Cursor returned by a prior call with the same filters."},
             "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "本页最多返回多少条记录。默认 20 条，范围 1–50；include_images=true 时默认与上限均为 5。"},
@@ -476,7 +476,7 @@ def handle(message, drafts, url):
             instructions = ["Focus Time 提供本机截图时间轴。"]
             if tool_enabled(settings, TOOL["name"]):
                 instructions.append(
-                    "可按日期、编号、关键词和标签查询。有总结时间轴备注的请求时，"
+                    "可按日期、编号、备注或涂鸦文字的关键词和标签查询。有总结时间轴备注的请求时，"
                     "优先读取 has_note=true、notes_only=true 的记录，并按 next_before 分页。只统计数量时使用 count_only。"
                 )
             if tool_enabled(settings, NODE["name"]):
