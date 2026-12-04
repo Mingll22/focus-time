@@ -246,8 +246,9 @@ namespace FocusTimeDraft
                 if (clipboardConfirmation != null)
                     clipboardConfirmation.Close();
                 Rectangle desktop = SystemInformation.VirtualScreen;
+                List<Rectangle> windows = DesktopImage.CaptureWindowBounds();
                 using (Bitmap snapshot = DesktopImage.Capture(desktop))
-                using (var selection = new SelectionOverlay(desktop, snapshot))
+                using (var selection = new SelectionOverlay(desktop, snapshot, windows))
                 {
                     overlay = selection;
                     Send(new { type = "capture_tags", request_id = ++captureNumber });
@@ -406,6 +407,64 @@ namespace FocusTimeDraft
 
     internal static class DesktopImage
     {
+        public static List<Rectangle> CaptureWindowBounds()
+        {
+            var windows = new List<Rectangle>();
+            IntPtr shellWindow = GetShellWindow();
+            // EnumWindows visits the top-level windows in stacking order before the overlay appears.
+            EnumWindows((window, unused) =>
+            {
+                if (!IsWindowVisible(window) || IsIconic(window) || window == shellWindow)
+                    return true;
+                var className = new StringBuilder(64);
+                GetClassName(window, className, className.Capacity);
+                switch (className.ToString())
+                {
+                    case "Progman":
+                    case "WorkerW":
+                    case "Shell_TrayWnd":
+                    case "Shell_SecondaryTrayWnd":
+                        return true;
+                }
+                int cloaked;
+                const int FrameBounds = 9, Cloaked = 14;
+                if (DwmGetWindowAttribute(window, Cloaked, out cloaked, sizeof(int)) == 0 && cloaked != 0)
+                    return true;
+                WindowRectangle rect;
+                if (DwmGetWindowAttribute(window, FrameBounds, out rect, Marshal.SizeOf(typeof(WindowRectangle))) != 0
+                    && !GetWindowRect(window, out rect))
+                    return true;
+                if (rect.Right > rect.Left && rect.Bottom > rect.Top)
+                    windows.Add(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
+                return true;
+            }, IntPtr.Zero);
+            return windows;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowRectangle
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        private delegate bool WindowCallback(IntPtr window, IntPtr parameter);
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(WindowCallback callback, IntPtr parameter);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr window, StringBuilder name, int length);
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out WindowRectangle rectangle);
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out WindowRectangle value, int size);
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+
         public static Bitmap Capture(Rectangle desktop)
         {
             var snapshot = new Bitmap(desktop.Width, desktop.Height, PixelFormat.Format24bppRgb);
