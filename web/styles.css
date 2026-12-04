@@ -389,7 +389,7 @@
   width:min(236px,calc(100% - 2 * var(--toolbar-edge)));min-width:0
 }
 .screenshot-list-menu .screenshot-filter-options {
-  width:min(272px,calc(100% - 2 * var(--toolbar-edge)));max-block-size:min(420px,64dvh);
+  width:min(272px,calc(100% - 2 * var(--toolbar-edge)));max-block-size:min(444px,64dvh);
   padding:0 10px 10px;overflow:auto;overscroll-behavior:contain;scroll-padding-block-start:48px
 }
 .screenshot-filter-heading {
