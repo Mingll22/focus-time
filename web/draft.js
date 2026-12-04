@@ -154,10 +154,17 @@ function mountScreenshotNote(get, escapeHTML) {
     outlineToggle.focus({preventScroll:true});
   });
 
+  function enter(record) {
+    currentRecord = record;
+    reading = record !== 'new';
+    outlineOpen = true;
+    reader.scrollTop = 0;
+  }
+
   return {
+    enter,
     paint(value, record) {
-      if (record === 'new' && currentRecord !== record) reading = false;
-      currentRecord = record;
+      if (currentRecord !== record) enter(record);
       paint(value, record);
     },
     focus() { (reading ? reader : note).focus({preventScroll:true}); },
@@ -757,6 +764,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       void saveNote(active);
       excludedActive = undefined;
     }
+    if (active !== id || (showSheet && !sheetOpen)) noteView.enter(id);
     active = id;
     sheetOpen = showSheet;
     paint();

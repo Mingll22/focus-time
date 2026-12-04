@@ -625,11 +625,17 @@
 .screenshot-note-toolbar {flex:none;display:flex;align-items:center;gap:5px;min-height:32px;margin-inline-start:auto}
 .screenshot-note-toolbar .segmented button {min-height:28px;padding:3px 10px}
 #screenshot-note-outline-toggle {
-  position:absolute;z-index:1;inset-block-start:0;inset-inline-end:0;width:38px;height:38px;
-  background:transparent;color:var(--blue)
+  position:absolute;z-index:1;inset:0 0 auto;width:100%;height:38px;
+  display:flex;align-items:center;justify-content:flex-end;padding:0 10.5px;
+  border-radius:0;background:transparent;color:var(--blue)
 }
 #screenshot-note-outline-toggle .icon {width:17px;height:17px}
 #screenshot-note-outline-toggle:is(:hover,:focus-visible) {background:var(--blue-soft);outline-offset:-3px}
+.screenshot-note-outline-title {
+  position:absolute;inset-inline-start:14px;color:var(--muted);font-size:12px;font-weight:650;
+  opacity:0;transition:opacity .12s ease
+}
+#screenshot-note-outline-toggle[aria-expanded=true] .screenshot-note-outline-title {opacity:1;transition-delay:.07s}
 .screenshot-note-reading {
   --outline-width:clamp(132px,26%,218px);
   position:relative;display:flex;min-height:0
@@ -648,16 +654,12 @@
   background:var(--panel);border-color:var(--line);box-shadow:0 2px 8px #18302512
 }
 .screenshot-note-outline {
-  position:absolute;inset:0;display:flex;flex-direction:column;min-height:0;padding:7px;
+  position:absolute;inset:38px 0 0;display:flex;flex-direction:column;min-height:0;padding:0 7px 7px;
   color:var(--ink);opacity:0;visibility:hidden;transform:translateX(6px);
   transition:opacity .12s ease,transform .16s ease,visibility 0s linear .16s
 }
 .screenshot-note-reading.has-outline .screenshot-note-outline {
   opacity:1;visibility:visible;transform:none;transition-delay:.06s,.03s,0s
-}
-.screenshot-note-outline h3 {
-  margin:0 7px 5px;min-height:28px;display:flex;align-items:center;padding-inline-end:32px;
-  color:var(--muted);font-size:12px;font-weight:650
 }
 .screenshot-note-outline-links {overflow:auto;overscroll-behavior:contain}
 .screenshot-note-outline button {
@@ -674,7 +676,7 @@
   .screenshot-note-reading {--outline-width:clamp(108px,40%,175px)}
 }
 @media (prefers-reduced-motion:reduce) {
-  .screenshot-note-outline-float,.screenshot-note-outline {transition:none}
+  .screenshot-note-outline-float,.screenshot-note-outline-title,.screenshot-note-outline {transition:none}
 }
 .screenshot-note-actions {justify-content:flex-end;min-height:22px;margin-top:4px}
 .screenshot-note-actions:not(:has(#screenshot-note-status:not(:empty),button:not([hidden]))) {display:none}
