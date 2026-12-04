@@ -400,9 +400,7 @@
 .screenshot-tag-search input {min-width:0;width:100%}
 .screenshot-tag-dialog[open] {display:flex;flex-direction:column;gap:12px}
 .screenshot-tag-form {display:flex;align-items:center;gap:8px}
-.screenshot-tag-head {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:clamp(8px,2vw,14px)}
-.screenshot-tag-head h2 {font-size:19px;margin:0}
-.screenshot-tag-dialog.is-assigning .screenshot-tag-head {grid-template-columns:minmax(0,1fr) auto}
+.screenshot-tag-head {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:clamp(8px,2vw,14px)}
 .screenshot-tag-head-actions {flex:none}
 #screenshot-tag-save {background:var(--blue);color:var(--on-accent,#fff)}
 #screenshot-tag-save:hover:not(:disabled) {background:var(--green)}
@@ -431,6 +429,7 @@
 .screenshot-tag-new-row {background:var(--input);border-color:var(--line);margin-bottom:4px;cursor:text}
 .screenshot-tag-new-row:focus-within {box-shadow:inset 0 0 0 1px var(--blue),0 0 0 2px var(--blue-soft)}
 .screenshot-tag-new-row .screenshot-tag-mark {cursor:pointer}
+.screenshot-tag-new-row > .icon {flex:none;width:16px;height:16px;color:var(--muted);pointer-events:none}
 #screenshot-tag-new-name {
   flex:1;min-width:0;padding:3px 0;border:0;outline:none;background:transparent
 }

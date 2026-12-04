@@ -234,10 +234,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     selected = new Set(node?.tags?.map(tag => tag.id));
     tags = [];
     loaded = false;
-    dialog.classList.toggle('is-assigning', Boolean(item));
-    const title = get('tag-title');
-    title.textContent = item ? '记录标签' : '标签管理';
-    title.classList.toggle('sr-only', Boolean(item));
+    dialog.setAttribute('aria-label', item ? '记录标签' : '标签管理');
     form.hidden = Boolean(item);
     newRow.hidden = !item;
     newName.value = '';
