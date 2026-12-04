@@ -106,9 +106,8 @@ class McpHttpTests(unittest.TestCase):
         token = enabled["token"]
         status, discovery, _ = self.rpc(token, "tools/list")
         self.assertEqual(status, 200)
-        tool, = discovery["result"]["tools"]
-        self.assertEqual(enabled["tools"][0], {**tool, "enabled": True})
-        self.assertEqual([item["enabled"] for item in enabled["tools"]], [True, False, False, False])
+        tool, *other_tools = discovery["result"]["tools"]
+        self.assertEqual(enabled["tools"], [{**entry, "enabled": True} for entry in (tool, *other_tools)])
         self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], enabled["tools"])
         self.assertEqual(tool["title"], "读取截图时间轴")
         self.assertIn("备注关键词", tool["description"])
@@ -120,13 +119,14 @@ class McpHttpTests(unittest.TestCase):
             self.assertEqual(self.request("POST", "/api/draft/mcp", invalid)[0], 400)
         status, body, _ = self.request("POST", "/api/draft/mcp", {"tool": name, "enabled": False})
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["tools"], [{**item, "enabled": False} for item in enabled["tools"]])
-        self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], [])
+        limited = [{**item, "enabled": item["name"] != name} for item in enabled["tools"]]
+        self.assertEqual(json.loads(body)["tools"], limited)
+        self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], other_tools)
         self.assertEqual(self.rpc(token, "tools/call", {"name": name, "arguments": {}})[1]["error"]["code"], -32602)
         self.stop_server()
         self.start_server()
-        self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], [{**item, "enabled": False} for item in enabled["tools"]])
-        self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], [])
+        self.assertEqual(json.loads(self.request("GET", "/api/draft/mcp")[1])["tools"], limited)
+        self.assertEqual(self.rpc(token, "tools/list")[1]["result"]["tools"], other_tools)
         status, body, _ = self.request("POST", "/api/draft/mcp", {"enabled": False})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["tools"], [])
@@ -135,12 +135,12 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         restored = json.loads(body)
         self.assertNotEqual(restored["token"], token)
-        self.assertEqual(restored["tools"], [{**item, "enabled": False} for item in enabled["tools"]])
-        self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], [])
+        self.assertEqual(restored["tools"], limited)
+        self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], other_tools)
         status, body, _ = self.request("POST", "/api/draft/mcp", {"tool": name, "enabled": True})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["tools"], enabled["tools"])
-        self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], [tool])
+        self.assertEqual(self.rpc(restored["token"], "tools/list")[1]["result"]["tools"], [tool, *other_tools])
         self.assertNotIn("error", self.rpc(restored["token"], "tools/call", {"name": name, "arguments": {}})[1])
 
     def test_negotiation_discovery_and_protocol_errors(self):
@@ -157,7 +157,7 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual((code, data), (202, b""))
         self.assertEqual(self.rpc(token, "ping", headers={"MCP-Protocol-Version": "bad"})[0], 400)
         code, body, _ = self.rpc(token, "tools/list")
-        tool, = body["result"]["tools"]
+        tool = body["result"]["tools"][0]
         self.assertEqual(tool["name"], "list_screenshot_timeline")
         self.assertEqual(tool["title"], "读取截图时间轴")
         self.assertIn("keyword", tool["inputSchema"]["properties"])
@@ -182,6 +182,7 @@ class McpHttpTests(unittest.TestCase):
 
         args = {"note": "有图", "created_at": "2024-03-01T12:00:00+08:00",
                 "image": {"mimeType": "image/png", "data": base64.b64encode(png()).decode()}}
+        toggle(create, False)
         self.assertEqual(tool(create, args)[1]["error"]["code"], -32602)
         self.assertEqual(tool(create, args, auth="wrong")[0], 401)
         self.assertEqual(self.drafts.timeline()["items"], [])
@@ -397,9 +398,10 @@ class McpHttpTests(unittest.TestCase):
         instructions = self.rpc(token, "initialize", params)[1]["result"]["instructions"]
         self.assertIn("总结时间轴备注", instructions)
         self.assertIn("notes_only", instructions)
-        self.assertNotIn("idempotency_key", instructions)
+        self.assertIn("idempotency_key", instructions)
+        self.request("POST", "/api/draft/mcp", {"tool": "create_screenshot_timeline_node", "enabled": False})
+        self.assertNotIn("idempotency_key", self.rpc(token, "initialize", params)[1]["result"]["instructions"])
         self.request("POST", "/api/draft/mcp", {"tool": "create_screenshot_timeline_node", "enabled": True})
-        self.assertIn("idempotency_key", self.rpc(token, "initialize", params)[1]["result"]["instructions"])
         tools = self.rpc(token, "tools/list")[1]["result"]["tools"]
         self.assertTrue(all(tool["outputSchema"]["type"] == "object" for tool in tools))
         self.assertEqual(tools[1]["inputSchema"]["properties"]["note"]["maxLength"], 2000)

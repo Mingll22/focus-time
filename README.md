@@ -118,7 +118,7 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 
 MCP 初始化会说明当前启用工具能处理的时间轴任务。普通列表每条包含编号、北京时间、完整备注、版本 `note_revision`、标签名称和图片信息。图片与记录通过结构化结果中的 `content_index` 关联。所有工具声明 `outputSchema`。集成客户端可优先读取 `structuredContent`，服务仍按 MCP 兼容性约定在 `content` 中提供一份 JSON 文本。
 
-写入工具默认关闭，需在「设置 → MCP → MCP 工具」逐项启用。各开关独立保存；关闭 MCP 后再开启仍保留工具选择。使用同一授权值的客户端可调用已启用的工具：
+首次开启 MCP 时默认启用全部工具，包括写入工具。可在「设置 → MCP → MCP 工具」独立关闭任一工具。各开关独立保存；关闭 MCP 后再开启仍保留工具选择。使用同一授权值的客户端可调用已启用的工具：
 
 | 工具 | 参数与行为 |
 | --- | --- |

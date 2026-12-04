@@ -114,7 +114,7 @@ TOOLS = [TOOL, CREATE, UPDATE, DELETE]
 
 
 def tool_enabled(settings, name):
-    return settings.get(name, name == TOOL["name"])
+    return settings.get(name, True)
 
 
 def _timestamp(value):
