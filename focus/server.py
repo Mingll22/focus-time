@@ -253,8 +253,11 @@ class Handler(BaseHTTPRequestHandler):
             self.json({**drafts.timeline(before=before, limit=limit,
                                          start=params.get("start", [None])[0],
                                          end=params.get("end", [None])[0],
-                                         q=params.get("q", [None])[0], **filters),
+                                         q=params.get("q", [None])[0],
+                                         tag=params.get("tag", [None])[0], **filters),
                        "native": self.native_status()})
+        elif path == "/api/draft/tags":
+            self.json({"items": drafts.list_tags()})
         elif path == "/api/draft/timeline/legacy-text":
             self.send_bytes(drafts.legacy_text().encode(), "text/plain; charset=utf-8",
                             filename="focus-time-legacy-draft.txt", same_origin=True)
@@ -419,6 +422,18 @@ class Handler(BaseHTTPRequestHandler):
             self.json(drafts.import_path(body.get("path"), node_id=node_id, note=body.get("note")))
         elif path == "/api/draft/timeline/create":
             self.json(drafts.create_note(body.get("note", "")))
+        elif path == "/api/draft/tags":
+            if set(body) == {"name"}:
+                self.json(drafts.save_tag(body["name"]))
+            elif set(body) == {"id", "name"} and isinstance(body["id"], str):
+                self.json(drafts.save_tag(body["name"], body["id"]))
+            else:
+                raise ValueError("请提供标签名称和可选编号")
+        elif path == "/api/draft/tags/delete":
+            drafts.delete_tag(body.get("id"))
+            self.json({"deleted": True})
+        elif path == "/api/draft/timeline/tags":
+            self.json(drafts.set_node_tags(body.get("id"), body.get("tag_ids")))
         elif path == "/api/draft/timeline/note":
             self.json(drafts.update_note(body.get("id"), body.get("note")))
         elif path == "/api/draft/timeline/delete":
@@ -521,7 +536,7 @@ def main():
             server.draft_error = "草稿存储无法打开，请查看本机服务日志"
         if os.name == "nt" and server.drafts:
             server.native_drafts = WindowsDrafts(
-                server.drafts.add_screenshot,
+                server.drafts.add_screenshot, list_tags=server.drafts.list_tags,
                 hotkey_path=server.drafts.database.with_name("screenshot-hotkey.txt"),
                 register_hotkey=not args.no_screenshot_hotkey,
             )

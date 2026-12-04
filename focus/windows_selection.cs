@@ -83,6 +83,7 @@ namespace FocusTimeDraft
         private readonly CaptureToolbar.IconButton noteButton;
         private readonly CapturePanel notePanel;
         private readonly TextBox noteInput;
+        private readonly ComboBox tagPicker;
         private readonly Font noteFont = new Font("Microsoft YaHei UI", 10);
         private readonly Font noteLabelFont = new Font("Microsoft YaHei UI", 9, FontStyle.Bold);
         private readonly List<Annotation> annotations = new List<Annotation>();
@@ -114,6 +115,24 @@ namespace FocusTimeDraft
         public Rectangle Selection { get; private set; }
         public bool Pin { get; private set; }
         public string Note { get { return noteInput.Text; } }
+        public string TagId
+        {
+            get
+            {
+                var tag = tagPicker.SelectedItem as CaptureTag;
+                return tag == null ? null : tag.Id;
+            }
+        }
+
+        public void SetTags(CaptureTag[] tags, string error)
+        {
+            tagPicker.Items.Clear();
+            tagPicker.Items.Add(error ?? "无标签");
+            if (tags != null)
+                tagPicker.Items.AddRange(tags);
+            tagPicker.SelectedIndex = 0;
+            tagPicker.Enabled = tagPicker.Items.Count > 1;
+        }
 
         public SelectionOverlay(Rectangle desktop, Bitmap snapshot)
         {
@@ -167,7 +186,7 @@ namespace FocusTimeDraft
             undoButton.Enabled = false;
             removeButton = toolbar.AddButton(CaptureIcon.Remove, "删除当前标注（Delete）", RemoveSelectedAnnotation);
             removeButton.Enabled = false;
-            noteButton = toolbar.AddButton(CaptureIcon.Note, "截图备注", ToggleNote);
+            noteButton = toolbar.AddButton(CaptureIcon.Note, "截图备注和标签", ToggleNote);
             toolbar.AddButton(CaptureIcon.Pin, "置顶截图", () => CompleteCapture(pin: true));
             toolbar.AddSeparator();
             toolbar.AddButton(CaptureIcon.Cancel, "取消（Esc）", CancelCapture);
@@ -194,7 +213,7 @@ namespace FocusTimeDraft
 
             notePanel = new CapturePanel
             {
-                AccessibleName = "截图备注", Size = new Size(toolbar.Width, 117), Visible = false,
+                AccessibleName = "截图备注", Size = new Size(toolbar.Width, 144), Visible = false,
             };
             var noteLabel = new Label
             {
@@ -207,7 +226,20 @@ namespace FocusTimeDraft
                 Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical,
                 BorderStyle = BorderStyle.None, MaxLength = 2000, AccessibleName = "截图备注",
             };
+            var tagLabel = new Label
+            {
+                Text = "标签", Font = noteLabelFont, AutoSize = true, Location = new Point(12, 113),
+            };
+            tagPicker = new ComboBox
+            {
+                AccessibleName = "标签", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat,
+                Font = noteFont, Location = new Point(62, 109), Width = notePanel.Width - 74,
+                BackColor = notePanel.BackColor, ForeColor = CapturePanel.Ink, MaxDropDownItems = 12,
+            };
+            SetTags(null, "正在读取标签…");
             notePanel.Controls.Add(noteLabel);
+            notePanel.Controls.Add(tagLabel);
+            notePanel.Controls.Add(tagPicker);
             notePanel.Controls.Add(noteInput);
             Controls.Add(notePanel);
         }
@@ -1088,7 +1120,7 @@ namespace FocusTimeDraft
 
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
         {
-            if (keyData == Keys.Enter && !noteInput.Focused && (textInput == null || !textInput.Focused))
+            if (keyData == Keys.Enter && !noteInput.Focused && !tagPicker.Focused && (textInput == null || !textInput.Focused))
             {
                 CompleteCapture(pin: false);
                 return true;
