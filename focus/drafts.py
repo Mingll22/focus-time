@@ -394,9 +394,12 @@ class Drafts:
                 self._migrate_legacy(db)
                 db.execute("""
                     CREATE TABLE IF NOT EXISTS tags (
-                        id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE
+                        id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+                        created_at REAL NOT NULL
                     )
                 """)
+                if not any(column["name"] == "created_at" for column in db.execute("PRAGMA table_info(tags)")):
+                    db.execute("ALTER TABLE tags ADD COLUMN created_at REAL NOT NULL DEFAULT 0")
                 db.execute("""
                     CREATE TABLE IF NOT EXISTS timeline_tags (
                         node_id TEXT NOT NULL REFERENCES timeline(id) ON DELETE CASCADE,
@@ -511,7 +514,7 @@ class Drafts:
 
     def list_tags(self):
         with closing(self._connect()) as db:
-            return [dict(row) for row in db.execute("SELECT id, name FROM tags ORDER BY name_key")]
+            return [dict(row) for row in db.execute("SELECT id, name FROM tags ORDER BY created_at DESC, rowid DESC")]
 
     def save_tag(self, name, tag_id=None):
         name = _tag_text(name)
@@ -519,7 +522,8 @@ class Drafts:
             with closing(self._connect()) as db, db:
                 if tag_id is None:
                     tag_id = uuid.uuid4().hex
-                    db.execute("INSERT INTO tags VALUES (?, ?, ?)", (tag_id, name, name.translate(_TAG_CASE)))
+                    db.execute("INSERT INTO tags (id, name, name_key, created_at) VALUES (?, ?, ?, ?)",
+                               (tag_id, name, name.translate(_TAG_CASE), time.time()))
                 elif not db.execute("UPDATE tags SET name = ?, name_key = ? WHERE id = ?",
                                     (name, name.translate(_TAG_CASE), _node_id(tag_id))).rowcount:
                     raise DraftImageMissing("找不到这个标签")
@@ -551,7 +555,7 @@ class Drafts:
         rows = db.execute(f"""
             SELECT link.node_id, tags.id, tags.name FROM timeline_tags AS link
             JOIN tags ON tags.id = link.tag_id WHERE link.node_id IN ({placeholders})
-            ORDER BY tags.name_key
+            ORDER BY tags.created_at DESC, tags.rowid DESC
         """, node_ids)
         result = {}
         for row in rows:

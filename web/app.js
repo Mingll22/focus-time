@@ -390,9 +390,13 @@ function screenshotLayout(){return `
                 ${icon('calendar')}<span>日期范围<small id="screenshot-range-value">全部日期</small></span>${icon('chevron')}
               </button>
               <button id="screenshot-range-clear" type="button" hidden>清除日期范围</button>
-              <label class="screenshot-tag-filter search-field">
-                ${icon('tag')}<input id="screenshot-tag-filter" type="search" aria-label="按标签筛选" placeholder="全部标签" maxlength="64">
-              </label>
+              <div class="screenshot-tag-filter screenshot-search-control">
+                <label class="search-field">${icon('tag')}
+                  <input id="screenshot-tag-filter" type="text" role="searchbox" inputmode="search"
+                    aria-label="按标签筛选" placeholder="搜索标签" maxlength="64">
+                </label>
+                ${screenshotButton('tag-filter-clear','清除标签筛选','close','hidden')}
+              </div>
               <div class="screenshot-note-filters" role="group" aria-label="是否有备注">
                 <button type="button" data-has-note="" aria-pressed="true">不限备注${icon('check')}</button>
                 <button type="button" data-has-note="true" aria-pressed="false">有备注${icon('check')}</button>
@@ -429,7 +433,6 @@ function screenshotLayout(){return `
             <h2><time id="screenshot-detail-time"></time><span id="screenshot-detail-new" hidden>新建记录</span></h2>
           </div>
           <div class="screenshot-actions">
-            ${screenshotButton('assign-tags','设置记录标签','tag','aria-haspopup="dialog" hidden')}
             ${screenshotButton('attach','添加图片','image','hidden')}
             ${screenshotButton('copy','复制图文','copy','disabled')}
             ${screenshotButton('delete','删除记录','trash')}
@@ -440,7 +443,13 @@ function screenshotLayout(){return `
           </div>
         </div>
         <div class="screenshot-scroll screenshot-detail-scroll">
-          <div class="screenshot-tag-chips" id="screenshot-tag-chips" aria-label="记录标签" hidden></div>
+          <div class="screenshot-tag-controls" id="screenshot-tag-controls" hidden>
+            <div class="screenshot-tag-chips" id="screenshot-tag-chips" aria-label="记录标签" hidden></div>
+            <button type="button" class="screenshot-tag-add" id="screenshot-assign-tags"
+              aria-label="添加或移除记录标签" aria-haspopup="dialog" ${tip('设置记录标签')}>
+              ${icon('plus')}<span id="screenshot-tag-add-label">添加标签</span>
+            </button>
+          </div>
           <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
             <img id="screenshot-preview" alt="">
           </button>
@@ -471,7 +480,11 @@ function screenshotLayout(){return `
       <label class="search-field screenshot-tag-search">${icon('search')}
         <input id="screenshot-tag-search" type="search" aria-label="搜索标签" placeholder="搜索标签" maxlength="64">
       </label>
-      ${screenshotButton('tag-close','关闭标签窗口','close')}
+      <div class="screenshot-actions screenshot-tag-head-actions">
+        ${screenshotButton('tag-create','新建标签','plus','aria-controls="screenshot-tag-form" aria-expanded="false" hidden')}
+        ${screenshotButton('tag-close','关闭标签窗口','close')}
+        ${screenshotButton('tag-save','保存标签','save','hidden')}
+      </div>
     </div>
     <div class="screenshot-tag-list" id="screenshot-tag-list"></div>
     <p class="save-feedback" id="screenshot-tag-feedback" role="status"></p>
@@ -481,9 +494,6 @@ function screenshotLayout(){return `
       <button class="button soft" id="screenshot-tag-submit" type="submit">新建</button>
       ${screenshotButton('tag-cancel-edit','取消重命名','close','hidden')}
     </form>
-    <div class="screenshot-tag-footer" id="screenshot-tag-footer" hidden>
-      ${button('screenshot-tag-save','保存标签','check','primary','id="screenshot-tag-save"')}
-    </div>
   </dialog>
   <dialog class="screenshot-viewer" id="screenshot-viewer" aria-label="查看截图"></dialog>`;}
 
