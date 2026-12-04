@@ -64,7 +64,7 @@ const button = (action,text,symbol='',type='soft',extra='') => `<button type="bu
 const arrow = (action,label,symbol='chevron',extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" ${extra}>${icon(symbol)}</button>`;
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
 const settingsSections = [
-  ['focus','专注','target'], ['screenshot','截图','camera'], ['mcp','MCP','link'],
+  ['focus','专注','target'], ['keyboard','键盘','keyboard'], ['mcp','MCP','link'],
   ['export','导出','download'], ['display','显示','computer'], ['about','关于','info'],
 ];
 
@@ -150,10 +150,15 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
     <section class="panel day-preview" id="day-records">${panelHead('当天记录',timelineLegend())}<div id="timeline"></div><details class="disclosure record-disclosure"><summary>时间片段 <span id="interval-count"></span>${icon('chevron')}</summary>${collectionToolbar('record')}<div id="interval-table" class="table-scroll"></div></details><details class="disclosure"><summary>当日输入与计时说明 ${icon('chevron')}</summary><div id="input-counts"></div><div class="notice-box" id="detail-notice"></div></details></section>
   </div>`;}
 function timelineLegend(){return `<div class="timeline-legend">${[['active','专注工作'],['away','离开/锁屏'],['paused','手动暂停'],['offline','未记录']].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
+function settingsRow(label,control,{labelId='',className=''}={}){
+  return `<div class="setting-row${className?' '+className:''}">
+    <h3${labelId?' id="'+labelId+'"':''}>${label}</h3>
+    ${control}
+  </div>`;
+}
 function settingControl(key,title,min,max,step){
   const value=queuedFocusSettings.get(key)??applyingFocusSettings?.[key]??model.status?.settings[key]??(key==='idle_minutes'?5:240);
-  return `<div class="setting-row">
-    <h3><label for="${key}">${title}</label></h3>
+  return settingsRow(`<label for="${key}">${title}</label>`,`
     <div class="setting-edit">
       <div class="stepper">
         <div class="stepper-controls">
@@ -164,61 +169,101 @@ function settingControl(key,title,min,max,step){
         <span class="unit">分钟</span>
       </div>
       <input class="range-input" type="range" min="${min}" max="${max}" step="1" value="${value}" data-sync="${key}" aria-label="${title}滑块">
-      <div class="range-labels"><span>${min}</span><span>${max}${key==='daily_goal_minutes'?'（24 小时）':''}</span></div>
+      <div class="range-labels"><span>${min}</span><span>${max}</span></div>
     </div>
-  </div>`;
+  `);
 }
 function appearanceOptions(key,options){const labels={theme:'主题模式',palette:'配色',hour12:'时间显示格式'};return `<div class="segmented" aria-label="${labels[key]}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
+function keyIndicatorMenu(key,title,options){
+  const id='key-indicator-'+key;
+  return settingsRow(title,`
+    <details class="filter-menu key-indicator-menu" id="${id}">
+      <summary class="key-indicator-select" aria-labelledby="${id}-label ${id}-value" aria-disabled="true" tabindex="-1">
+        <span id="${id}-value">${options[0][1]}</span>${icon('chevron')}
+      </summary>
+      <div class="filter-options" role="group" aria-labelledby="${id}-label">
+        ${options.map(([value,label])=>`<button type="button" data-value="${value}" aria-pressed="false">
+          <span>${label}</span>${icon('check')}
+        </button>`).join('')}
+      </div>
+    </details>
+  `,{labelId:id+'-label'});
+}
+function settingsGroup(id,title,description,content,hidden=false){
+  return `<section class="settings-group" id="${id}" aria-labelledby="${id}-heading"${hidden?' hidden':''}>
+    <header class="settings-group-heading">
+      <h2 id="${id}-heading" tabindex="0" aria-description="${escapeHTML(description)}" ${tip(description)}>${title}</h2>
+    </header>
+    ${content}
+  </section>`;
+}
 function settingsLayout(){
   return `${pageHeading('设置')}
     <div class="panel settings-layout workspace-fill">
       <nav class="settings-nav" aria-label="设置分类">
         ${settingsSections.map(([id,label,symbol])=>`<a class="settings-link" href="#settings/${id}" data-settings-link="${id}">${icon(symbol)}<span>${label}</span></a>`).join('')}
       </nav>
-      <div class="panel settings-grid">
+      <div class="settings-grid">
       <section data-settings-panel="focus" hidden>
-        <form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>
+        ${settingsGroup('focus-timing','专注计时','设置多久没有操作算作离开，以及每天的专注时长目标。',`
+          <form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>
           ${settingControl('idle_minutes','离开阈值',1,60,1)}
           ${settingControl('daily_goal_minutes','每日目标',15,1440,15)}
           <p id="settings-feedback" class="save-feedback" aria-live="polite"></p>
-        </form>
+          </form>
+        `)}
       </section>
-      <section data-settings-panel="screenshot" hidden>
-        ${panelHead('截图')}
-        <form id="hotkey-form">
-          <div class="setting-row">
-            <h3 id="hotkey-title">截图快捷键</h3>
+      <section data-settings-panel="keyboard" hidden>
+        ${settingsGroup('keyboard-shortcuts','快捷键','设置在 Windows 中启动截图的组合键。浏览器关闭后仍可使用。',`
+          <form id="hotkey-form">
+          ${settingsRow('截图快捷键',`
             <button type="button" class="button outline hotkey-capture" id="screenshot-hotkey"
               aria-labelledby="hotkey-title hotkey-capture-label" aria-describedby="hotkey-feedback"
               title="录入截图快捷键" disabled>
               ${icon('keyboard')}<span id="hotkey-capture-label">读取中…</span>
             </button>
-          </div>
+          `,{labelId:'hotkey-title'})}
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
-        </form>
+          </form>
+        `)}
+        ${settingsGroup('keyboard-lock-keys','锁定键提示','切换 Caps Lock、Num Lock 或 Scroll Lock 时，在屏幕上显示按键状态。',`
+        ${settingsRow('显示提示',`
+          <div class="key-indicator-top-actions">
+            <button type="button" id="key-indicator-enable" class="switch" role="switch"
+              aria-labelledby="key-indicator-title" aria-checked="false" disabled></button>
+            ${button('key-indicator-preview','预览提示','','outline','id="key-indicator-preview" disabled')}
+          </div>
+        `,{labelId:'key-indicator-title'})}
+        ${keyIndicatorMenu('style','样式',[['dark','深色'],['light','浅色'],['green','森林绿']])}
+        ${keyIndicatorMenu('position','位置',[
+          ['top-left','左上'],['top-center','顶部居中'],['top-right','右上'],
+          ['bottom-left','左下'],['bottom-center','底部居中'],['bottom-right','右下'],
+        ])}
+        ${keyIndicatorMenu('size','大小',[['small','小'],['medium','标准'],['large','大']])}
+        <p id="key-indicator-feedback" class="save-feedback" role="status"></p>
+        `)}
       </section>
       <section id="mcp-settings" data-settings-panel="mcp" hidden>
-        ${panelHead('MCP')}
-        <div class="setting-row mcp-switch-row">
-          <h3 id="mcp-switch-label">开启 MCP</h3>
+        ${settingsGroup('mcp-connection','本机连接','开启后，将下方配置复制到 Codex，即可连接本机的 Focus Time。',`
+        ${settingsRow('开启 MCP',`
           <button type="button" class="switch" id="mcp-switch" role="switch" aria-labelledby="mcp-switch-label"
             aria-checked="false" disabled></button>
-        </div>
+        `,{labelId:'mcp-switch-label',className:'mcp-switch-row'})}
         <div class="mcp-config-head">
           <h3 id="mcp-config-label">config.toml</h3>
           ${arrow('mcp-copy-config','复制配置','copy','id="mcp-copy-config" '+tip('复制配置')+' disabled')}
           ${arrow('mcp-retry','重新读取','refresh','id="mcp-retry" '+tip('重新读取')+' hidden')}
         </div>
         <pre class="mcp-config" aria-labelledby="mcp-config-label"><code id="mcp-config"></code></pre>
-        <section class="mcp-tools" id="mcp-tools" aria-labelledby="mcp-tools-label" hidden>
-          <h3 id="mcp-tools-label">MCP 工具</h3>
+        `)}
+        ${settingsGroup('mcp-tools','工具权限','按需允许客户端查询时间轴、更新节点或管理标签。',`
           <div class="mcp-tool-columns" aria-hidden="true"><span>名称</span><span>描述</span><span>启用</span></div>
-          <ul id="mcp-tool-list" aria-labelledby="mcp-tools-label"></ul>
-        </section>
+          <ul id="mcp-tool-list" aria-labelledby="mcp-tools-heading"></ul>
+        `,true)}
       </section>
       <section data-settings-panel="export" hidden>
-        <div class="setting-row export-row">
-          <h3>日期范围</h3>
+        ${settingsGroup('report-export','专注汇总导出','按所选日期范围下载每日专注汇总 CSV。',`
+        ${settingsRow('日期范围',`
           <div class="export-controls">
             <div class="export-dates">
               <button class="date-button" data-action="export-start" id="export-start">${icon('calendar')}${model.exportStart}</button>
@@ -227,14 +272,20 @@ function settingsLayout(){
             </div>
             ${button('export','导出 CSV','download','soft')}
           </div>
-        </div>
+        `,{className:'export-row'})}
+        `)}
       </section>
       <section data-settings-panel="display" hidden>
-        <div class="preference-row"><span>主题模式</span>${appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']])}</div>
-        <div class="preference-row"><span>时间格式</span>${appearanceOptions('hour12',[[false,'24 小时制'],[true,'12 小时制']])}</div>
-        <div class="preference-row"><span>配色</span>${appearanceOptions('palette',[['soft','柔和'],['clear','清亮']])}</div>
+        ${settingsGroup('display-appearance','界面外观','调整当前浏览器里的主题和界面配色。',`
+          ${settingsRow('主题模式',appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']]))}
+          ${settingsRow('配色',appearanceOptions('palette',[['soft','柔和'],['clear','清亮']]))}
+        `)}
+        ${settingsGroup('display-clock','时间显示','选择页面里的时钟和记录时间使用 12 小时制或 24 小时制。',`
+          ${settingsRow('时间格式',appearanceOptions('hour12',[[false,'24 小时制'],[true,'12 小时制']]))}
+        `)}
       </section>
       <section data-settings-panel="about" hidden>
+        ${settingsGroup('about-app','应用信息','查看当前版本，打开使用帮助和隐私说明。',`
         <div class="about-content">
           <div>
             <div class="about-brand"><img src="/favicon.svg" alt=""><div><strong lang="en">Focus Time</strong></div></div>
@@ -242,6 +293,7 @@ function settingsLayout(){
           </div>
           <div class="about-links">${button('help','使用帮助','file','quiet')}${button('privacy','数据与隐私','','quiet')}</div>
         </div>
+        `)}
       </section>
       </div>
     </div>`;
@@ -259,11 +311,78 @@ function paintSettingsSection(main){
   const panel=$(`[data-settings-panel="${section}"]`,main);
   if(panel.dataset.mounted)return;
   panel.dataset.mounted='true';
-  if(section==='screenshot'){
+  if(section==='keyboard'){
     mountHotkeySettings($('#hotkey-form',panel),{request,onUpdate:status=>screenshotTimeline?.showNative(status)});
+    mountKeyIndicatorSettings(panel);
   }else if(section==='mcp'){
     mountMcpSettings(panel);
   }
+}
+
+function mountKeyIndicatorSettings(panel){
+  const endpoint='/api/draft/key-indicator';
+  const enabled=$('#key-indicator-enable',panel);
+  const preview=$('#key-indicator-preview',panel);
+  const feedback=$('#key-indicator-feedback',panel);
+  const menus=['style','position','size'].map(key=>{
+    const menu=$('#key-indicator-'+key,panel);
+    return {key,menu,summary:$('summary',menu),label:$('summary span',menu),options:$$('button[data-value]',menu)};
+  });
+  let settings, available=false;
+
+  function message(text='',error=false){
+    feedback.textContent=text;
+    feedback.classList.toggle('error',error);
+  }
+  function paint(busy=false){
+    const disabled=busy||!available;
+    enabled.disabled=preview.disabled=disabled;
+    if(settings) enabled.setAttribute('aria-checked',String(settings.enabled));
+    for(const {key,menu,summary,label,options} of menus){
+      summary.tabIndex=disabled?-1:0;
+      summary.setAttribute('aria-disabled',String(disabled));
+      if(disabled) menu.open=false;
+      for(const option of options){
+        const selected=settings?.[key]===option.dataset.value;
+        option.setAttribute('aria-pressed',String(selected));
+        option.disabled=disabled;
+        if(selected) label.textContent=option.textContent.trim();
+      }
+    }
+  }
+  async function update(body){
+    paint(true);
+    message();
+    try{
+      const data=await request(endpoint,{method:'POST',body:JSON.stringify(body)});
+      if(!body.preview) ({settings,available}=data);
+    }catch(error){message(error.message,true);}
+    finally{paint();}
+  }
+  enabled.addEventListener('click',()=>void update({...settings,enabled:!settings.enabled}));
+  for(const {key,menu,summary,options} of menus){
+    summary.addEventListener('click',event=>{
+      if(summary.getAttribute('aria-disabled')==='true'){event.preventDefault();return;}
+      for(const peer of menus) if(peer.menu!==menu) peer.menu.open=false;
+    });
+    menu.addEventListener('keydown',event=>{
+      if(!menu.open||event.key!=='Escape') return;
+      event.preventDefault();
+      menu.open=false;
+      summary.focus();
+    });
+    for(const option of options) option.addEventListener('click',()=>{
+      menu.open=false;
+      if(settings[key]!==option.dataset.value) void update({...settings,[key]:option.dataset.value});
+      summary.focus({preventScroll:true});
+    });
+  }
+  preview.addEventListener('click',()=>void update({preview:true}));
+  void request(endpoint).then(data=>{
+    ({settings,available}=data);
+    paint();
+    if(!available) message('锁定键提示需要 Windows 桌面组件');
+  }).catch(error=>message(error.message,true));
 }
 
 function chartStyleControl(key,title){
@@ -1021,6 +1140,7 @@ async function route(){
   if(location.hash==='#main'){$('#main').focus();return;}
   const [raw,day]=location.hash.slice(1).split('/');
   if(raw==='settings'){
+    if(day==='screenshot'){location.replace('#settings/keyboard');return;}
     model.settingsSection=settingsSections.some(([id])=>id===day)?day:'focus';
     const main=$('#main');
     if(model.view==='settings'&&main.dataset.view==='settings'){
@@ -1321,6 +1441,11 @@ document.addEventListener('pointerover',e=>{const target=tipElement(e.target);if
 document.addEventListener('pointerout',e=>{const from=tipElement(e.target),to=tipElement(e.relatedTarget);if(from&&from!==to){if(to){from.classList.remove('chart-hovered');showTip(to);}else hideTip();}});
 document.addEventListener('focusin',e=>{const target=tipElement(e.target);if(target)showTip(target);});
 document.addEventListener('focusout',hideTip);
+document.addEventListener('click',event=>{
+  const heading=event.target.closest('.settings-group-heading h2[data-tip]');
+  if(heading)showTip(heading);
+  else if(tipTarget?.matches('.settings-group-heading h2[data-tip]'))hideTip();
+});
 document.addEventListener('scroll',hideTip,true);addEventListener('resize',hideTip);
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){hideTip();$$('.filter-menu[open]').forEach(el=>el.open=false);}

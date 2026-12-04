@@ -24,6 +24,8 @@ namespace FocusTimeDraft
             AutoFlush = true
         };
         private readonly string hotkeyPath;
+        private readonly string keyIndicatorPath;
+        private readonly KeyIndicator keyIndicator;
         private int activeHotkeyId;
         private string activeHotkey;
         private bool capturePending;
@@ -33,13 +35,15 @@ namespace FocusTimeDraft
         private ClipboardConfirmation clipboardConfirmation;
         private readonly List<PinnedScreenshot> pinned = new List<PinnedScreenshot>();
 
-        private DesktopHost(string hotkeyPath)
+        private DesktopHost(string hotkeyPath, string keyIndicatorPath)
         {
             this.hotkeyPath = hotkeyPath;
+            this.keyIndicatorPath = keyIndicatorPath;
+            keyIndicator = new KeyIndicator(() => capturePending);
         }
 
         public static void Run(bool registerHotkey, string hotkey, uint modifiers, uint virtualKey,
-            string hotkeyPath)
+            string hotkeyPath, string keyIndicatorPath, string keyIndicatorSettings)
         {
             try
             {
@@ -52,10 +56,14 @@ namespace FocusTimeDraft
             }
 
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-            using (var host = new DesktopHost(hotkeyPath))
+            using (var host = new DesktopHost(hotkeyPath, keyIndicatorPath))
             {
-                host.Start(registerHotkey, hotkey, modifiers, virtualKey);
-                Application.Run();
+                using (host.keyIndicator)
+                {
+                    host.keyIndicator.Configure(host.json.Deserialize<KeyIndicatorSettings>(keyIndicatorSettings));
+                    host.Start(registerHotkey, hotkey, modifiers, virtualKey);
+                    Application.Run();
+                }
                 if (host.clipboardConfirmation != null)
                     host.clipboardConfirmation.Close();
                 foreach (PinnedScreenshot window in host.pinned.ToArray())
@@ -101,7 +109,7 @@ namespace FocusTimeDraft
             try
             {
                 if (persist)
-                    SaveHotkey(hotkey);
+                    SavePreference(hotkeyPath, hotkey);
             }
             catch
             {
@@ -114,16 +122,16 @@ namespace FocusTimeDraft
             activeHotkey = hotkey;
         }
 
-        private void SaveHotkey(string hotkey)
+        private static void SavePreference(string path, string value)
         {
-            string temporary = Path.Combine(Path.GetDirectoryName(hotkeyPath), Path.GetRandomFileName());
+            string temporary = Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName());
             try
             {
-                File.WriteAllText(temporary, hotkey, new UTF8Encoding(false));
-                if (File.Exists(hotkeyPath))
-                    File.Replace(temporary, hotkeyPath, null);
+                File.WriteAllText(temporary, value, new UTF8Encoding(false));
+                if (File.Exists(path))
+                    File.Replace(temporary, path, null);
                 else
-                    File.Move(temporary, hotkeyPath);
+                    File.Move(temporary, path);
             }
             finally
             {
@@ -202,6 +210,27 @@ namespace FocusTimeDraft
             }
             else if (command.Kind == "capture_tags" && overlay != null && command.RequestId == captureNumber)
                 overlay.SetTags(command.Tags, command.Error);
+            else if (command.Kind == "key_indicator" || command.Kind == "preview_key_indicator")
+            {
+                string error = null;
+                try
+                {
+                    if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= command.DeadlineMs)
+                        throw new TimeoutException("锁定键提示操作超时");
+                    if (command.Kind == "preview_key_indicator")
+                        keyIndicator.Preview();
+                    else
+                    {
+                        SavePreference(keyIndicatorPath, json.Serialize(command.Indicator));
+                        keyIndicator.Configure(command.Indicator);
+                    }
+                }
+                catch (Exception failure)
+                {
+                    error = failure.Message;
+                }
+                Send(new { type = "key_indicator_result", request_id = command.RequestId, error = error });
+            }
             else if (command.Kind == "finish_capture")
             {
                 capturePending = false;
@@ -241,6 +270,7 @@ namespace FocusTimeDraft
         private void CaptureSelection()
         {
             capturePending = true;
+            keyIndicator.Dismiss();
             try
             {
                 if (clipboardConfirmation != null)
@@ -383,6 +413,7 @@ namespace FocusTimeDraft
         public uint VirtualKey { get; set; }
         public DraftBlock[] Blocks { get; set; }
         public CaptureTag[] Tags { get; set; }
+        public KeyIndicatorSettings Indicator { get; set; }
         public string Error { get; set; }
     }
 
