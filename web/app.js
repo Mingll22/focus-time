@@ -441,7 +441,17 @@ function screenshotLayout(){return `
           </div>
         </div>
         <div class="screenshot-scroll screenshot-detail-scroll">
-          <div class="screenshot-tag-chips" id="screenshot-tag-chips" aria-label="记录标签" hidden></div>
+          <div class="screenshot-detail-tools">
+            <div class="screenshot-tag-chips" id="screenshot-tag-chips" aria-label="记录标签" hidden></div>
+            <div class="screenshot-note-toolbar">
+              ${screenshotButton('note-outline-toggle','备注大纲','outline','popovertarget="screenshot-note-outline" aria-controls="screenshot-note-outline" aria-expanded="false" hidden')}
+              <div class="segmented" role="group" aria-label="备注视图">
+                <button type="button" id="screenshot-note-edit" aria-pressed="true" aria-controls="screenshot-note">编辑</button>
+                <button type="button" id="screenshot-note-read" aria-pressed="false" aria-controls="screenshot-note-reader">阅读</button>
+              </div>
+              <nav id="screenshot-note-outline" class="screenshot-note-outline" popover aria-label="备注大纲"></nav>
+            </div>
+          </div>
           <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
             <img id="screenshot-preview" alt="">
           </button>
@@ -453,14 +463,6 @@ function screenshotLayout(){return `
             </div>
           </div>
           <div class="screenshot-note-field">
-            <div class="screenshot-note-toolbar">
-              <div class="segmented" role="group" aria-label="备注视图">
-                <button type="button" id="screenshot-note-edit" aria-pressed="true" aria-controls="screenshot-note">编辑</button>
-                <button type="button" id="screenshot-note-read" aria-pressed="false" aria-controls="screenshot-note-reader">阅读</button>
-              </div>
-              ${screenshotButton('note-outline-toggle','备注大纲','outline','popovertarget="screenshot-note-outline" aria-controls="screenshot-note-outline" aria-expanded="false" hidden')}
-              <nav id="screenshot-note-outline" class="screenshot-note-outline" popover aria-label="备注大纲"></nav>
-            </div>
             <label for="screenshot-note" class="sr-only">备注</label>
             <textarea id="screenshot-note" maxlength="2000" rows="2" placeholder="添加备注"
               aria-describedby="screenshot-note-status"></textarea>

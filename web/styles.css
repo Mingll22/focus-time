@@ -406,7 +406,7 @@
 .screenshot-tag-row button[data-remove] {color:var(--red)}
 .screenshot-tag-list .tag-empty {margin:10px 0}
 .screenshot-tag-dialog .save-feedback {margin:0}
-.screenshot-tag-chips {display:flex;flex:none;gap:6px;margin-bottom:10px;overflow:auto;scrollbar-width:thin}
+.screenshot-tag-chips {display:flex;flex:0 1 auto;min-width:0;gap:6px;overflow:auto;scrollbar-width:thin}
 .screenshot-tag-chips span {flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   background:var(--blue-soft);color:var(--blue);border-radius:6px;padding:2px 8px;font-size:12px}
 .screenshot-note-filters {margin-block-start:4px;padding-block-start:4px;border-block-start:1px solid var(--line)}
@@ -576,7 +576,8 @@
 #screenshot-detach:hover:not(:disabled) {background:#fff0f2;color:#bc4053}
 :is(.screenshot-preview,.screenshot-attachment):not([hidden]) ~ .screenshot-note-field {margin-top:16px}
 .screenshot-note-field {display:flex;flex-direction:column;min-height:0;max-height:100%}
-.screenshot-note-toolbar {display:flex;justify-content:flex-end;align-items:center;gap:5px;min-height:32px;margin-bottom:6px}
+.screenshot-detail-tools {flex:none;display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.screenshot-note-toolbar {flex:none;display:flex;align-items:center;gap:5px;min-height:32px;margin-inline-start:auto}
 .screenshot-note-toolbar .segmented button {min-height:28px;padding:3px 10px}
 #screenshot-note-outline-toggle {width:32px;height:32px;anchor-name:--note-outline-toggle}
 .screenshot-note-outline {
