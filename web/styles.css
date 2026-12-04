@@ -616,13 +616,14 @@
   border:1px solid var(--line);background:var(--panel);cursor:row-resize;touch-action:none;user-select:none
 }
 .screenshot-detail-divider::before {
-  content:"";width:42px;height:14px;border-radius:7px;background:
-    linear-gradient(currentColor,currentColor) center 5px / 18px 1px no-repeat,
-    linear-gradient(currentColor,currentColor) center 8px / 18px 1px no-repeat,var(--muted-bg);
+  content:"";width:44px;height:16px;border-radius:8px;background:
+    linear-gradient(currentColor,currentColor) center 5px / 20px 2px no-repeat,
+    linear-gradient(currentColor,currentColor) center 9px / 20px 2px no-repeat,var(--muted-bg);
   color:var(--muted)
 }
-.screenshot-detail-divider:is(:hover,:focus-visible,.is-dragging) {background:var(--blue-soft);outline-offset:-2px}
-.screenshot-detail-divider:focus-visible {outline:2px solid var(--blue)}
+.screenshot-detail-divider:is(:hover,:focus-visible,.is-dragging) {background:var(--blue-soft)}
+.screenshot-detail-divider:focus-visible {outline:none}
+.screenshot-detail-divider:focus-visible::before {outline:2px solid var(--blue);outline-offset:1px}
 .screenshot-detail-divider:is(:hover,:focus-visible,.is-dragging)::before {color:var(--blue)}
 .screenshot-detail-divider:not([hidden]) + .screenshot-note-field :is(#screenshot-note,#screenshot-note-reader) {
   border-top:0;border-start-start-radius:0;border-start-end-radius:0
