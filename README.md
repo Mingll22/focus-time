@@ -24,16 +24,18 @@ Windows 本机后台采集 + HTTP 统计服务。Python 3.10+，仅使用标准�
 
 ## 启动和停止
 
-在项目目录的 PowerShell 中执行：
+在本机项目容器的 `main/` 检出中，用 PowerShell 管理正式服务：
 
 ```powershell
-.\Start.ps1
+.\Start.ps1 -DataPath ..\data\focus.sqlite3
 .\Stop.ps1
 ```
 
+单独克隆时，可用 `Start.ps1` 的默认检出内数据库 `data/focus.sqlite3`。
+
 启动脚本隐藏运行 `pythonw`，关掉终端后仍可采集。
 
-本机登录自启使用 Windows 用户启动文件夹中的 `Focus Time.lnk`。快捷方式用已安装的 Windows Python 运行 `pythonw.exe -m focus.server`，工作目录设为项目目录。
+本机登录自启使用 Windows 用户启动文件夹中的 `Focus Time.lnk`。快捷方式用已安装的 Windows Python 运行 `pythonw.exe -m focus.server --data <正式数据库绝对路径>`，工作目录设为 `main/` 检出。正式数据库位于项目容器的 `data/focus.sqlite3`。
 登录后在后台启动，不弹出终端或自动打开网页；未登录时不采集。
 该配置保存在 Windows 用户启动文件夹，不随项目文件自动迁移。
 取消自启可在 `Win+R` → `shell:startup` 中删除 `Focus Time.lnk`。
@@ -42,7 +44,7 @@ Windows 本机后台采集 + HTTP 统计服务。Python 3.10+，仅使用标准�
 如脚本被本机执行策略限制，无需修改策略，可直接运行：
 
 ```powershell
-python -m focus.server
+python -m focus.server --data ..\data\focus.sqlite3
 ```
 
 此时关闭终端或 Ctrl+C 会停止。须在自己的交互式登录会话运行；不要注册为 SYSTEM 服务。
@@ -75,20 +77,23 @@ python -m focus.server
 
 时间轴搜索框匹配备注和图片上的文字涂鸦，也可叠加日期、标签、备注和已读状态筛选。涂鸦文字来自截图工具或网页编辑器保存的文字对象。
 
-默认受管图片在 `data/focus.sqlite3.draft/images/`，时间、备注和图片元数据在同级 `draft.sqlite3`，快捷键偏好在 `screenshot-hotkey.txt`。指定 `--data` 时使用对应主数据库所在目录和完整文件名。旧草稿附件会进入时间轴，原有图文关联迁移为备注，未关联的旧文字可以从时间轴下载。备份截图和备注时应一同备份该目录。
+受管图片在主库相邻的 `focus.sqlite3.draft/images/`，时间、备注和图片元数据在同级 `draft.sqlite3`，快捷键偏好在 `screenshot-hotkey.txt`。草稿目录按 `--data` 指定的主数据库路径定位。旧草稿附件会进入时间轴，原有图文关联迁移为备注，未关联的旧文字可以从时间轴下载。备份截图和备注时应一同备份该目录。
 
 ## WSL 开发与 Windows 验收
 
-日常使用 WSL Codex CLI 开发。已配置本机短路径时，从 WSL 进入项目可用：
+本机 `~/data/focus-time` 指向 F 盘项目容器。`dev/` 是日常开发检出，`main/` 是 Windows 正式服务检出，`tasks/` 放需要独立工作的任务检出。正式 `data/` 与这些源码检出并列。
 
 ```bash
-codex-code -C "$HOME/data/focus-time"
+code -C "$HOME/data/focus-time/dev"
 ```
 
-该入口是指向 Windows 工作区的符号链接。Windows 登录自启继续使用实际的 Windows 路径。需要从 WSL 启动正常服务时，先进入项目目录，再通过 Windows 互操作调用现有启动脚本：
+任务 PR 合入 `dev`。发布时将已验收范围合入 `main`，再加载并验证 Windows 正式服务。需要从 WSL 手动启动正式服务时：
 
 ```bash
-powershell.exe -NoProfile -NonInteractive -File "$(wslpath -w "$(pwd -P)/Start.ps1")"
+cd -- "$HOME/data/focus-time/main"
+focus_checkout=$(pwd -P)
+powershell.exe -NoProfile -NonInteractive -File "$(wslpath -w "$focus_checkout/Start.ps1")" \
+  -DataPath "$(wslpath -w "$focus_checkout/../data/focus.sqlite3")"
 ```
 
 WSL 可用 `python3 -B -m unittest discover -s tests` 和 `node --test tests/test_web*.js` 验证业务逻辑、接口和前端行为。需要验证 Windows 原生运行时，可从同一工作目录用 WSL 调用 Windows 的 `python.exe` 执行同一套 Python 测试。真实采集检查读取 `/api/status`，确认最近两次查询之间 `last_sample` 前进且 `error` 为空。锁屏、休眠、注销和登录自启的全流程需要对应的真实系统事件。
@@ -156,7 +161,7 @@ MCP 初始化会说明当前启用工具能处理的时间轴任务。普通列�
 
 ## 数据与隐私
 
-数据库 `data/focus.sqlite3`，服务日志 `data/service.log`；均被 Git 忽略。
+正式主库和服务日志分别为项目容器中的 `data/focus.sqlite3` 和 `data/service.log`。源码检出用于预览的 `data/` 由 Git 忽略。
 
 | 数据 | 保存内容 |
 | --- | --- |
@@ -177,15 +182,16 @@ MCP 初始化会说明当前启用工具能处理的时间轴任务。普通列�
 ## 导出、备份和重算
 
 ```powershell
-python -m focus.manage export --output .\data\events-2026-09-29.jsonl.gz
-python -m focus.manage backup --output .\data\backup-2026-09-29.sqlite3
-python -m focus.manage replay --output .\data\replayed-original.sqlite3
-python -m focus.manage replay --idle-minutes 10 --output .\data\replayed-10min.sqlite3
+$focusDataPath = '..\data\focus.sqlite3'
+python -m focus.manage export --source $focusDataPath --output ..\data\events-2026-09-29.jsonl.gz
+python -m focus.manage backup --source $focusDataPath --output ..\data\backup-2026-09-29.sqlite3
+python -m focus.manage replay --source $focusDataPath --output ..\data\replayed-original.sqlite3
+python -m focus.manage replay --source $focusDataPath --idle-minutes 10 --output ..\data\replayed-10min.sqlite3
 ```
 
 导出使用同一数据库快照，流式写入所有表，首行是 `focus-events-v2` 格式清单（包含实际列名、是否含按键标识），末行是 `complete` 和各表条数。
 重算以导出时的一致性备份为基础；逐条回放状态观测，保留事件表，不覆盖源库。
-任何命令均拒绝覆盖已有输出文件。可以指定 `--source`；重算库可用 `python -m focus.server --data <路径> --port 8766` 打开，但启动采集会继续向该副本写入记录。
+以上命令从 `main/` 运行，`--source` 指向正式主库。任何命令均拒绝覆盖已有输出文件。重算库可用 `python -m focus.server --data <路径> --port 8766 --no-focus-collector` 打开。
 下一版算法可使用键鼠日志重新推导规则；现有 `replay` 实现回放已保存的系统状态观测，并允许调整离开阈值。
 
 ## 页面读取与响应
