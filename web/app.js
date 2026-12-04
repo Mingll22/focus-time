@@ -23,6 +23,7 @@ const paths = {
   alert:'m12 3 10 18H2zM12 9v5M12 17v1', target:'M21 12a9 9 0 1 1-9-9M16 12a4 4 0 1 1-4-4M12 12l9-9M16 3h5v5',
   file:'M6 2h8l4 4v16H4V2zM14 2v5h5M8 11h7M8 15h7M8 19h4',
   outline:'M9 5h11M9 12h11M9 19h11M4 5h.01M4 12h.01M4 19h.01',
+  tag:'M3 3h8l10 10-8 8L3 11zM7.5 7.5h.01',
   link:'m8 16 8-8M9 6l2-2a5 5 0 0 1 7 7l-2 2M15 18l-2 2a5 5 0 0 1-7-7l2-2',
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name] || paths.info}"/></svg>`;
@@ -362,6 +363,7 @@ function mountMcpSettings(panel){
 function screenshotLayout(){return `
   ${pageHeading('截图时间轴',`<div class="screenshot-actions">
     <kbd id="screenshot-shortcut" hidden></kbd>
+    ${button('screenshot-tags','标签','tag','outline','id="screenshot-tag-manage" aria-haspopup="dialog"')}
     <span id="screenshot-native-status" class="subtle" hidden></span>
   </div>`)}
   <div class="panel screenshot-workspace workspace-fill">
@@ -389,6 +391,9 @@ function screenshotLayout(){return `
                 ${icon('calendar')}<span>日期范围<small id="screenshot-range-value">全部日期</small></span>${icon('chevron')}
               </button>
               <button id="screenshot-range-clear" type="button" hidden>清除日期范围</button>
+              <label class="screenshot-tag-filter search-field">
+                ${icon('tag')}<input id="screenshot-tag-filter" type="search" aria-label="按标签筛选" placeholder="全部标签" maxlength="64">
+              </label>
               <div class="screenshot-note-filters" role="group" aria-label="是否有备注">
                 <button type="button" data-has-note="" aria-pressed="true">不限备注${icon('check')}</button>
                 <button type="button" data-has-note="true" aria-pressed="false">有备注${icon('check')}</button>
@@ -425,6 +430,7 @@ function screenshotLayout(){return `
             <h2><time id="screenshot-detail-time"></time><span id="screenshot-detail-new" hidden>新建记录</span></h2>
           </div>
           <div class="screenshot-actions">
+            ${screenshotButton('assign-tags','设置记录标签','tag','aria-haspopup="dialog" hidden')}
             ${screenshotButton('attach','添加图片','image','hidden')}
             ${screenshotButton('copy','复制图文','copy','disabled')}
             ${screenshotButton('delete','删除记录','trash')}
@@ -435,6 +441,7 @@ function screenshotLayout(){return `
           </div>
         </div>
         <div class="screenshot-scroll screenshot-detail-scroll">
+          <div class="screenshot-tag-chips" id="screenshot-tag-chips" aria-label="记录标签" hidden></div>
           <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
             <img id="screenshot-preview" alt="">
           </button>
@@ -468,6 +475,26 @@ function screenshotLayout(){return `
     </section>
   </div>
   <input type="file" id="screenshot-files" accept="image/png,image/jpeg,image/gif,image/bmp,.bmp" hidden>
+  <dialog class="screenshot-tag-dialog" id="screenshot-tag-dialog" aria-labelledby="screenshot-tag-title">
+    <div class="screenshot-tag-head">
+      <h2 id="screenshot-tag-title">标签管理</h2>
+      ${screenshotButton('tag-close','关闭标签窗口','close')}
+    </div>
+    <label class="search-field screenshot-tag-search">${icon('search')}
+      <input id="screenshot-tag-search" type="search" aria-label="搜索标签" placeholder="搜索标签" maxlength="64">
+    </label>
+    <div class="screenshot-tag-list" id="screenshot-tag-list"></div>
+    <p class="save-feedback" id="screenshot-tag-feedback" role="status"></p>
+    <form id="screenshot-tag-form" class="screenshot-tag-form">
+      <label for="screenshot-tag-name" class="sr-only">标签名称</label>
+      <input id="screenshot-tag-name" maxlength="64" placeholder="新标签名称">
+      <button class="button soft" id="screenshot-tag-submit" type="submit">新建</button>
+      ${screenshotButton('tag-cancel-edit','取消重命名','close','hidden')}
+    </form>
+    <div class="screenshot-tag-footer" id="screenshot-tag-footer" hidden>
+      ${button('screenshot-tag-save','保存标签','check','primary','id="screenshot-tag-save"')}
+    </div>
+  </dialog>
   <dialog class="screenshot-viewer" id="screenshot-viewer" aria-label="查看截图"></dialog>`;}
 
 function renderShell(){

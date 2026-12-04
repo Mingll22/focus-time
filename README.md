@@ -67,6 +67,8 @@ python -m focus.server
 
 备注右上角可在「编辑」与「阅读」之间切换。阅读视图渲染 Markdown，并在有标题时提供可跳转的「备注大纲」。编辑与阅读区域随内容增长，达到详情下缘后在备注内部滚动。备注保存、复制及导出使用原文。阅读使用随项目分发的 markdown-it 15.0.3，图片链接可手动打开，备注中的 HTML 按文字显示。
 
+在截图时间轴标题右侧的「标签」中搜索、新建、重命名或删除标签。打开记录后可在详情工具栏设置多个标签。筛选菜单中的标签输入按名称逐步缩小范围，可以与备注或日期筛选叠加，清空后显示所有标签和无标签记录。Windows 截图选区的「截图备注和标签」面板提供单选下拉。删除标签会移除对应关联，记录和截图保留。
+
 默认受管图片在 `data/focus.sqlite3.draft/images/`，时间、备注和图片元数据在同级 `draft.sqlite3`，快捷键偏好在 `screenshot-hotkey.txt`。指定 `--data` 时使用对应主数据库所在目录和完整文件名。旧草稿附件会进入时间轴，原有图文关联迁移为备注，未关联的旧文字可以从时间轴下载。备份截图和备注时应一同备份该目录。
 
 ## WSL 开发与 Windows 验收
@@ -101,7 +103,7 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 
 在「设置 → MCP」启用后，客户端使用 Streamable HTTP 连接同一端口的 `/mcp`。设置页可预览 Codex 的 `config.toml` 配置，授权值以掩码显示。启用后使用「复制配置」，即可将包含当前授权值的完整配置贴入 Codex。连接通过 `127.0.0.1`，默认关闭。关闭会撤销当前授权值，再次启用时生成新值。启用后可在「MCP 工具」查看工具说明并单独开关工具，工具偏好跨服务重启保留。
 
-只读工具「读取截图时间轴」`list_screenshot_timeline` 返回倒序记录。日期范围、是否有备注、备注关键词和编号可单独使用，也可组合取交集。按原样传回 `next_before` 可翻页，翻页时继续传入相同筛选条件。
+只读工具「读取截图时间轴」`list_screenshot_timeline` 返回倒序记录。日期范围、是否有备注、备注关键词、编号和标签可单独使用，也可组合取交集。按原样传回 `next_before` 可翻页，翻页时继续传入相同筛选条件。
 
 | 参数 | 用法 |
 | --- | --- |
@@ -109,10 +111,11 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 | `start`、`end` | 成对提供。使用 `YYYY-MM-DD` 时按北京时间含首尾日期，或使用带时区偏移的 RFC 3339 时间戳精确筛选 |
 | `has_note` | 布尔值。`true` 仅返回有非空白备注的记录，`false` 仅返回无备注或纯空白备注的记录。省略时不限 |
 | `keyword` | 搜索备注中包含的文字，忽略首尾空白和英文大小写，最多 2000 字符。留空时跳过此条件 |
+| `tag` | 匹配任一标签名包含的文字，忽略首尾空白和英文大小写。留空时包含所有记录 |
 | `before`、`limit` | 分页游标和每页条数。默认 20 条，最多 50 条 |
 | `include_images` | 默认为 `false`，每条有图记录返回本机图片 URL。设为 `true` 时返回 MCP 图片内容，单页最多 5 条。图片超过内联限制时仍可使用 URL |
 
-每条记录含数据库序号、北京时间、完整备注及图片信息。备注保留原文，图片与记录通过结构化结果中的 `content_index` 关联。
+每条记录含数据库序号、北京时间、完整备注、标签名称及图片信息。备注保留原文，图片与记录通过结构化结果中的 `content_index` 关联。
 
 写入工具默认关闭，需在「设置 → MCP → MCP 工具」逐项启用。各开关独立保存；关闭 MCP 后再开启仍保留工具选择。使用同一授权值的客户端可调用已启用的工具：
 
@@ -196,7 +199,9 @@ python -m focus.manage replay --idle-minutes 10 --output .\data\replayed-10min.s
 | `GET /api/events?...&type=observations` | 同样分页查看原始状态观测 |
 | `POST /api/settings` | `{"idle_minutes":5,"daily_goal_minutes":240}`；允许仅传一项 |
 | `POST /api/pause` / `POST /api/resume` | `{}`；暂停状态跨重启保留 |
-| `GET /api/draft/timeline?before=...` | 读取时间倒序截图和备注，记录含持久递增的 `sequence`；支持游标分页并返回原生状态；可同时传 `start`、`end`（含首尾的北京时间 `YYYY-MM-DD`）筛选日期，`q` 对完整备注做字面子串搜索（忽略 ASCII 大小写），`has_note=true` 或 `has_note=false` 筛选有无非空白备注。可传 `unread=true` 或 `unread=false` 筛选未读或已读，省略时不限。记录返回 `unread` 和 `note_revision` |
+| `GET /api/draft/timeline?before=...` | 读取时间倒序截图和备注，记录含持久递增的 `sequence`；支持游标分页并返回原生状态；可同时传 `start`、`end`（含首尾的北京时间 `YYYY-MM-DD`）筛选日期，`q` 对完整备注做字面子串搜索（忽略 ASCII 大小写），`has_note=true` 或 `has_note=false` 筛选有无非空白备注。可传 `unread=true` 或 `unread=false` 筛选未读或已读，省略时不限。`tag` 筛选标签名子串。记录返回 `unread`、`note_revision` 和 `tags` |
+| `GET /api/draft/tags` / `POST /api/draft/tags` | 列出标签，或提交 `name` 创建、`id` 加 `name` 重命名 |
+| `POST /api/draft/tags/delete` / `POST /api/draft/timeline/tags` | 按 `id` 删除标签，或用记录 `id` 和 `tag_ids` 保存记录的完整标签集合。传空列表清除关联 |
 | `POST /api/draft/timeline/create` | 接收 `{"note":"…"}`，新建可稍后附图的文字记录，备注须有非空白内容 |
 | `POST /api/draft/import` | 接收 `{"path":"…"}` 或原始图片字节，可在查询中提供 `name`。指定 `id` 时添加到已有文字记录。JSON 可包含 `note`，图片字节上传可用 `X-Focus-Note` 传递百分号编码的备注，随图片一并保存。新建图片记录可明确传空备注 |
 | `GET /api/draft/images/<id>` | 读取受管图片 |

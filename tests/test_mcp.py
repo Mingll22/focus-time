@@ -333,6 +333,41 @@ class McpHttpTests(unittest.TestCase):
             with self.subTest(keyword=bad):
                 self.assertTrue(self.call(token, {"keyword": bad})["isError"])
 
+    def test_tags_compose_with_keyword_and_limit_across_web_mcp_and_capture(self):
+        token = self.enable()
+        def post(path, data, expected=200):
+            status, body, _ = self.request("POST", "/api/draft/" + path, data)
+            self.assertEqual(status, expected, body)
+            return json.loads(body)
+
+        research = post("tags", {"name": " Research 计划 "})
+        work = post("tags", {"name": "工作"})
+        post("tags", {"name": "research 计划"}, 400)
+        first = self.drafts.create_note("关注比赛", created_at=1709280000)
+        second = self.drafts.create_note("关注赛前", created_at=1709280060)
+        self.drafts.create_note("关注其他", created_at=1709280120)
+        post("timeline/tags", {"id": first["id"], "tag_ids": [research["id"], work["id"]]})
+        post("timeline/tags", {"id": second["id"], "tag_ids": [research["id"]]})
+        post("timeline/tags", {"id": second["id"], "tag_ids": ["0" * 32]}, 400)
+        capture = self.drafts.add_screenshot(png(), note="截图", tag_id=research["id"])
+        self.assertEqual(capture["tags"], [research])
+        before = self.call(token, {"keyword": "关注", "tag": " RESEARCH ", "limit": 1})["structuredContent"]
+        self.assertEqual([row["sequence"] for row in before["items"]], [second["sequence"]])
+        self.assertEqual(before["items"][0]["tags"], ["Research 计划"])
+        following = self.call(token, {"keyword": "关注", "tag": "research", "limit": 1,
+                                      "before": before["next_before"]})["structuredContent"]
+        self.assertEqual([row["sequence"] for row in following["items"]], [first["sequence"]])
+        status, body, _ = self.request("GET", "/api/draft/timeline?tag=resea&q=%E5%85%B3%E6%B3%A8&limit=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["next_before"], before["next_before"])
+        renamed = post("tags", {"id": research["id"], "name": "分析"})
+        self.assertEqual(self.call(token, {"tag": "Research"})["structuredContent"]["items"], [])
+        self.assertEqual(self.drafts.timeline(tag="分析", limit=1)["items"][0]["tags"], [renamed])
+        post("tags/delete", {"id": renamed["id"]})
+        self.assertEqual(self.drafts.timeline(tag="分析")["items"], [])
+        self.assertEqual(self.drafts.timeline(sequence=first["sequence"])["items"][0]["tags"], [work])
+        self.assertEqual(len(self.drafts.timeline(tag="")["items"]), 4)
+
     def test_note_presence_uses_the_same_filter_as_the_web_timeline(self):
         token = self.enable()
         now = datetime(2024, 3, 2, 12, tzinfo=timezone.utc).timestamp()

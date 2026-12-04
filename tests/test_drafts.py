@@ -179,7 +179,7 @@ class DraftApiTests(unittest.TestCase):
         second = self.import_path(original.as_uri())
         self.assertEqual(second["name"], original.name)
         self.assertEqual(set(second), {"id", "sequence", "name", "url", "path", "windows_path", "created_at", "note",
-                                       "note_revision", "unread"})
+                                       "note_revision", "unread", "tags"})
         self.assertEqual(self.import_path(second["path"]), second)
         second["note"] = "图后 <备注>"
         second.update(note_revision=1, unread=True)

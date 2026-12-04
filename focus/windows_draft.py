@@ -58,8 +58,9 @@ try {
 
 
 class WindowsDrafts:
-    def __init__(self, add_screenshot, *, hotkey_path=None, register_hotkey=True):
+    def __init__(self, add_screenshot, *, hotkey_path=None, register_hotkey=True, list_tags=None):
         self.add_screenshot = add_screenshot
+        self.list_tags = list_tags
         self.register_hotkey = register_hotkey
         self.hotkey_path = hotkey_path
         self._hotkey = HOTKEY_TEXT
@@ -200,11 +201,12 @@ class WindowsDrafts:
             source = event.get("base_png")
             marks = event.get("marks")
             note = event.get("note", "")
+            options = {"tag_id": event["tag_id"]} if event.get("tag_id") is not None else {}
             if source is not None or marks:
                 base_png = base64.b64decode(source, validate=True) if source is not None else None
-                image = self.add_screenshot(png, note=note, base_png=base_png, marks=marks)
+                image = self.add_screenshot(png, note=note, base_png=base_png, marks=marks, **options)
             else:
-                image = self.add_screenshot(png, note=note)
+                image = self.add_screenshot(png, note=note, **options)
         except Exception as exc:
             logging.exception("截图保存失败")
             reason = str(exc) if isinstance(exc, ValueError) else "请查看本机服务日志"
@@ -234,6 +236,15 @@ class WindowsDrafts:
                             if self._error:
                                 logging.warning("%s", self._error)
                     self._ready.set()
+                elif kind == "capture_tags" and not self._closing:
+                    command = {"Kind": "capture_tags", "RequestId": event["request_id"]}
+                    try:
+                        command["Tags"] = [{"Id": tag["id"], "Name": tag["name"]}
+                                           for tag in self.list_tags()] if self.list_tags else []
+                    except Exception:
+                        logging.exception("读取截图标签失败")
+                        command["Error"] = "标签暂不可用"
+                    self._send(command)
                 elif kind == "screenshot" and not self._closing:
                     self._finish_screenshot(event)
                 elif kind == "capture_result" and event.get("error"):

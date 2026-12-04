@@ -9,7 +9,7 @@ import sqlite3
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 
-from .drafts import IMAGE_TYPES, MAX_NOTE_CHARS, DraftDeleteError, DraftImageConflict, DraftImageMissing
+from .drafts import IMAGE_TYPES, MAX_NOTE_CHARS, MAX_TAG_CHARS, DraftDeleteError, DraftImageConflict, DraftImageMissing
 from .tracker import TZ
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
@@ -20,7 +20,7 @@ TIMESTAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]([0-9]{2}:[0-9]{2}:[0-9
 TOOL = {
     "name": "list_screenshot_timeline",
     "title": "读取截图时间轴",
-    "description": "可按日期范围、编号、是否有备注及备注关键词筛选，组合条件取交集。结果按时间倒序排列，可附带图片。",
+    "description": "可按日期范围、编号、是否有备注、备注关键词和标签筛选，组合条件取交集。结果按时间倒序排列。用 limit 显式限制本页结果条数，普通查询最多 50 条，内联图片最多 5 条。",
     "inputSchema": {
         "type": "object", "additionalProperties": False,
         "properties": {
@@ -31,8 +31,9 @@ TOOL = {
                          "description": "true 仅返回有非空白备注的记录，false 仅返回无备注或备注纯空白的记录。省略时不限。"},
             "keyword": {"type": "string", "maxLength": MAX_NOTE_CHARS,
                         "description": "搜索备注包含的文字，忽略关键词首尾空白和 ASCII 大小写。可与日期、编号及是否有备注组合。"},
+            "tag": {"type": "string", "maxLength": MAX_TAG_CHARS, "description": "匹配包含该文字的任一标签名，忽略英文大小写与首尾空白。留空时查询全部标签和无标签记录。"},
             "before": {"type": "string", "description": "Cursor returned by a prior call with the same filters."},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Default 20, or 5 when including images; maximum 5 with images."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "本页最多返回多少条记录。默认 20 条，范围 1–50；include_images=true 时默认与上限均为 5。"},
             "include_images": {"type": "boolean", "default": False},
         },
     },
@@ -126,6 +127,9 @@ def list_timeline(drafts, arguments, url):
     keyword = arguments.get("keyword", "")
     if not isinstance(keyword, str) or len(keyword) > MAX_NOTE_CHARS:
         raise ValueError(f"keyword 须为不超过 {MAX_NOTE_CHARS} 个字符的文本")
+    tag = arguments.get("tag", "")
+    if not isinstance(tag, str):
+        raise ValueError("tag 须为文本")
     has_note = arguments.get("has_note")
     if "has_note" in arguments and type(has_note) is not bool:
         raise ValueError("has_note 须为布尔值")
@@ -138,7 +142,7 @@ def list_timeline(drafts, arguments, url):
     before = arguments.get("before")
     if "before" in arguments and not isinstance(before, str):
         raise ValueError("before 须为分页游标")
-    result = drafts.timeline(before=before, limit=limit, sequence=sequence, q=keyword, has_note=has_note,
+    result = drafts.timeline(before=before, limit=limit, sequence=sequence, q=keyword, has_note=has_note, tag=tag,
                              **_range(arguments))
     contents = []
     used = 0
@@ -159,7 +163,7 @@ def list_timeline(drafts, arguments, url):
                 except (DraftImageMissing, OSError):
                     image["error"] = "unavailable"
         items.append({"sequence": row["sequence"], "created_at": datetime.fromtimestamp(row["created_at"], TZ).isoformat(),
-                      "note": row["note"], "image": image})
+                      "note": row["note"], "image": image, "tags": [tag["name"] for tag in row["tags"]]})
     structured = {"items": items, "next_before": result["next_before"]}
     return {"content": [{"type": "text", "text": json.dumps(structured, ensure_ascii=False)}] + contents,
             "structuredContent": structured}
