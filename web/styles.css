@@ -617,22 +617,35 @@
 .screenshot-detail-tools .screenshot-tag-controls {flex:0 1 auto;margin-bottom:0}
 .screenshot-note-toolbar {flex:none;display:flex;align-items:center;gap:5px;min-height:32px;margin-inline-start:auto}
 .screenshot-note-toolbar .segmented button {min-height:28px;padding:3px 10px}
-#screenshot-note-outline-toggle {width:32px;height:32px;anchor-name:--note-outline-toggle}
+#screenshot-note-outline-toggle {width:32px;height:32px}
+#screenshot-note-outline-toggle[aria-expanded=true] {background:var(--blue-soft);color:var(--blue)}
+.screenshot-note-reading {
+  --outline-width:clamp(132px,26%,218px);
+  position:relative;display:flex;min-height:0
+}
+.screenshot-note-reading.has-outline #screenshot-note-reader {padding-inline-end:calc(var(--outline-width) + 24px)}
 .screenshot-note-outline {
-  inset:auto;position-anchor:--note-outline-toggle;position-area:bottom span-left;position-try-fallbacks:flip-block;
-  margin:4px 0;max-width:min(300px,calc(100vw - 24px));max-height:42dvh;padding:5px;width:max-content;
-  color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;
-  box-shadow:var(--elevation);overflow:auto
+  position:absolute;inset-block:8px;inset-inline-end:12px;width:var(--outline-width);
+  display:flex;flex-direction:column;min-height:0;padding:7px;
+  color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:9px
 }
+.screenshot-note-outline h3 {margin:2px 7px 5px;color:var(--muted);font-size:12px;font-weight:650}
+.screenshot-note-outline-links {overflow:auto;overscroll-behavior:contain}
 .screenshot-note-outline button {
-  background:transparent;color:var(--ink);display:block;text-align:start;width:100%;min-height:32px;
-  border-radius:6px;padding:4px 8px;overflow-wrap:anywhere
+  color:var(--ink);display:block;text-align:start;width:100%;min-height:30px;
+  border-radius:6px;padding:4px 7px;overflow-wrap:anywhere;font-size:13px;line-height:1.45
 }
-.screenshot-note-outline button:hover,.screenshot-note-outline button:focus-visible {background:var(--blue-soft)}
-.screenshot-note-outline button[data-level="2"] {padding-inline-start:17px}
-.screenshot-note-outline button[data-level="3"] {padding-inline-start:26px}
-.screenshot-note-outline button[data-level="4"] {padding-inline-start:35px}
-.screenshot-note-outline button:is([data-level="5"],[data-level="6"]) {padding-inline-start:44px}
+.screenshot-note-outline button[data-level="1"] {font-weight:650}
+.screenshot-note-outline button:is(:hover,:focus-visible,[aria-current]) {background:var(--blue-soft);color:var(--blue)}
+.screenshot-note-outline button[data-level="2"] {padding-inline-start:15px}
+.screenshot-note-outline button[data-level="3"] {padding-inline-start:23px}
+.screenshot-note-outline button[data-level="4"] {padding-inline-start:31px}
+.screenshot-note-outline button:is([data-level="5"],[data-level="6"]) {padding-inline-start:39px}
+@media (max-width:760px) {
+  .screenshot-note-reading {--outline-width:min(64%,218px)}
+  .screenshot-note-reading.has-outline #screenshot-note-reader {padding-inline-end:12px}
+  .screenshot-note-outline {box-shadow:var(--elevation)}
+}
 .screenshot-note-actions {justify-content:flex-end;min-height:22px;margin-top:4px}
 .screenshot-note-actions:not(:has(#screenshot-note-status:not(:empty),button:not([hidden]))) {display:none}
 #screenshot-retry-attachment {min-height:28px;padding:3px 9px;border-radius:7px;font-size:12px}

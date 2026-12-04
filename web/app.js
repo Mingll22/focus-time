@@ -453,12 +453,11 @@ function screenshotLayout(){return `
               </button>
             </div>
             <div class="screenshot-note-toolbar">
-              ${screenshotButton('note-outline-toggle','备注大纲','outline','popovertarget="screenshot-note-outline" aria-controls="screenshot-note-outline" aria-expanded="false" hidden')}
+              ${screenshotButton('note-outline-toggle','备注大纲','outline','aria-controls="screenshot-note-outline" aria-expanded="false" hidden')}
               <div class="segmented" role="group" aria-label="备注视图">
                 <button type="button" id="screenshot-note-edit" aria-pressed="true" aria-controls="screenshot-note">编辑</button>
                 <button type="button" id="screenshot-note-read" aria-pressed="false" aria-controls="screenshot-note-reader">阅读</button>
               </div>
-              <nav id="screenshot-note-outline" class="screenshot-note-outline" popover aria-label="备注大纲"></nav>
             </div>
           </div>
           <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
@@ -475,7 +474,13 @@ function screenshotLayout(){return `
             <label for="screenshot-note" class="sr-only">备注</label>
             <textarea id="screenshot-note" maxlength="2000" rows="2" placeholder="添加备注"
               aria-describedby="screenshot-note-status"></textarea>
-            <article id="screenshot-note-reader" aria-label="Markdown 备注" tabindex="0" hidden></article>
+            <div class="screenshot-note-reading" id="screenshot-note-reading" hidden>
+              <article id="screenshot-note-reader" aria-label="Markdown 备注" tabindex="0"></article>
+              <nav id="screenshot-note-outline" class="screenshot-note-outline" aria-label="备注大纲" hidden>
+                <h3>大纲</h3>
+                <div class="screenshot-note-outline-links" id="screenshot-note-outline-links"></div>
+              </nav>
+            </div>
             <div class="screenshot-actions screenshot-note-actions">
               <span id="screenshot-note-status" class="subtle" role="status"></span>
               ${button('screenshot-retry-attachment','重试','','soft','id="screenshot-retry-attachment" aria-label="重试保存图片" hidden disabled')}

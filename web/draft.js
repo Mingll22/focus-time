@@ -64,8 +64,10 @@ function screenshotDraftTransaction(database, mode, operation) {
 function mountScreenshotNote(get, escapeHTML) {
   const note = get('note');
   const reader = get('note-reader');
+  const readingPane = get('note-reading');
   const outline = get('note-outline');
   const outlineToggle = get('note-outline-toggle');
+  const links = get('note-outline-links');
   const edit = get('note-edit');
   const read = get('note-read');
   const markdown = globalThis.markdownit({html:false, breaks:true});
@@ -82,44 +84,50 @@ function mountScreenshotNote(get, escapeHTML) {
   };
 
   let reading = false;
+  let outlineOpen = false;
   let lastValue, lastRecord, currentRecord;
+  let headings = [];
+
+  function paintOutline() {
+    const available = reading && headings.length > 0;
+    const open = available && outlineOpen;
+    outlineToggle.hidden = !available;
+    outlineToggle.setAttribute('aria-expanded', String(open));
+    outline.hidden = !open;
+    readingPane.classList.toggle('has-outline', open);
+  }
+
   function paint(value, record) {
     note.hidden = reading;
-    reader.hidden = !reading;
+    readingPane.hidden = !reading;
     edit.setAttribute('aria-pressed', String(!reading));
     read.setAttribute('aria-pressed', String(reading));
-    if (!reading) {
-      outline.hidePopover();
-      outlineToggle.hidden = true;
-      return;
+    if (reading && (lastRecord !== record || lastValue !== value)) {
+      if (lastRecord !== record) reader.scrollTop = 0;
+      lastRecord = record;
+      lastValue = value;
+      reader.innerHTML = value.trim() ? markdown.render(value) : '<p class="subtle">暂无备注</p>';
+      headings = [...reader.querySelectorAll('h1,h2,h3,h4,h5,h6')];
+      links.replaceChildren(...headings.map(heading => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.level = heading.tagName.slice(1);
+        button.textContent = heading.textContent || '无标题';
+        button.addEventListener('click', () => {
+          if (matchMedia('(max-width:760px)').matches) {
+            outlineOpen = false;
+            paintOutline();
+          }
+          const offset = heading.getBoundingClientRect().top - reader.getBoundingClientRect().top;
+          reader.scrollTop += offset - 12;
+          links.querySelector('[aria-current]')?.removeAttribute('aria-current');
+          button.setAttribute('aria-current', 'location');
+          reader.focus({preventScroll:true});
+        });
+        return button;
+      }));
     }
-    if (lastRecord === record && lastValue === value) {
-      outlineToggle.hidden = !outline.childElementCount;
-      return;
-    }
-    if (lastRecord !== record) {
-      outline.hidePopover();
-      reader.scrollTop = 0;
-    }
-    lastRecord = record;
-    lastValue = value;
-    reader.innerHTML = value.trim() ? markdown.render(value) : '<p class="subtle">暂无备注</p>';
-    const headings = [...reader.querySelectorAll('h1,h2,h3,h4,h5,h6')];
-    outline.replaceChildren(...headings.map(heading => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.level = heading.tagName.slice(1);
-      button.textContent = heading.textContent || '无标题';
-      button.addEventListener('click', () => {
-        const offset = heading.getBoundingClientRect().top - reader.getBoundingClientRect().top;
-        reader.scrollTop += offset - 10;
-        outline.hidePopover();
-        reader.focus({preventScroll:true});
-      });
-      return button;
-    }));
-    outlineToggle.hidden = !headings.length;
-    if (outlineToggle.hidden) outline.hidePopover();
+    paintOutline();
   }
 
   edit.addEventListener('click', () => {
@@ -130,7 +138,16 @@ function mountScreenshotNote(get, escapeHTML) {
     reading = true;
     paint(note.value, currentRecord);
   });
-  outline.addEventListener('toggle', event => outlineToggle.setAttribute('aria-expanded', String(event.newState === 'open')));
+  outlineToggle.addEventListener('click', () => {
+    outlineOpen = !outlineOpen;
+    paintOutline();
+  });
+  readingPane.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !outlineOpen) return;
+    outlineOpen = false;
+    paintOutline();
+    outlineToggle.focus({preventScroll:true});
+  });
 
   return {
     paint(value, record) {
