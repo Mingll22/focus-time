@@ -107,6 +107,7 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 | --- | --- |
 | `sequence` | 正整数，匹配界面显示的 `#编号` |
 | `start`、`end` | 成对提供。使用 `YYYY-MM-DD` 时按北京时间含首尾日期，或使用带时区偏移的 RFC 3339 时间戳精确筛选 |
+| `unread` | 布尔值。按已读或未读筛选，省略时不限 |
 | `has_note` | 布尔值。`true` 仅返回有非空白备注的记录，`false` 仅返回无备注或纯空白备注的记录。省略时不限 |
 | `keyword` | 搜索备注中包含的文字，忽略首尾空白和英文大小写，最多 2000 字符。留空时跳过此条件 |
 | `tag` | 匹配任一标签名包含的文字，忽略首尾空白和英文大小写。留空时包含所有记录 |
@@ -116,17 +117,18 @@ python -m focus.server --port 8766 --data .\data\preview\focus.sqlite3 --no-focu
 | `count_only` | 只返回 `{"count": N}`，沿用所有筛选条件并统计完整集合。忽略单页 `limit`，不要同时传 `before`、`notes_only=true` 或 `include_images=true` |
 | `notes_only` | 每条只返回 `sequence`、`created_at`、`note`，可用 `next_before` 翻页。整理备注时可与 `has_note=true` 同用 |
 
-MCP 初始化会说明当前启用工具能处理的时间轴任务。普通列表每条包含编号、北京时间、完整备注、版本 `note_revision`、标签名称和图片信息。图片与记录通过结构化结果中的 `content_index` 关联。所有工具声明 `outputSchema`。集成客户端可优先读取 `structuredContent`，服务仍按 MCP 兼容性约定在 `content` 中提供一份 JSON 文本。
+MCP 初始化会说明当前启用工具能处理的时间轴任务。普通列表每条包含编号、北京时间、完整备注、版本 `note_revision`、标签名称、未读状态和图片信息。图片与记录通过结构化结果中的 `content_index` 关联。所有工具声明 `outputSchema`。集成客户端可优先读取 `structuredContent`，服务仍按 MCP 兼容性约定在 `content` 中提供一份 JSON 文本。
 
 首次开启 MCP 时默认启用全部工具，包括写入工具。可在「设置 → MCP → MCP 工具」独立关闭任一工具。各开关独立保存；关闭 MCP 后再开启仍保留工具选择。使用同一授权值的客户端可调用已启用的工具：
 
 | 工具 | 参数与行为 |
 | --- | --- |
-| `create_screenshot_timeline_node` | `note` 为备注；`created_at` 可选，须为带明确时区偏移的 RFC 3339 时间，省略时使用当前时间；`image` 可选，为 `{"mimeType":"image/png","data":"<Base64>"}` 形式的单张图片。备注和图片至少提供一项。可选 `idempotency_key` 最长 128 字符；同一逻辑请求重试使用相同键与内容。图片支持 PNG、JPEG、GIF、BMP，解码后最多 8 MiB，经验证后保存为受管副本；不读取客户端路径或 URL |
-| `update_screenshot_timeline_note` | `sequence` 和完整 `note` 必填，以新文本替换原备注；允许空文本。可携带 `expected_note_revision` 保护读取后发生的编辑，发现版本不一致时重新读取 |
-| `delete_screenshot_timeline_node` | `sequence` 必填，永久删除记录及其受管图片 |
+| `update_screenshot_timeline_node` | 省略 `sequence` 新建，带编号时更新提供的字段。支持 `note`、`tag_ids`、`unread`、`image`。图片可为包含 `mimeType`、`data` 的 PNG、JPEG、GIF、BMP 内联 Base64 或 `null`（移除），解码后最多 8 MiB |
+| `manage_screenshot_tags` | 省略 `name` 列出标签，可组合 `id` 与 `keyword` 筛选。有名称无编号时新建，带编号时重命名。明确传入空名称与编号时删除标签及关联 |
 
-新建或修改成功时返回记录编号、时间、备注和图片信息，删除返回编号及 `deleted`。编号持续递增且删除后不复用，与创建时间排序相互独立。新建与幂等键绑定在同一 SQLite 事务中，相同请求返回原记录，键相同而内容不同会被拒绝。删除记录后，已用的键仍保留以防迟到的重试重新创建节点。工具业务或存储错误通过 MCP 的 `isError` 返回；未启用的工具不能调用。
+节点新建时可提供带时区的 RFC 3339 `created_at` 和最长 128 字符的 `idempotency_key`，至少提供图片或非空备注。同一逻辑请求重试时使用相同键与内容。更新时可提供 `expected_note_revision` 检查备注版本。只有带编号并同时提交 `note=""`、`tag_ids=[]` 和 `image=null` 才删除整个节点。单项清空会保留节点。新建和更新返回记录编号、时间、版本、备注、标签、图片信息及未读状态，删除返回编号和 `deleted`。
+
+原三个节点写入名称保留为旧客户端调用入口，工具列表只公布统一入口。过去显式关闭任一旧写入工具时，统一入口初始关闭，用户可单独开启。统一入口显式关闭也会禁用三个旧入口。
 
 ## 计时口径
 

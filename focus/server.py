@@ -412,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
             if set(body) == {"enabled"} and type(body["enabled"]) is bool:
                 token = drafts.set_mcp_enabled(body["enabled"])
             elif (set(body) == {"tool", "enabled"} and type(body["enabled"]) is bool
-                  and isinstance(body["tool"], str) and body["tool"] in {tool["name"] for tool in mcp.TOOLS}):
+                  and isinstance(body["tool"], str) and body["tool"] in mcp.HANDLERS):
                 drafts.set_mcp_tool_enabled(body["tool"], body["enabled"])
                 token = drafts.mcp_token()
             else:
