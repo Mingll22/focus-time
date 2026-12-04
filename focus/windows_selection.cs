@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace FocusTimeDraft
 {
-    internal sealed class SelectionOverlay : Form
+    internal sealed class SelectionOverlay : Form, IMessageFilter
     {
         private const int FramePadding = 10;
         private const int HandleSize = 9;
@@ -58,6 +58,7 @@ namespace FocusTimeDraft
         private enum ToolbarPanel { None, Annotation, Note }
 
         private readonly Rectangle desktop;
+        private readonly List<Rectangle> windows;
         private readonly Bitmap snapshot;
         private readonly PreviewSurface clearSurface;
         private readonly PreviewSurface shadedSurface;
@@ -115,11 +116,12 @@ namespace FocusTimeDraft
         public bool Pin { get; private set; }
         public string Note { get { return noteInput.Text; } }
 
-        public SelectionOverlay(Rectangle desktop, Bitmap snapshot)
+        public SelectionOverlay(Rectangle desktop, Bitmap snapshot, List<Rectangle> windows)
         {
             this.desktop = desktop;
             this.snapshot = snapshot;
-            Selection = MonitorArea(Cursor.Position);
+            this.windows = windows;
+            Selection = PreviewAt(Cursor.Position);
             clearSurface = new PreviewSurface(snapshot);
             try
             {
@@ -220,8 +222,28 @@ namespace FocusTimeDraft
         protected override void OnShown(EventArgs args)
         {
             base.OnShown(args);
+            Application.AddMessageFilter(this);
             Activate();
         }
+
+        protected override void OnFormClosed(FormClosedEventArgs args)
+        {
+            Application.RemoveMessageFilter(this);
+            base.OnFormClosed(args);
+        }
+
+        bool IMessageFilter.PreFilterMessage(ref Message message)
+        {
+            const int RightButtonDown = 0x0204;
+            if (message.Msg != RightButtonDown ||
+                (message.HWnd != Handle && !IsChild(Handle, message.HWnd)))
+                return false;
+            CancelCapture();
+            return true;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool IsChild(IntPtr parent, IntPtr child);
 
         protected override void OnPaint(PaintEventArgs args)
         {
@@ -369,6 +391,8 @@ namespace FocusTimeDraft
             FinishText();
             ActiveControl = null;
             start = args.Location;
+            if (!selected)
+                SetSelection(PreviewAt(PointToScreen(start)));
             gestureOrigin = Selection;
             edges = selected ? HitEdges(start) : Grip.None;
             moved = false;
@@ -419,7 +443,11 @@ namespace FocusTimeDraft
         {
             base.OnMouseMove(args);
             if (gesture == Gesture.None)
+            {
+                if (!selected)
+                    SetSelection(PreviewAt(PointToScreen(args.Location)));
                 UpdateCursor(args.Location);
+            }
             else
                 MovePointer(args.Location);
         }
@@ -796,6 +824,18 @@ namespace FocusTimeDraft
             undoButton.Enabled = undoActions.Count != 0;
         }
 
+        private Rectangle PreviewAt(Point screenPoint)
+        {
+            foreach (Rectangle bounds in windows)
+                if (bounds.Contains(screenPoint))
+                {
+                    Rectangle area = Rectangle.Intersect(bounds, desktop);
+                    area.Offset(-desktop.Left, -desktop.Top);
+                    return area;
+                }
+            return MonitorArea(screenPoint);
+        }
+
         private Rectangle MonitorArea(Point screenPoint)
         {
             Rectangle area = Rectangle.Intersect(Screen.FromPoint(screenPoint).Bounds, desktop);
@@ -1154,6 +1194,7 @@ namespace FocusTimeDraft
                 badgeFont.Dispose();
                 if (textFont != null)
                     textFont.Dispose();
+                Application.RemoveMessageFilter(this);
                 framePen.Dispose();
                 handleBrush.Dispose();
                 handleOutline.Dispose();
