@@ -492,7 +492,10 @@ function screenshotLayout(){return `
       <label class="search-field screenshot-tag-search">${icon('search')}
         <input id="screenshot-tag-search" type="search" aria-label="搜索标签" placeholder="搜索标签" maxlength="64">
       </label>
-      ${screenshotButton('tag-close','关闭标签窗口','close')}
+      <div class="screenshot-actions screenshot-tag-head-actions">
+        ${screenshotButton('tag-close','关闭标签窗口','close')}
+        ${screenshotButton('tag-save','保存标签','save','hidden')}
+      </div>
     </div>
     <div class="screenshot-tag-list" id="screenshot-tag-list"></div>
     <p class="save-feedback" id="screenshot-tag-feedback" role="status"></p>
@@ -502,9 +505,6 @@ function screenshotLayout(){return `
       <button class="button soft" id="screenshot-tag-submit" type="submit">新建</button>
       ${screenshotButton('tag-cancel-edit','取消重命名','close','hidden')}
     </form>
-    <div class="screenshot-tag-footer" id="screenshot-tag-footer" hidden>
-      ${button('screenshot-tag-save','保存标签','check','primary','id="screenshot-tag-save"')}
-    </div>
   </dialog>
   <dialog class="screenshot-viewer" id="screenshot-viewer" aria-label="查看截图"></dialog>`;}
 

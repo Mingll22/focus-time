@@ -399,10 +399,13 @@
 }
 .screenshot-tag-search input {min-width:0;width:100%}
 .screenshot-tag-dialog[open] {display:flex;flex-direction:column;gap:12px}
-.screenshot-tag-footer,.screenshot-tag-form {display:flex;align-items:center;gap:8px}
+.screenshot-tag-form {display:flex;align-items:center;gap:8px}
 .screenshot-tag-head {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:clamp(8px,2vw,14px)}
 .screenshot-tag-head h2 {font-size:19px;margin:0}
-.screenshot-tag-footer {justify-content:flex-end}
+.screenshot-tag-head-actions {flex:none}
+#screenshot-tag-save {background:var(--blue);color:var(--on-accent,#fff)}
+#screenshot-tag-save:hover:not(:disabled) {background:var(--green)}
+#screenshot-tag-save:disabled {opacity:.45}
 .screenshot-tag-form input {flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--input);padding:8px 10px}
 .screenshot-tag-search {
   display:flex;width:100%;min-width:0;min-height:36px;border:1px solid var(--line);
@@ -412,8 +415,21 @@
 .screenshot-tag-search input:focus-visible {outline:none}
 .screenshot-tag-list {min-height:56px;max-height:40dvh;overflow:auto;overscroll-behavior:contain}
 .screenshot-tag-row {display:flex;align-items:center;gap:6px;min-height:42px;padding:4px;border-bottom:1px solid var(--line)}
-.screenshot-tag-row span {flex:1;min-width:0;overflow-wrap:anywhere}
-.screenshot-tag-row input {accent-color:var(--blue);margin:0 4px}
+.screenshot-tag-option > span:last-child,.screenshot-tag-row:not(.screenshot-tag-option) > span {
+  flex:1;min-width:0;overflow-wrap:anywhere
+}
+.screenshot-tag-option {position:relative;border:1px solid transparent;border-radius:8px;cursor:pointer;padding-inline:8px;gap:9px}
+.screenshot-tag-option + .screenshot-tag-option {margin-top:2px}
+.screenshot-tag-option:hover {background:var(--muted-bg)}
+.screenshot-tag-option:has(:checked) {background:var(--blue-soft);border-color:color-mix(in srgb,var(--blue) 28%,transparent)}
+.screenshot-tag-option:has(:focus-visible) {outline:2px solid var(--blue);outline-offset:-2px}
+.screenshot-tag-mark {
+  display:grid;place-items:center;flex:none;width:17px;height:17px;
+  border:1px solid var(--line);border-radius:5px;background:var(--input)
+}
+.screenshot-tag-mark .icon {width:12px;height:12px;visibility:hidden}
+.screenshot-tag-option:has(:checked) .screenshot-tag-mark {background:var(--blue);color:var(--on-accent,#fff);border-color:var(--blue)}
+.screenshot-tag-option:has(:checked) .screenshot-tag-mark .icon {visibility:visible}
 .screenshot-tag-row button {flex:none}
 .screenshot-tag-row button[data-remove] {color:var(--red)}
 .screenshot-tag-list .tag-empty {margin:10px 0}
