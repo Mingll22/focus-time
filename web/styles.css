@@ -230,18 +230,9 @@
 .settings-group + .settings-group {
   border-block-start:1px solid var(--line);margin-block-start:22px;padding-block-start:18px
 }
-.settings-group-heading {display:flex;align-items:center;gap:5px;margin-block-end:8px}
-.settings-group-heading h2 {font-size:17px;font-weight:650}
-.icon-button.contextual-help {
-  flex:none;inline-size:28px;block-size:28px;min-height:0;padding:0;
-  color:var(--muted);background:transparent;border-radius:7px
-}
-.contextual-help .icon {width:15px;height:15px}
-.icon-button.contextual-help:is(:hover,:focus-visible) {color:var(--blue);background:var(--blue-soft)}
-.icon-button.contextual-help:focus-visible {outline-offset:0}
-@media (pointer:coarse) {
-  .icon-button.contextual-help {inline-size:36px;block-size:36px}
-}
+.settings-group-heading {margin-block-end:8px}
+.settings-group-heading h2 {inline-size:fit-content;font-size:17px;font-weight:650;cursor:help}
+.settings-group-heading h2:focus-visible {outline-offset:2px}
 .setting-row {
   display:grid;grid-template-columns:minmax(0,1fr) min(52%,304px);
   align-items:center;gap:16px;padding-block:8px
