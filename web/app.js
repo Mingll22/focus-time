@@ -61,7 +61,7 @@ const button = (action,text,symbol='',type='soft',extra='') => `<button type="bu
 const arrow = (action,label,symbol='chevron',extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" ${extra}>${icon(symbol)}</button>`;
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
 const settingsSections = [
-  ['focus','专注','target'], ['screenshot','截图','camera'], ['keyboard','键盘','keyboard'], ['mcp','MCP','link'],
+  ['focus','专注','target'], ['keyboard','键盘','keyboard'], ['mcp','MCP','link'],
   ['export','导出','download'], ['display','显示','computer'], ['about','关于','info'],
 ];
 
@@ -196,8 +196,7 @@ function settingsLayout(){
           <p id="settings-feedback" class="save-feedback" aria-live="polite"></p>
         </form>
       </section>
-      <section data-settings-panel="screenshot" hidden>
-        ${panelHead('截图')}
+      <section data-settings-panel="keyboard" hidden>
         <form id="hotkey-form">
           <div class="setting-row">
             <h3 id="hotkey-title">截图快捷键</h3>
@@ -209,8 +208,6 @@ function settingsLayout(){
           </div>
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
         </form>
-      </section>
-      <section data-settings-panel="keyboard" hidden>
         <div class="setting-row">
           <div><h3 id="key-indicator-title">锁定键提示</h3>
             <span class="subtle">Caps Lock、Num Lock、Scroll Lock</span></div>
@@ -290,9 +287,8 @@ function paintSettingsSection(main){
   const panel=$(`[data-settings-panel="${section}"]`,main);
   if(panel.dataset.mounted)return;
   panel.dataset.mounted='true';
-  if(section==='screenshot'){
+  if(section==='keyboard'){
     mountHotkeySettings($('#hotkey-form',panel),{request,onUpdate:status=>screenshotTimeline?.showNative(status)});
-  }else if(section==='keyboard'){
     mountKeyIndicatorSettings(panel);
   }else if(section==='mcp'){
     mountMcpSettings(panel);
@@ -1030,6 +1026,7 @@ async function route(){
   if(location.hash==='#main'){$('#main').focus();return;}
   const [raw,day]=location.hash.slice(1).split('/');
   if(raw==='settings'){
+    if(day==='screenshot'){location.replace('#settings/keyboard');return;}
     model.settingsSection=settingsSections.some(([id])=>id===day)?day:'focus';
     const main=$('#main');
     if(model.view==='settings'&&main.dataset.view==='settings'){
