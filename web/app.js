@@ -22,6 +22,7 @@ const paths = {
   image:'M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M16 9h.01',
   alert:'m12 3 10 18H2zM12 9v5M12 17v1', target:'M21 12a9 9 0 1 1-9-9M16 12a4 4 0 1 1-4-4M12 12l9-9M16 3h5v5',
   file:'M6 2h8l4 4v16H4V2zM14 2v5h5M8 11h7M8 15h7M8 19h4',
+  outline:'M9 5h11M9 12h11M9 19h11M4 5h.01M4 12h.01M4 19h.01',
   link:'m8 16 8-8M9 6l2-2a5 5 0 0 1 7 7l-2 2M15 18l-2 2a5 5 0 0 1-7-7l2-2',
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name] || paths.info}"/></svg>`;
@@ -445,9 +446,18 @@ function screenshotLayout(){return `
             </div>
           </div>
           <div class="screenshot-note-field">
+            <div class="screenshot-note-toolbar">
+              <div class="segmented" role="group" aria-label="备注视图">
+                <button type="button" id="screenshot-note-edit" aria-pressed="true" aria-controls="screenshot-note">编辑</button>
+                <button type="button" id="screenshot-note-read" aria-pressed="false" aria-controls="screenshot-note-reader">阅读</button>
+              </div>
+              ${screenshotButton('note-outline-toggle','备注大纲','outline','popovertarget="screenshot-note-outline" aria-controls="screenshot-note-outline" aria-expanded="false" hidden')}
+              <nav id="screenshot-note-outline" class="screenshot-note-outline" popover aria-label="备注大纲"></nav>
+            </div>
             <label for="screenshot-note" class="sr-only">备注</label>
-            <textarea id="screenshot-note" maxlength="2000" rows="4" placeholder="添加备注"
+            <textarea id="screenshot-note" maxlength="2000" rows="2" placeholder="添加备注"
               aria-describedby="screenshot-note-status"></textarea>
+            <article id="screenshot-note-reader" aria-label="Markdown 备注" tabindex="0" hidden></article>
             <div class="screenshot-actions screenshot-note-actions">
               <span id="screenshot-note-status" class="subtle" role="status"></span>
               ${button('screenshot-retry-attachment','重试','','soft','id="screenshot-retry-attachment" aria-label="重试保存图片" hidden disabled')}

@@ -526,7 +526,14 @@
   display:flex;align-items:center;gap:8px;min-block-size:32px;margin-inline-start:var(--row-indent)
 }
 .screenshot-pagination .button {min-height:32px;padding-block:4px}
-.screenshot-detail-scroll {padding:var(--content-top-gap) clamp(12px,2.2vw,28px) 24px}
+.screenshot-detail-scroll {
+  display:flex;flex-direction:column;padding:var(--content-top-gap) clamp(12px,2.2vw,28px) 16px
+}
+.screenshot-detail-scroll > :is(.screenshot-preview,.screenshot-attachment) {flex:none;max-height:61%}
+.screenshot-detail-scroll > .screenshot-attachment:has(.screenshot-preview:not([hidden])) {
+  height:clamp(130px,47dvh,540px)
+}
+.screenshot-attachment > .screenshot-preview {height:100%}
 .screenshot-preview {
   width:100%;block-size:clamp(160px,47dvh,540px);display:grid;place-items:center;padding:0;
   background:var(--muted-bg);border:1px solid var(--line);border-radius:11px;overflow:hidden;cursor:zoom-in
@@ -548,13 +555,45 @@
 #screenshot-detach {width:32px;height:32px;border-radius:8px;background:#fff;color:#bc4053}
 #screenshot-detach:hover:not(:disabled) {background:#fff0f2;color:#bc4053}
 :is(.screenshot-preview,.screenshot-attachment):not([hidden]) ~ .screenshot-note-field {margin-top:16px}
-.screenshot-note-actions {justify-content:flex-end;min-height:28px;margin-top:6px}
+.screenshot-note-field {display:flex;flex-direction:column;min-height:0;max-height:100%}
+.screenshot-note-toolbar {display:flex;justify-content:flex-end;align-items:center;gap:5px;min-height:32px;margin-bottom:6px}
+.screenshot-note-toolbar .segmented button {min-height:28px;padding:3px 10px}
+#screenshot-note-outline-toggle {width:32px;height:32px;anchor-name:--note-outline-toggle}
+.screenshot-note-outline {
+  inset:auto;position-anchor:--note-outline-toggle;position-area:bottom span-left;position-try-fallbacks:flip-block;
+  margin:4px 0;max-width:min(300px,calc(100vw - 24px));max-height:42dvh;padding:5px;width:max-content;
+  color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;
+  box-shadow:var(--elevation);overflow:auto
+}
+.screenshot-note-outline button {
+  background:transparent;color:var(--ink);display:block;text-align:start;width:100%;min-height:32px;
+  border-radius:6px;padding:4px 8px;overflow-wrap:anywhere
+}
+.screenshot-note-outline button:hover,.screenshot-note-outline button:focus-visible {background:var(--blue-soft)}
+.screenshot-note-outline button[data-level="2"] {padding-inline-start:17px}
+.screenshot-note-outline button[data-level="3"] {padding-inline-start:26px}
+.screenshot-note-outline button[data-level="4"] {padding-inline-start:35px}
+.screenshot-note-outline button:is([data-level="5"],[data-level="6"]) {padding-inline-start:44px}
+.screenshot-note-actions {justify-content:flex-end;min-height:22px;margin-top:4px}
+.screenshot-note-actions:not(:has(#screenshot-note-status:not(:empty),button:not([hidden]))) {display:none}
 #screenshot-retry-attachment {min-height:28px;padding:3px 9px;border-radius:7px;font-size:12px}
-#screenshot-note {
-  display:block;width:100%;min-height:104px;padding:10px 12px;resize:vertical;
+#screenshot-note,#screenshot-note-reader {
+  width:100%;padding:10px 12px;min-height:0;overflow:auto;overscroll-behavior:contain;
   font:inherit;color:var(--ink);background:var(--input);
   border:1px solid color-mix(in srgb,var(--blue) 30%,var(--line));border-radius:9px
 }
+#screenshot-note {resize:none;field-sizing:content}
+#screenshot-note-reader {overflow-wrap:anywhere}
+#screenshot-note-reader > :first-child {margin-top:0}
+#screenshot-note-reader > :last-child {margin-bottom:0}
+#screenshot-note-reader :is(h1,h2,h3,h4,h5,h6) {margin:1em 0 .4em;line-height:1.35}
+#screenshot-note-reader h1 {font-size:1.65em}
+#screenshot-note-reader h2 {font-size:1.35em}
+#screenshot-note-reader :is(h3,h4,h5,h6) {font-size:1.08em}
+#screenshot-note-reader a {color:var(--blue);text-decoration:underline}
+#screenshot-note-reader blockquote {margin-inline:0;padding-inline-start:12px;border-inline-start:3px solid var(--line);color:var(--muted)}
+#screenshot-note-reader pre {padding:10px;border-radius:6px;overflow:auto;background:var(--muted-bg)}
+#screenshot-note-reader :not(pre) > code {padding:1px 4px;border-radius:4px;background:var(--muted-bg)}
 #screenshot-note:focus {outline:2px solid var(--blue-soft);outline-offset:0;border-color:var(--blue)}
 #screenshot-note::placeholder {color:var(--muted)}
 #screenshot-note-status.error {color:var(--red)}

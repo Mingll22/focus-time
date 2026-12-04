@@ -60,6 +60,87 @@ function screenshotDraftTransaction(database, mode, operation) {
   });
 }
 
+function mountScreenshotNote(get, escapeHTML) {
+  const note = get('note');
+  const reader = get('note-reader');
+  const outline = get('note-outline');
+  const outlineToggle = get('note-outline-toggle');
+  const edit = get('note-edit');
+  const read = get('note-read');
+  const markdown = globalThis.markdownit({html:false, breaks:true});
+  // Keep note viewing local. An image URL is opened only when the reader follows the link.
+  markdown.renderer.rules.image = (tokens, index, options, _env, renderer) => {
+    const token = tokens[index];
+    const label = escapeHTML(renderer.renderInlineAsText(token.children, options, {}).trim() || '查看图片');
+    return '<a href="' + escapeHTML(token.attrGet('src')) + '" rel="noreferrer noopener" target="_blank">' + label + '</a>';
+  };
+  markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
+    tokens[index].attrSet('target', '_blank');
+    tokens[index].attrSet('rel', 'noreferrer noopener');
+    return renderer.renderToken(tokens, index, options);
+  };
+
+  let reading = false;
+  let lastValue, lastRecord, currentRecord;
+  function paint(value, record) {
+    note.hidden = reading;
+    reader.hidden = !reading;
+    edit.setAttribute('aria-pressed', String(!reading));
+    read.setAttribute('aria-pressed', String(reading));
+    if (!reading) {
+      outline.hidePopover();
+      outlineToggle.hidden = true;
+      return;
+    }
+    if (lastRecord === record && lastValue === value) {
+      outlineToggle.hidden = !outline.childElementCount;
+      return;
+    }
+    if (lastRecord !== record) {
+      outline.hidePopover();
+      reader.scrollTop = 0;
+    }
+    lastRecord = record;
+    lastValue = value;
+    reader.innerHTML = value.trim() ? markdown.render(value) : '<p class="subtle">暂无备注</p>';
+    const headings = [...reader.querySelectorAll('h1,h2,h3,h4,h5,h6')];
+    outline.replaceChildren(...headings.map(heading => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.level = heading.tagName.slice(1);
+      button.textContent = heading.textContent || '无标题';
+      button.addEventListener('click', () => {
+        const offset = heading.getBoundingClientRect().top - reader.getBoundingClientRect().top;
+        reader.scrollTop += offset - 10;
+        outline.hidePopover();
+        reader.focus({preventScroll:true});
+      });
+      return button;
+    }));
+    outlineToggle.hidden = !headings.length;
+    if (outlineToggle.hidden) outline.hidePopover();
+  }
+
+  edit.addEventListener('click', () => {
+    reading = false;
+    paint(note.value, currentRecord);
+  });
+  read.addEventListener('click', () => {
+    reading = true;
+    paint(note.value, currentRecord);
+  });
+  outline.addEventListener('toggle', event => outlineToggle.setAttribute('aria-expanded', String(event.newState === 'open')));
+
+  return {
+    paint(value, record) {
+      if (record === 'new' && currentRecord !== record) reading = false;
+      currentRecord = record;
+      paint(value, record);
+    },
+    focus() { (reading ? reader : note).focus({preventScroll:true}); },
+  };
+}
+
 function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText, icon, confirmAction, openDateRange}) {
   const elements = new Map([...root.querySelectorAll('[id^=screenshot-]')].map(element => [element.id, element]));
   const get = id => elements.get('screenshot-' + id);
@@ -74,6 +155,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const mobile = matchMedia('(max-width:760px)');
   const scroll = get('scroll');
   const note = get('note');
+  const noteView = mountScreenshotNote(get, escapeHTML);
   const edits = new Map();
   const picked = new Set();
   const newNode = 'new';
@@ -411,6 +493,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     const value = edit?.note ?? item?.note ?? '';
     if (note.value !== value) note.value = value;
+    noteView.paint(value, active);
     note.disabled = deleting === active || saving === active;
 
     const state = get('note-status');
@@ -451,7 +534,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paint();
     detailScroll.scrollTop = 0;
     if (sheetOpen) get(id === newNode ? 'back' : 'close').focus({preventScroll:true});
-    else if (id === newNode) note.focus({preventScroll:true});
+    else if (id === newNode) noteView.focus();
   }
 
   function closeDetail() {
@@ -489,7 +572,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       paint();
       if (active === newNode || !edits.has(newNode)) {
         // Save is disabled after a successful write. Keep keyboard focus in the detail.
-        if (document.activeElement === document.body && list.isConnected) note.focus({preventScroll:true});
+        if (document.activeElement === document.body && list.isConnected) noteView.focus();
       }
     }
   }
