@@ -61,6 +61,172 @@ function screenshotDraftTransaction(database, mode, operation) {
   });
 }
 
+function mountScreenshotNote(get, escapeHTML) {
+  const note = get('note');
+  const reader = get('note-reader');
+  const readingPane = get('note-reading');
+  const outline = get('note-outline');
+  const outlineFloat = get('note-outline-float');
+  const outlineToggle = get('note-outline-toggle');
+  const links = get('note-outline-links');
+  const edit = get('note-edit');
+  const read = get('note-read');
+  const markdown = globalThis.markdownit({html:false, breaks:true});
+  // Keep note viewing local. An image URL is opened only when the reader follows the link.
+  markdown.renderer.rules.image = (tokens, index, options, _env, renderer) => {
+    const token = tokens[index];
+    const label = escapeHTML(renderer.renderInlineAsText(token.children, options, {}).trim() || '查看图片');
+    return '<a href="' + escapeHTML(token.attrGet('src')) + '" rel="noreferrer noopener" target="_blank">' + label + '</a>';
+  };
+  markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
+    tokens[index].attrSet('target', '_blank');
+    tokens[index].attrSet('rel', 'noreferrer noopener');
+    return renderer.renderToken(tokens, index, options);
+  };
+
+  let reading = false;
+  let outlineOpen = true;
+  let lastValue, lastRecord, currentRecord;
+  let headings = [];
+
+  function paintOutline() {
+    const available = reading && headings.length > 0;
+    const open = available && outlineOpen;
+    outlineFloat.hidden = !available;
+    outlineToggle.setAttribute('aria-expanded', String(open));
+    const label = open ? '收起备注大纲' : '展开备注大纲';
+    outlineToggle.setAttribute('aria-label', label);
+    outlineToggle.dataset.tip = label;
+    outline.inert = !open;
+    readingPane.classList.toggle('has-headings', available);
+    readingPane.classList.toggle('has-outline', open);
+  }
+
+  function paint(value, record) {
+    note.hidden = reading;
+    readingPane.hidden = !reading;
+    edit.setAttribute('aria-pressed', String(!reading));
+    read.setAttribute('aria-pressed', String(reading));
+    if (reading && (lastRecord !== record || lastValue !== value)) {
+      if (lastRecord !== record) reader.scrollTop = 0;
+      lastRecord = record;
+      lastValue = value;
+      reader.innerHTML = value.trim() ? markdown.render(value) : '<p class="subtle">暂无备注</p>';
+      headings = [...reader.querySelectorAll('h1,h2,h3,h4,h5,h6')];
+      links.replaceChildren(...headings.map(heading => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.level = heading.tagName.slice(1);
+        button.textContent = heading.textContent || '无标题';
+        button.addEventListener('click', () => {
+          if (matchMedia('(max-width:760px)').matches) {
+            outlineOpen = false;
+            paintOutline();
+          }
+          const offset = heading.getBoundingClientRect().top - reader.getBoundingClientRect().top;
+          reader.scrollTop += offset - 12;
+          links.querySelector('[aria-current]')?.removeAttribute('aria-current');
+          button.setAttribute('aria-current', 'location');
+          reader.focus({preventScroll:true});
+        });
+        return button;
+      }));
+    }
+    paintOutline();
+  }
+
+  edit.addEventListener('click', () => {
+    reading = false;
+    paint(note.value, currentRecord);
+  });
+  read.addEventListener('click', () => {
+    reading = true;
+    paint(note.value, currentRecord);
+  });
+  outlineToggle.addEventListener('click', () => {
+    outlineOpen = !outlineOpen;
+    paintOutline();
+  });
+  readingPane.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || outline.inert) return;
+    outlineOpen = false;
+    paintOutline();
+    outlineToggle.focus({preventScroll:true});
+  });
+
+  function enter(record) {
+    currentRecord = record;
+    reading = record !== 'new';
+    outlineOpen = true;
+    reader.scrollTop = 0;
+  }
+
+  return {
+    enter,
+    paint(value, record) {
+      if (currentRecord !== record) enter(record);
+      paint(value, record);
+    },
+    focus() { (reading ? reader : note).focus({preventScroll:true}); },
+  };
+}
+
+function mountScreenshotDivider(get) {
+  const panes = get('detail-panes');
+  const media = get('detail-media');
+  const divider = get('detail-divider');
+  let drag;
+
+  function limits() {
+    const styles = getComputedStyle(panes);
+    const minimum = parseFloat(styles.getPropertyValue('--split-min-image'));
+    const remaining = parseFloat(styles.getPropertyValue('--split-min-note'));
+    const maximum = Math.max(minimum, panes.clientHeight - remaining);
+    return {minimum, maximum};
+  }
+
+  function reportPosition() {
+    if (divider.hidden || !divider.offsetHeight) return;
+    const {minimum, maximum} = limits();
+    const fraction = maximum === minimum ? 0 : (media.offsetHeight - minimum) / (maximum - minimum);
+    divider.setAttribute('aria-valuenow', String(Math.round(Math.min(1, Math.max(0, fraction)) * 100)));
+  }
+
+  function resize(height) {
+    const {minimum, maximum} = limits();
+    const clamped = Math.min(maximum, Math.max(minimum, height));
+    panes.style.setProperty('--split-size', (clamped * 100 / panes.clientHeight) + '%');
+    panes.classList.add('has-custom-split');
+  }
+
+  divider.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    divider.focus({preventScroll:true});
+    divider.setPointerCapture(event.pointerId);
+    drag = {id:event.pointerId, y:event.clientY, lastY:event.clientY, height:media.offsetHeight};
+    divider.classList.add('is-dragging');
+    event.preventDefault();
+  });
+  divider.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId || event.clientY === drag.lastY) return;
+    drag.lastY = event.clientY;
+    resize(drag.height + event.clientY - drag.y);
+  });
+  divider.addEventListener('lostpointercapture', event => {
+    if (drag?.id !== event.pointerId) return;
+    drag = undefined;
+    divider.classList.remove('is-dragging');
+  });
+  divider.addEventListener('keydown', event => {
+    const directions = {ArrowUp:-16, ArrowDown:16, Home:-Infinity, End:Infinity};
+    const offset = directions[event.key];
+    if (offset === undefined) return;
+    event.preventDefault();
+    resize(media.offsetHeight + offset);
+  });
+  new ResizeObserver(reportPosition).observe(media);
+}
+
 function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, record, refresh, save}) {
   const dialog = get('tag-dialog');
   const list = get('tag-list');
@@ -269,6 +435,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const mobile = matchMedia('(max-width:760px)');
   const scroll = get('scroll');
   const note = get('note');
+  const noteView = mountScreenshotNote(get, escapeHTML);
+  mountScreenshotDivider(get);
   const edits = new Map();
   const picked = new Set();
   const newNode = 'new';
@@ -506,6 +674,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const edit = edits.get(active);
     const writing = saving !== null || deleting !== null || Boolean(edit?.attachmentWriting);
     const attachment = edit?.attachment;
+    get('detail-media').hidden = !(item?.url || attachment);
+    get('detail-divider').hidden = !(item?.url || attachment?.preview);
     get('tag-controls').hidden = get('copy').hidden = get('delete').hidden = !item;
     get('tag-add-label').hidden = Boolean(item?.tags?.length);
     get('assign-tags').disabled = writing || selecting;
@@ -631,6 +801,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     const value = edit?.note ?? item?.note ?? '';
     if (note.value !== value) note.value = value;
+    noteView.paint(value, active);
     note.disabled = deleting === active || saving === active;
 
     const state = get('note-status');
@@ -667,12 +838,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       void saveNote(active);
       excludedActive = undefined;
     }
+    if (active !== id || (showSheet && !sheetOpen)) noteView.enter(id);
     active = id;
     sheetOpen = showSheet;
     paint();
     detailScroll.scrollTop = 0;
     if (sheetOpen) get(id === newNode ? 'back' : 'close').focus({preventScroll:true});
-    else if (id === newNode) note.focus({preventScroll:true});
+    else if (id === newNode) noteView.focus();
   }
 
   function closeDetail() {
@@ -710,7 +882,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       paint();
       if (active === newNode || !edits.has(newNode)) {
         // Save is disabled after a successful write. Keep keyboard focus in the detail.
-        if (document.activeElement === document.body && list.isConnected) note.focus({preventScroll:true});
+        if (document.activeElement === document.body && list.isConnected) noteView.focus();
       }
     }
   }
