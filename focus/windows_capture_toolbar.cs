@@ -70,6 +70,239 @@ namespace FocusTimeDraft
         }
     }
 
+    internal sealed class CaptureTagPicker : Panel
+    {
+        private static readonly Color FieldColor = Color.FromArgb(243, 248, 245);
+        private static readonly Color Border = Color.FromArgb(117, 157, 139);
+        private static readonly Color Highlight = Color.FromArgb(225, 240, 232);
+        private static readonly CaptureTag NoTag = new CaptureTag { Name = "无标签" };
+        private const int Gap = 8;
+        private readonly Control overlay;
+        private readonly TextBox input;
+        private readonly CapturePanel popup;
+        private readonly ListBox options;
+        private CaptureTag[] tags = new CaptureTag[0];
+        private CaptureTag selected = NoTag;
+        private string status;
+        private bool expanded;
+
+        public string TagId { get { return selected.Id; } }
+        public bool HasFocus { get { return ContainsFocus || options.ContainsFocus; } }
+
+        public CaptureTagPicker(Control overlay, Font font, Rectangle bounds)
+        {
+            this.overlay = overlay;
+            Bounds = bounds;
+            BackColor = Color.FromArgb(250, 252, 250);
+            DoubleBuffered = true;
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            input = new TextBox
+            {
+                BorderStyle = BorderStyle.None, Font = font, MaxLength = 64, BackColor = FieldColor,
+                ForeColor = CapturePanel.Ink, AccessibleName = "搜索截图标签",
+                Location = new Point(10, (Height - font.Height) / 2), Width = Width - 44,
+            };
+            input.Enter += delegate { if (status == null) Open(); };
+            input.MouseClick += delegate { if (status == null) Open(); };
+            input.Leave += CloseAfterFocusChange;
+            input.TextChanged += delegate { if (expanded) Filter(); };
+            input.PreviewKeyDown += (sender, args) =>
+            {
+                if (args.KeyCode == Keys.Up || args.KeyCode == Keys.Down)
+                    args.IsInputKey = true;
+            };
+            input.KeyDown += HandleKeys;
+            Controls.Add(input);
+
+            popup = new CapturePanel { AccessibleName = "可选标签", Visible = false };
+            options = new ListBox
+            {
+                AccessibleName = "可选标签", BorderStyle = BorderStyle.None, Font = font, IntegralHeight = false,
+                DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 28, BackColor = popup.BackColor,
+                ForeColor = CapturePanel.Ink, TabStop = false, Cursor = Cursors.Hand,
+            };
+            options.DrawItem += DrawOption;
+            options.MouseClick += (sender, args) =>
+            {
+                int index = options.IndexFromPoint(args.Location);
+                if (args.Button == MouseButtons.Left && index >= 0)
+                    Choose(index);
+            };
+            options.Leave += CloseAfterFocusChange;
+            options.KeyDown += HandleKeys;
+            popup.Controls.Add(options);
+            overlay.Controls.Add(popup);
+            VisibleChanged += delegate { if (!Visible) Close(); };
+        }
+
+        public void SetTags(CaptureTag[] values, string error)
+        {
+            tags = values ?? new CaptureTag[0];
+            selected = Array.Find(tags, tag => tag.Id == selected.Id) ?? NoTag;
+            status = error;
+            input.ReadOnly = status != null;
+            Close();
+        }
+
+        private void Open()
+        {
+            if (expanded || status != null)
+                return;
+            input.Text = "";
+            expanded = true;
+            Filter();
+            popup.Show();
+            popup.BringToFront();
+            Invalidate();
+        }
+
+        public bool Close()
+        {
+            bool wasExpanded = expanded;
+            expanded = false;
+            popup.Hide();
+            input.Text = status ?? selected.Name;
+            input.SelectionStart = 0;
+            Invalidate();
+            return wasExpanded;
+        }
+
+        private void CloseAfterFocusChange(object sender, EventArgs args)
+        {
+            if (expanded && IsHandleCreated && !Disposing)
+                BeginInvoke((Action)delegate { if (!IsDisposed && !HasFocus) Close(); });
+        }
+
+        private void Filter()
+        {
+            string search = input.Text.Trim();
+            options.BeginUpdate();
+            options.Items.Clear();
+            if (search.Length == 0)
+                options.Items.Add(NoTag);
+            foreach (CaptureTag tag in tags)
+                if (tag.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)
+                    options.Items.Add(tag);
+            if (options.Items.Count == 0)
+                options.Items.Add("没有匹配的标签");
+            else
+                options.SelectedIndex = search.Length == 0 ? options.Items.IndexOf(selected) : 0;
+            options.EndUpdate();
+            PositionPopup();
+        }
+
+        private void PositionPopup()
+        {
+            Point field = PointToScreen(Point.Empty);
+            Rectangle screen = Screen.FromPoint(field).Bounds;
+            int height = Math.Min(options.Items.Count, 6) * options.ItemHeight + 12;
+            int y = field.Y + Height + 4;
+            if (y + height > screen.Bottom - Gap)
+                y = Math.Max(screen.Top + Gap, field.Y - height - 4);
+            popup.Bounds = new Rectangle(overlay.PointToClient(new Point(field.X, y)), new Size(Width, height));
+            options.Bounds = new Rectangle(6, 6, Width - 12, height - 12);
+        }
+
+        private void Choose(int index)
+        {
+            var option = options.Items[index] as CaptureTag;
+            if (option == null)
+                return;
+            selected = option;
+            input.Focus();
+            Close();
+        }
+
+        private void HandleKeys(object sender, KeyEventArgs args)
+        {
+            if (status != null)
+                return;
+            switch (args.KeyCode)
+            {
+                case Keys.Up:
+                case Keys.Down:
+                    Open();
+                    int next = options.SelectedIndex + (args.KeyCode == Keys.Down ? 1 : -1);
+                    options.SelectedIndex = Math.Max(0, Math.Min(options.Items.Count - 1, next));
+                    break;
+                case Keys.Enter:
+                    if (!expanded)
+                        Open();
+                    else if (options.SelectedIndex >= 0)
+                        Choose(options.SelectedIndex);
+                    break;
+                case Keys.Escape:
+                    if (!expanded)
+                        return;
+                    input.Focus();
+                    Close();
+                    break;
+                default:
+                    return;
+            }
+            args.SuppressKeyPress = true;
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+        {
+            if (keyData == Keys.Enter || (keyData == Keys.Escape && expanded))
+            {
+                HandleKeys(this, new KeyEventArgs(keyData));
+                return true;
+            }
+            return base.ProcessCmdKey(ref message, keyData);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs args)
+        {
+            base.OnMouseDown(args);
+            if (args.Button != MouseButtons.Left || status != null)
+                return;
+            if (expanded)
+                Close();
+            else
+            {
+                input.Focus();
+                Open();
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs args)
+        {
+            base.OnPaint(args);
+            var graphics = args.Graphics;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var field = CapturePanel.RoundedRectangle(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 7))
+            using (var fill = new SolidBrush(FieldColor))
+            using (var outline = new Pen(expanded ? CapturePanel.Accent : Border))
+            using (var arrow = new Pen(CapturePanel.Accent, 1.5f))
+            {
+                graphics.FillPath(fill, field);
+                graphics.DrawPath(outline, field);
+                int x = Width - 18, y = Height / 2;
+                int direction = expanded ? -1 : 1;
+                graphics.DrawLines(arrow, new[] { new Point(x - 4, y - direction * 2),
+                    new Point(x, y + direction * 2), new Point(x + 4, y - direction * 2) });
+            }
+        }
+
+        private void DrawOption(object sender, DrawItemEventArgs args)
+        {
+            if (args.Index < 0)
+                return;
+            bool active = (args.State & DrawItemState.Selected) != 0;
+            object option = options.Items[args.Index];
+            using (var fill = new SolidBrush(active ? Highlight : popup.BackColor))
+                args.Graphics.FillRectangle(fill, args.Bounds);
+            var textBounds = new Rectangle(args.Bounds.X + 8, args.Bounds.Y,
+                args.Bounds.Width - 16, args.Bounds.Height);
+            Color ink = active ? CapturePanel.Accent : option is CaptureTag ? CapturePanel.Ink : SystemColors.GrayText;
+            TextRenderer.DrawText(args.Graphics, option.ToString(), input.Font, textBounds, ink,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+    }
+
     internal sealed class CaptureToolbar : CapturePanel
     {
         private const int PaddingX = 6;
