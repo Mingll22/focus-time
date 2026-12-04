@@ -433,7 +433,7 @@ class Handler(BaseHTTPRequestHandler):
             drafts.delete_tag(body.get("id"))
             self.json({"deleted": True})
         elif path == "/api/draft/timeline/tags":
-            self.json(drafts.set_node_tags(body.get("id"), body.get("tag_ids")))
+            self.json(drafts.set_node_tags(body.get("id"), body.get("tag_ids"), new_tag_name=body.get("new_tag_name")))
         elif path == "/api/draft/timeline/note":
             self.json(drafts.update_note(body.get("id"), body.get("note")))
         elif path == "/api/draft/timeline/delete":

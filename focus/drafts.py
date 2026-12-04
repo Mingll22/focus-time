@@ -552,13 +552,23 @@ class Drafts:
             result.setdefault(row["node_id"], []).append({"id": row["id"], "name": row["name"]})
         return result
 
-    def set_node_tags(self, node_id, tag_ids):
+    def set_node_tags(self, node_id, tag_ids, *, new_tag_name=None):
         node_id = _node_id(node_id)
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             node = self._get_node(db, node_id)
             if node is None:
                 raise DraftImageMissing("找不到这条记录")
+            if new_tag_name is not None:
+                name = _tag_text(new_tag_name)
+                if not isinstance(tag_ids, list):
+                    raise ValueError("请提供标签编号列表")
+                key = name.translate(_TAG_CASE)
+                db.execute("""
+                    INSERT INTO tags (id, name, name_key, created_at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(name_key) DO NOTHING
+                """, (uuid.uuid4().hex, name, key, time.time()))
+                tag_ids = [*tag_ids, db.execute("SELECT id FROM tags WHERE name_key = ?", (key,)).fetchone()[0]]
             self._set_tags(db, node_id, tag_ids)
             tags = self._tags_for(db, [node_id]).get(node_id, [])
         return self._metadata(node, tags)
