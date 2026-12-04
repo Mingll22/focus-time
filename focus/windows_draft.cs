@@ -24,19 +24,26 @@ namespace FocusTimeDraft
             AutoFlush = true
         };
         private readonly string hotkeyPath;
+        private readonly string keyIndicatorPath;
+        private readonly KeyIndicator keyIndicator;
         private int activeHotkeyId;
         private string activeHotkey;
         private bool capturePending;
+        private int captureNumber;
         private SelectionOverlay overlay;
-        private PinnedScreenshot pinned;
+        private Screen confirmationScreen;
+        private ClipboardConfirmation clipboardConfirmation;
+        private readonly List<PinnedScreenshot> pinned = new List<PinnedScreenshot>();
 
-        private DesktopHost(string hotkeyPath)
+        private DesktopHost(string hotkeyPath, string keyIndicatorPath)
         {
             this.hotkeyPath = hotkeyPath;
+            this.keyIndicatorPath = keyIndicatorPath;
+            keyIndicator = new KeyIndicator(() => capturePending);
         }
 
         public static void Run(bool registerHotkey, string hotkey, uint modifiers, uint virtualKey,
-            string hotkeyPath)
+            string hotkeyPath, string keyIndicatorPath, string keyIndicatorSettings)
         {
             try
             {
@@ -49,12 +56,18 @@ namespace FocusTimeDraft
             }
 
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-            using (var host = new DesktopHost(hotkeyPath))
+            using (var host = new DesktopHost(hotkeyPath, keyIndicatorPath))
             {
-                host.Start(registerHotkey, hotkey, modifiers, virtualKey);
-                Application.Run();
-                if (host.pinned != null)
-                    host.pinned.Close();
+                using (host.keyIndicator)
+                {
+                    host.keyIndicator.Configure(host.json.Deserialize<KeyIndicatorSettings>(keyIndicatorSettings));
+                    host.Start(registerHotkey, hotkey, modifiers, virtualKey);
+                    Application.Run();
+                }
+                if (host.clipboardConfirmation != null)
+                    host.clipboardConfirmation.Close();
+                foreach (PinnedScreenshot window in host.pinned.ToArray())
+                    window.Close();
                 if (host.activeHotkeyId != 0)
                     UnregisterHotKey(host.Handle, host.activeHotkeyId);
                 host.output.Dispose();
@@ -96,7 +109,7 @@ namespace FocusTimeDraft
             try
             {
                 if (persist)
-                    SaveHotkey(hotkey);
+                    SavePreference(hotkeyPath, hotkey);
             }
             catch
             {
@@ -109,16 +122,16 @@ namespace FocusTimeDraft
             activeHotkey = hotkey;
         }
 
-        private void SaveHotkey(string hotkey)
+        private static void SavePreference(string path, string value)
         {
-            string temporary = Path.Combine(Path.GetDirectoryName(hotkeyPath), Path.GetRandomFileName());
+            string temporary = Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName());
             try
             {
-                File.WriteAllText(temporary, hotkey, new UTF8Encoding(false));
-                if (File.Exists(hotkeyPath))
-                    File.Replace(temporary, hotkeyPath, null);
+                File.WriteAllText(temporary, value, new UTF8Encoding(false));
+                if (File.Exists(path))
+                    File.Replace(temporary, path, null);
                 else
-                    File.Move(temporary, hotkeyPath);
+                    File.Move(temporary, path);
             }
             finally
             {
@@ -195,15 +208,40 @@ namespace FocusTimeDraft
                 }
                 Send(new { type = "hotkey_result", request_id = command.RequestId, hotkey = activeHotkey, error = error });
             }
+            else if (command.Kind == "capture_tags" && overlay != null && command.RequestId == captureNumber)
+                overlay.SetTags(command.Tags, command.Error);
+            else if (command.Kind == "key_indicator" || command.Kind == "preview_key_indicator")
+            {
+                string error = null;
+                try
+                {
+                    if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= command.DeadlineMs)
+                        throw new TimeoutException("锁定键提示操作超时");
+                    if (command.Kind == "preview_key_indicator")
+                        keyIndicator.Preview();
+                    else
+                    {
+                        SavePreference(keyIndicatorPath, json.Serialize(command.Indicator));
+                        keyIndicator.Configure(command.Indicator);
+                    }
+                }
+                catch (Exception failure)
+                {
+                    error = failure.Message;
+                }
+                Send(new { type = "key_indicator_result", request_id = command.RequestId, error = error });
+            }
             else if (command.Kind == "finish_capture")
             {
                 capturePending = false;
+                Screen screen = confirmationScreen;
+                confirmationScreen = null;
                 string error = command.Error;
                 if (error == null)
                 {
                     try
                     {
-                        NativeClipboard.Copy(Handle, new[] { new DraftBlock { Image = command.Image } });
+                        NativeClipboard.Copy(Handle, command.Blocks);
                     }
                     catch (Exception failure)
                     {
@@ -213,6 +251,12 @@ namespace FocusTimeDraft
                 Send(new { type = "capture_result", error = error });
                 if (error != null)
                     ShowWarning(error);
+                else if (screen != null)
+                {
+                    clipboardConfirmation = new ClipboardConfirmation(screen.WorkingArea);
+                    clipboardConfirmation.FormClosed += (sender, args) => clipboardConfirmation = null;
+                    clipboardConfirmation.Show();
+                }
             }
         }
 
@@ -226,13 +270,18 @@ namespace FocusTimeDraft
         private void CaptureSelection()
         {
             capturePending = true;
+            keyIndicator.Dismiss();
             try
             {
+                if (clipboardConfirmation != null)
+                    clipboardConfirmation.Close();
                 Rectangle desktop = SystemInformation.VirtualScreen;
+                List<Rectangle> windows = DesktopImage.CaptureWindowBounds();
                 using (Bitmap snapshot = DesktopImage.Capture(desktop))
-                using (var selection = new SelectionOverlay(desktop, snapshot))
+                using (var selection = new SelectionOverlay(desktop, snapshot, windows))
                 {
                     overlay = selection;
+                    Send(new { type = "capture_tags", request_id = ++captureNumber });
                     try
                     {
                         if (selection.ShowDialog() != DialogResult.OK)
@@ -245,27 +294,89 @@ namespace FocusTimeDraft
                     {
                         overlay = null;
                     }
-                    using (Bitmap cropped = selection.RenderSelection())
-                    {
-                        Send(new { type = "screenshot", png = Convert.ToBase64String(DesktopImage.PngBytes(cropped)) });
-                        if (selection.Pin)
-                        {
-                            if (pinned != null)
-                                pinned.Close();
-                            var position = new Point(desktop.Left + selection.Selection.X, desktop.Top + selection.Selection.Y);
-                            pinned = new PinnedScreenshot((Bitmap)cropped.Clone(), position);
-                            pinned.FormClosed += (sender, args) => pinned = null;
-                            pinned.Show();
-                        }
-                    }
+                    Rectangle selectedArea = selection.Selection;
+                    selectedArea.Offset(desktop.Location);
+                    CompleteSelection(selection, selectedArea);
                 }
             }
             catch (Exception failure)
             {
                 capturePending = false;
+                confirmationScreen = null;
                 string error = "截图失败。" + failure.Message;
                 Send(new { type = "capture_result", error = error });
                 ShowWarning(error);
+            }
+        }
+
+        private void CompleteSelection(SelectionOverlay selection, Rectangle area)
+        {
+            if (selection.Pin)
+            {
+                ShowPinnedScreenshot(selection.RenderSelection(), area.Location);
+                capturePending = false;
+                return;
+            }
+
+            object[] marks = selection.ExportAnnotations();
+            string basePng = null;
+            if (marks.Length != 0)
+                using (Bitmap source = selection.RenderBaseImage())
+                    basePng = Convert.ToBase64String(DesktopImage.PngBytes(source));
+
+            using (Bitmap image = selection.RenderSelection())
+            {
+                confirmationScreen = Screen.FromRectangle(area);
+                Send(new
+                {
+                    type = "screenshot",
+                    png = Convert.ToBase64String(DesktopImage.PngBytes(image)),
+                    note = selection.Note,
+                    tag_id = selection.TagId,
+                    base_png = basePng,
+                    marks = marks,
+                });
+            }
+        }
+
+        private void ShowPinnedScreenshot(Bitmap image, Point position)
+        {
+            PinnedScreenshot window = null;
+            try
+            {
+                window = new PinnedScreenshot(image, position);
+                OffsetOverlappingPin(window, Screen.FromPoint(position).WorkingArea);
+                window.FormClosed += (sender, args) => pinned.Remove(window);
+                pinned.Add(window);
+                window.Show();
+            }
+            catch
+            {
+                if (window == null)
+                    image.Dispose();
+                else
+                {
+                    pinned.Remove(window);
+                    window.Dispose();
+                }
+                throw;
+            }
+        }
+
+        private void OffsetOverlappingPin(PinnedScreenshot window, Rectangle area)
+        {
+            const int offset = 24;
+            int right = Math.Max(area.Left, area.Right - window.Width);
+            int bottom = Math.Max(area.Top, area.Bottom - window.Height);
+            int dx = right - window.Left >= window.Left - area.Left ? offset : -offset;
+            int dy = bottom - window.Top >= window.Top - area.Top ? offset : -offset;
+            while (pinned.Exists(other => other.Location == window.Location))
+            {
+                var next = new Point(Math.Max(area.Left, Math.Min(right, window.Left + dx)),
+                    Math.Max(area.Top, Math.Min(bottom, window.Top + dy)));
+                if (next == window.Location)
+                    break;
+                window.Location = next;
             }
         }
 
@@ -301,8 +412,16 @@ namespace FocusTimeDraft
         public uint Modifiers { get; set; }
         public uint VirtualKey { get; set; }
         public DraftBlock[] Blocks { get; set; }
-        public DraftImage Image { get; set; }
+        public CaptureTag[] Tags { get; set; }
+        public KeyIndicatorSettings Indicator { get; set; }
         public string Error { get; set; }
+    }
+
+    internal sealed class CaptureTag
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public override string ToString() { return Name; }
     }
 
     internal sealed class DraftBlock
@@ -319,6 +438,64 @@ namespace FocusTimeDraft
 
     internal static class DesktopImage
     {
+        public static List<Rectangle> CaptureWindowBounds()
+        {
+            var windows = new List<Rectangle>();
+            IntPtr shellWindow = GetShellWindow();
+            // EnumWindows visits the top-level windows in stacking order before the overlay appears.
+            EnumWindows((window, unused) =>
+            {
+                if (!IsWindowVisible(window) || IsIconic(window) || window == shellWindow)
+                    return true;
+                var className = new StringBuilder(64);
+                GetClassName(window, className, className.Capacity);
+                switch (className.ToString())
+                {
+                    case "Progman":
+                    case "WorkerW":
+                    case "Shell_TrayWnd":
+                    case "Shell_SecondaryTrayWnd":
+                        return true;
+                }
+                int cloaked;
+                const int FrameBounds = 9, Cloaked = 14;
+                if (DwmGetWindowAttribute(window, Cloaked, out cloaked, sizeof(int)) == 0 && cloaked != 0)
+                    return true;
+                WindowRectangle rect;
+                if (DwmGetWindowAttribute(window, FrameBounds, out rect, Marshal.SizeOf(typeof(WindowRectangle))) != 0
+                    && !GetWindowRect(window, out rect))
+                    return true;
+                if (rect.Right > rect.Left && rect.Bottom > rect.Top)
+                    windows.Add(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
+                return true;
+            }, IntPtr.Zero);
+            return windows;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowRectangle
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        private delegate bool WindowCallback(IntPtr window, IntPtr parameter);
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(WindowCallback callback, IntPtr parameter);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr window, StringBuilder name, int length);
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out WindowRectangle rectangle);
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out WindowRectangle value, int size);
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+
         public static Bitmap Capture(Rectangle desktop)
         {
             var snapshot = new Bitmap(desktop.Width, desktop.Height, PixelFormat.Format24bppRgb);

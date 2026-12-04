@@ -5,7 +5,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from .tracker import Tracker
+from .tracker import INPUT_IDLE_ALGORITHM, Tracker
 
 
 def backup(source, destination):
@@ -57,24 +57,35 @@ def replay(source, destination, idle_minutes=None):
     backup(source, destination)
     with sqlite3.connect(destination) as db:
         db.execute("DELETE FROM intervals")
+        db.execute("DELETE FROM settings WHERE key='_replay_idle_override'")
     tracker = Tracker(destination)
     connection = sqlite3.connect(destination)
     connection.row_factory = sqlite3.Row
-    run_id, prior_threshold, count = None, None, 0
+    run_id, prior_threshold, count, last_id = None, None, 0, 0
+    seen_input = False
     try:
         for row in connection.execute("SELECT * FROM observations ORDER BY id"):
             threshold = idle_minutes if idle_minutes is not None else row["idle_minutes"]
             if row["run_id"] != run_id:
                 tracker.begin_run()
                 run_id = row["run_id"]
+                seen_input = False
             elif threshold != prior_threshold:
                 tracker.configure({"idle_minutes": threshold})
             tracker.settings.update(paused=bool(row["paused"]), idle_minutes=threshold)
-            tracker.sample(row["at"], row["mono"], row["idle"], bool(row["locked"]), row["error"])
-            prior_threshold, count = threshold, count + 1
+            idle = row["idle"]
+            if row["algorithm"] == INPUT_IDLE_ALGORITHM and not seen_input and row["error"] is None:
+                if idle == row["idle_minutes"] * 60:
+                    idle = threshold * 60
+                else:
+                    seen_input = True
+            tracker.sample(row["at"], row["mono"], idle, bool(row["locked"]), row["error"])
+            prior_threshold, count, last_id = threshold, count + 1, row["id"]
         if idle_minutes is not None:
             with tracker.db:
-                tracker._save({"idle_minutes": idle_minutes})
+                tracker._save({"idle_minutes": idle_minutes, "_replay_idle_override": {
+                    "idle_minutes": idle_minutes, "through_id": last_id,
+                }})
     finally:
         connection.close()
         tracker.close()

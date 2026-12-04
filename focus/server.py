@@ -1,5 +1,7 @@
 import argparse
+import base64
 import csv
+import hmac
 import io
 import json
 import logging
@@ -13,13 +15,16 @@ from contextlib import ExitStack, closing
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
-from .drafts import MAX_DRAFT_BYTES, MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftConflict, DraftImageMissing, Drafts
+from .drafts import (
+    MAX_EDITOR_BYTES, MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing, Drafts,
+)
 from .events import InputEvents
+from . import mcp
 from .native import WindowsActivity
-from .tracker import Tracker, TZ
-from .windows_draft import HOTKEY_TEXT, WindowsDrafts
+from .tracker import INPUT_IDLE_ALGORITHM, Tracker, TZ
+from .windows_draft import HOTKEY_TEXT, KEY_INDICATOR_DEFAULTS, WindowsDrafts
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -55,7 +60,7 @@ class Collector:
             self.tracker.add_events(self.pending_events)
             self.pending_events.clear()
             self.tracker.sample(time.time(), time.monotonic(), idle, locked, error, self.run_id,
-                                algorithm="grace-backdate-keys-buttons-wheel-v2")
+                                algorithm=INPUT_IDLE_ALGORITHM)
 
     def configure(self, changes):
         with self.sample_lock:
@@ -122,7 +127,10 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(10)
 
     def log_message(self, fmt, *args):
-        logging.info(fmt, *args)
+        if urlparse(getattr(self, "path", "")).path in ("/mcp", "/api/draft/mcp"):
+            logging.info("MCP endpoint request completed")
+        else:
+            logging.info(fmt, *args)
 
     def send_bytes(self, body, content_type="application/json; charset=utf-8", status=200,
                    filename=None, same_origin=False):
@@ -131,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'")
         if same_origin:
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         if filename:
@@ -147,8 +155,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Host") != expected:
             self.json({"error": "请使用本机 127.0.0.1 地址访问"}, 403)
             return False
-        origin = self.headers.get("Origin")
-        if origin and origin != f"http://{expected}":
+        if self.headers.get_all("Origin", []) not in ([], [f"http://{expected}"]):
             self.json({"error": "拒绝跨站请求"}, 403)
             return False
         return True
@@ -174,18 +181,103 @@ class Handler(BaseHTTPRequestHandler):
                 "hotkey_configurable": False,
                 "error": "Windows 桌面剪贴板不可用"}
 
-    def get_draft(self, path):
+    def mcp_settings(self, drafts, token):
+        settings = drafts.mcp_tool_settings() if token is not None else {}
+        return {"enabled": token is not None, "url": f"http://127.0.0.1:{self.server.server_port}/mcp", "token": token,
+                "tools": [{**tool, "enabled": mcp.tool_enabled(settings, tool["name"])} for tool in mcp.TOOLS] if token is not None else []}
+
+    def mcp_request(self, method):
         drafts = self.draft_store()
         if drafts is None:
             return
-        if path == "/api/draft":
-            self.json({**drafts.read(), "native": self.native_status()})
+        token = drafts.mcp_token()
+        if token is None:
+            self.json({"error": "未找到"}, 404)
+            return
+        authorization = self.headers.get("Authorization", "")
+        if not authorization.isascii() or not hmac.compare_digest(authorization, "Bearer " + token):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", "Bearer")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        version = self.headers.get("MCP-Protocol-Version")
+        if version is not None and version not in mcp.VERSIONS:
+            self.json({"error": "不支持的 MCP 协议版本"}, 400)
+            return
+        if method in ("GET", "DELETE"):
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            self.json({"error": "仅接受 application/json"}, 415)
+            return
+        try:
+            body = json.loads(self.read_body(mcp.MAX_REQUEST_BYTES))
+        except (ValueError, UnicodeDecodeError):
+            self.json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400)
+            return
+        status, result = mcp.handle(body, drafts, f"http://127.0.0.1:{self.server.server_port}")
+        if result is None:
+            self.send_bytes(b"", status=status)
+        else:
+            self.json(result, status)
+
+    def do_DELETE(self):
+        if not self.safe_host():
+            return
+        if urlparse(self.path).path == "/mcp":
+            self.mcp_request("DELETE")
+        else:
+            self.json({"error": "未找到"}, 404)
+
+    def get_draft(self, path, query):
+        drafts = self.draft_store()
+        if drafts is None:
+            return
+        if path == "/api/draft/timeline":
+            params = parse_qs(query, keep_blank_values=True)
+            before = params.get("before", [None])[0]
+            limit = int(params.get("limit", ["30"])[0])
+            filters = {}
+            for key in ("has_note", "unread"):
+                values = params.get(key)
+                if values is not None:
+                    if values not in (["true"], ["false"]):
+                        raise ValueError(f"{key} 须为 true 或 false")
+                    filters[key] = values == ["true"]
+            self.json({**drafts.timeline(before=before, limit=limit,
+                                         start=params.get("start", [None])[0],
+                                         end=params.get("end", [None])[0],
+                                         q=params.get("q", [None])[0],
+                                         tag=params.get("tag", [None])[0],
+                                         tag_id=params.get("tag_id", [None])[0], **filters),
+                       "native": self.native_status()})
+        elif path == "/api/draft/tags":
+            self.json({"items": drafts.list_tags()})
+        elif path == "/api/draft/timeline/legacy-text":
+            self.send_bytes(drafts.legacy_text().encode(), "text/plain; charset=utf-8",
+                            filename="focus-time-legacy-draft.txt", same_origin=True)
+        elif path == "/api/draft/key-indicator":
+            native = self.server.native_drafts
+            self.json(native.key_indicator_status() if native else {"available": False, "settings": KEY_INDICATOR_DEFAULTS})
         elif path == "/api/draft/hotkey":
             self.json(self.native_status())
-        elif path == "/api/draft/screenshots":
-            self.json({"items": drafts.latest_screenshots()})
+        elif path == "/api/draft/mcp":
+            self.json(self.mcp_settings(drafts, drafts.mcp_token()))
+        elif path == "/api/draft/timeline/editor":
+            params = parse_qs(query, keep_blank_values=True)
+            image_id = params.get("id", [None])[0]
+            version = params.get("v", [None])[0]
+            self.json(drafts.editor_state(image_id, version))
         elif path.startswith("/api/draft/images/"):
-            data, mime = drafts.read_image(path.removeprefix("/api/draft/images/"))
+            params = parse_qs(query, keep_blank_values=True)
+            data, mime = drafts.read_image(path.removeprefix("/api/draft/images/"),
+                                          editor_version=params.get("editor", [None])[0])
             self.send_bytes(data, mime, same_origin=True)
         else:
             self.json({"error": "未找到"}, 404)
@@ -195,16 +287,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             path = urlparse(self.path)
+            if path.path == "/mcp":
+                self.mcp_request("GET")
+                return
             if path.path == "/api/draft" or path.path.startswith("/api/draft/"):
-                self.get_draft(path.path)
+                self.get_draft(path.path, path.query)
                 return
             query = parse_qs(path.query)
             today = datetime.now(TZ).date().isoformat()
             start, end = query.get("start", [today])[0], query.get("end", [today])[0]
             tracker = self.server.tracker
-            if path.path == "/api/activity":
-                self.json(tracker.activity(start, end))
-            elif path.path == "/api/input-summary":
+            if path.path == "/api/input-summary":
                 self.json(tracker.input_summary(start, end))
             elif path.path == "/api/status":
                 self.json(tracker.status(time.time()))
@@ -245,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(tracker.event_page(start, end, table, after, order))
                 else:
                     raise ValueError("view 须为 raw 或 activity")
-            elif path.path in ("/", "/index.html", "/app.js", "/draft.js", "/styles.css", "/favicon.svg"):
+            elif path.path in ("/", "/index.html", "/app.js", "/draft.js", "/screenshot_editor.js", "/vendor/markdown-it.js", "/styles.css", "/favicon.svg"):
                 file = ROOT / "web" / ("index.html" if path.path == "/" else path.path[1:])
                 if not file.exists():
                     self.json({"message": "采集与统计服务已启动", "status": "/api/status", "report": "/api/report"})
@@ -254,6 +347,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_bytes(file.read_bytes(), mime + "; charset=utf-8")
             else:
                 self.json({"error": "未找到"}, 404)
+        except DraftImageConflict as exc:
+            self.json({"error": str(exc)}, 409)
         except DraftImageMissing as exc:
             self.json({"error": str(exc)}, 404)
         except (ValueError, TypeError) as exc:
@@ -286,19 +381,84 @@ class Handler(BaseHTTPRequestHandler):
         drafts = self.draft_store()
         if drafts is None:
             return
+        params = parse_qs(query, keep_blank_values=True)
+        node_id = params.get("id", [None])[0]
+        if path == "/api/draft/timeline/image":
+            version = params.get("v", [None])[0]
+            if content_type == "application/json":
+                body = self.read_json(MAX_IMAGE_BYTES * 4 // 3 + MAX_EDITOR_BYTES + 128)
+                png, marks = body.get("png"), body.get("marks")
+                if not isinstance(png, str) or not isinstance(marks, list):
+                    raise ValueError("须提供 PNG 和涂鸦列表")
+                data = base64.b64decode(png, validate=True)
+                if len(data) > MAX_IMAGE_BYTES:
+                    raise ValueError("单张图片不能超过 24 MiB")
+            elif content_type == "image/png":
+                data, marks = self.read_body(MAX_IMAGE_BYTES), None
+            else:
+                self.json({"error": "仅接受 image/png 或 application/json"}, 415)
+                return
+            self.json(drafts.replace_image(node_id, data, expected_version=version, marks=marks))
+            return
         if path == "/api/draft/import" and content_type in UPLOAD_TYPES:
-            name = parse_qs(query).get("name", [""])[0]
-            self.json(drafts.import_bytes(self.read_body(MAX_IMAGE_BYTES), name, content_type))
+            name = params.get("name", [""])[0]
+            note = self.headers.get("X-Focus-Note")
+            self.json(drafts.import_bytes(self.read_body(MAX_IMAGE_BYTES), name, content_type, node_id=node_id,
+                                          note=unquote(note, errors="strict") if note is not None else None))
             return
         if content_type != "application/json":
             message = "仅接受 JSON 或支持的图片类型" if path == "/api/draft/import" else "仅接受 application/json"
             self.json({"error": message}, 415)
             return
-        body = self.read_json(4096 if path == "/api/draft/hotkey" else MAX_DRAFT_BYTES)
-        if path == "/api/draft/import":
-            self.json(drafts.import_path(body.get("path")))
-        elif path == "/api/draft":
-            self.json({"revision": drafts.save(body.get("revision"), body.get("blocks"))})
+        body_limits = {"/api/draft/hotkey": 4096, "/api/draft/import": 1024 * 1024}
+        body = self.read_json(body_limits.get(path, 32 * 1024))
+        if path == "/api/draft/mcp":
+            if set(body) == {"enabled"} and type(body["enabled"]) is bool:
+                token = drafts.set_mcp_enabled(body["enabled"])
+            elif (set(body) == {"tool", "enabled"} and type(body["enabled"]) is bool
+                  and isinstance(body["tool"], str) and body["tool"] in mcp.HANDLERS):
+                drafts.set_mcp_tool_enabled(body["tool"], body["enabled"])
+                token = drafts.mcp_token()
+            else:
+                raise ValueError("请求体须包含有效的 enabled 和工具名称")
+            self.json(self.mcp_settings(drafts, token))
+        elif path == "/api/draft/import":
+            self.json(drafts.import_path(body.get("path"), node_id=node_id, note=body.get("note")))
+        elif path == "/api/draft/timeline/create":
+            self.json(drafts.create_note(body.get("note", "")))
+        elif path == "/api/draft/tags":
+            if set(body) == {"name"}:
+                self.json(drafts.save_tag(body["name"]))
+            elif set(body) == {"id", "name"} and isinstance(body["id"], str):
+                self.json(drafts.save_tag(body["name"], body["id"]))
+            else:
+                raise ValueError("请提供标签名称和可选编号")
+        elif path == "/api/draft/tags/delete":
+            drafts.delete_tag(body.get("id"))
+            self.json({"deleted": True})
+        elif path == "/api/draft/timeline/tags":
+            self.json(drafts.set_node_tags(body.get("id"), body.get("tag_ids"), new_tag_name=body.get("new_tag_name")))
+        elif path == "/api/draft/timeline/note":
+            self.json(drafts.update_note(body.get("id"), body.get("note")))
+        elif path == "/api/draft/timeline/delete":
+            drafts.delete(body.get("id"))
+            self.json({"deleted": True})
+        elif path == "/api/draft/timeline/export":
+            self.send_bytes(drafts.export_html(body.get("ids")), "text/html; charset=utf-8",
+                            filename="focus-time-screenshots.html", same_origin=True)
+        elif path == "/api/draft/key-indicator":
+            native = self.server.native_drafts
+            if native is None or not native.status()["available"]:
+                self.json({"error": "锁定键提示需要 Windows 桌面组件"}, 503)
+                return
+            try:
+                if body == {"preview": True} and body["preview"] is True:
+                    native.preview_key_indicator()
+                    self.json({"shown": True})
+                else:
+                    self.json(native.configure_key_indicator(body))
+            except RuntimeError as exc:
+                self.json({"error": str(exc)}, 409)
         elif path == "/api/draft/hotkey":
             native = self.native_status()
             if not native["hotkey_configurable"]:
@@ -310,18 +470,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": str(exc)}, 503)
             else:
                 self.json(self.native_status())
-        elif path == "/api/draft/copy":
-            native = self.native_status()
-            if not native["available"]:
-                self.json({"error": native.get("error") or "Windows 桌面剪贴板暂不可用"}, 503)
-                return
-            blocks = drafts.resolve_copy(body.get("blocks"))
+        elif path == "/api/draft/timeline/copy":
             try:
-                self.server.native_drafts.copy(blocks)
+                with drafts.resolve_copy(body.get("ids")) as (blocks, revisions):
+                    native = self.native_status()
+                    if not native["available"]:
+                        raise RuntimeError(native.get("error") or "Windows 桌面剪贴板暂不可用")
+                    self.server.native_drafts.copy(blocks)
             except (OSError, RuntimeError) as exc:
                 self.json({"error": str(exc)}, 503)
-            else:
-                self.json({"copied": True})
+                return
+            self.json({"copied": True, "note_revisions": revisions})
         else:
             self.json({"error": "未找到"}, 404)
 
@@ -330,6 +489,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             path = urlparse(self.path)
+            if path.path == "/mcp":
+                self.mcp_request("POST")
+                return
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if path.path == "/api/draft" or path.path.startswith("/api/draft/"):
                 self.post_draft(path.path, path.query, content_type)
@@ -352,8 +514,11 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
             else:
                 self.json({"error": "未找到"}, 404)
-        except DraftConflict as exc:
-            self.json({"error": str(exc), "revision": exc.revision}, 409)
+        except DraftDeleteError as exc:
+            logging.warning("删除截图失败", exc_info=True)
+            self.json({"error": str(exc)}, 409)
+        except DraftImageConflict as exc:
+            self.json({"error": str(exc)}, 409)
         except DraftImageMissing as exc:
             self.json({"error": str(exc)}, 404)
         except (ValueError, TypeError) as exc:
@@ -388,7 +553,7 @@ def main():
             server.draft_error = "草稿存储无法打开，请查看本机服务日志"
         if os.name == "nt" and server.drafts:
             server.native_drafts = WindowsDrafts(
-                server.drafts.add_screenshot,
+                server.drafts.add_screenshot, list_tags=server.drafts.list_tags,
                 hotkey_path=server.drafts.database.with_name("screenshot-hotkey.txt"),
                 register_hotkey=not args.no_screenshot_hotkey,
             )

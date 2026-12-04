@@ -1,5 +1,11 @@
+import base64
+import io
+import json
+import logging
+import math
 import os
 import re
+import secrets
 import sqlite3
 import stat
 import struct
@@ -8,15 +14,26 @@ import threading
 import time
 import uuid
 import zlib
-from contextlib import closing
-from datetime import datetime
+from contextlib import closing, contextmanager
+from datetime import date, datetime
+from html import escape
 from pathlib import Path, PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
+from .tracker import midnight
+
 
 MAX_IMAGE_BYTES = 24 * 1024 * 1024
-MAX_DRAFT_BYTES = 1024 * 1024
-MAX_DRAFT_BLOCKS = 256
+MAX_EDITOR_BYTES = 2 * 1024 * 1024
+MAX_SELECTION_NODES = 256
+MAX_EXPORT_IMAGE_BYTES = 32 * 1024 * 1024
+MAX_NOTE_CHARS = 2000
+MAX_TAG_CHARS = 64
+_TAG_CASE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+# Match the timeline editor's String.trim() when classifying saved notes.
+_NOTE_WHITESPACE = ("\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+                    "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
+MAX_TIMELINE_PAGE = 100
 MAX_IMAGE_PIXELS = 64_000_000
 IMAGE_TYPES = {
     "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/bmp": ".bmp",
@@ -24,14 +41,22 @@ IMAGE_TYPES = {
 UPLOAD_TYPES = {mime: mime for mime in IMAGE_TYPES} | {"image/x-ms-bmp": "image/bmp"}
 IMAGE_SUFFIXES = {*IMAGE_TYPES.values(), ".jpeg"}
 IMAGE_ID = re.compile(r"[0-9a-f]{32}")
+MANAGED_STEM = re.compile(r"([0-9a-f]{32})(?:-[0-9a-f]{32})?")
+ORIGINAL_VERSION = "0"
 WINDOWS_DRIVE = re.compile(r"[a-zA-Z]:[/\\]")
 WSL_SHARE = re.compile(r"\\\\(?:wsl\.localhost|wsl\$)\\[^\\]+\\", re.IGNORECASE)
 
 
-class DraftConflict(Exception):
-    def __init__(self, revision):
-        super().__init__("草稿已在其他页面更新")
-        self.revision = revision
+class DraftDeleteError(Exception):
+    pass
+
+
+class DraftImageConflict(Exception):
+    pass
+
+
+class DraftNoteConflict(Exception):
+    pass
 
 
 class DraftImageMissing(LookupError):
@@ -216,24 +241,114 @@ def _read_local_image(path):
         return stream.read(MAX_IMAGE_BYTES + 1)
 
 
-def _parse_blocks(blocks):
-    if not isinstance(blocks, list) or len(blocks) > MAX_DRAFT_BLOCKS:
-        raise ValueError("草稿最多包含 256 个图文块")
-    result = []
-    for block in blocks:
-        if isinstance(block, dict) and set(block) == {"text"}:
-            text = block["text"]
-            if isinstance(text, str) and "\0" not in text:
-                text.encode("utf-8", errors="strict")
-                result.append((text, None))
-                continue
-        if isinstance(block, dict) and set(block) == {"image"}:
-            image_id = block["image"]
-            if isinstance(image_id, str) and IMAGE_ID.fullmatch(image_id):
-                result.append((None, image_id))
-                continue
-        raise ValueError("草稿块须包含文本或已导入图片的编号")
-    return result
+def _install_image(file, data):
+    temporary = file.with_suffix(".part")
+    with temporary.open("xb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(file)
+
+
+def _editor_marks(marks):
+    def number(value):
+        return type(value) in (int, float) and -(2**31 - 1) <= value <= 2**31 - 1
+
+    if not isinstance(marks, list):
+        raise ValueError("涂鸦数据须为列表")
+    for mark in marks:
+        if not isinstance(mark, dict):
+            raise ValueError("涂鸦对象无效")
+        tool, color, points = mark.get("tool"), mark.get("color"), mark.get("points")
+        if (tool not in ("text", "brush", "rectangle", "ellipse", "line", "arrow")
+                or not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)
+                or not isinstance(points, list) or not points or (tool != "brush" and len(points) != 2)):
+            raise ValueError("涂鸦对象无效")
+        if not all(isinstance(point, dict) and number(point.get("x")) and number(point.get("y"))
+                   for point in points):
+            raise ValueError("涂鸦坐标无效")
+        if tool == "text":
+            text, lines = mark.get("text"), mark.get("lines")
+            if (not isinstance(text, str) or not 0 < len(text) <= 1024 or not isinstance(lines, list)
+                    or not lines or not all(isinstance(line, str) for line in lines)
+                    or points[1]["x"] <= points[0]["x"] or points[1]["y"] <= points[0]["y"]):
+                raise ValueError("涂鸦文字无效")
+        elif not number(mark.get("weight")) or mark["weight"] <= 0:
+            raise ValueError("涂鸦线宽无效")
+    data = json.dumps(marks, ensure_ascii=False, separators=(",", ":"))
+    if len(data.encode("utf-8")) > MAX_EDITOR_BYTES:
+        raise ValueError("涂鸦数据超过 2 MiB")
+    return data if marks else None
+
+
+def _node_id(value):
+    if not isinstance(value, str) or not IMAGE_ID.fullmatch(value):
+        raise ValueError("记录编号无效")
+    return value
+
+
+def _tag_text(value, *, allow_empty=False):
+    if not isinstance(value, str) or len(value) > MAX_TAG_CHARS or any(ord(c) < 32 for c in value):
+        raise ValueError(f"标签须为不超过 {MAX_TAG_CHARS} 个字符的单行文字")
+    text = value.strip()
+    if not text and not allow_empty:
+        raise ValueError("请输入标签名称")
+    return text
+
+
+def _note(value):
+    if not isinstance(value, str) or len(value) > MAX_NOTE_CHARS or "\0" in value:
+        raise ValueError(f"备注最多 {MAX_NOTE_CHARS} 个字符")
+    value.encode("utf-8", errors="strict")
+    return value
+
+
+def _legacy_notes(db):
+    leading = []
+    notes = {}
+    current = leading
+    for row in db.execute("SELECT position, text, image_id FROM blocks ORDER BY position"):
+        if row["image_id"] is not None:
+            current = notes.setdefault(row["image_id"], [])
+            current.extend(leading)
+            leading.clear()
+        else:
+            current.append(row)
+    return notes
+
+
+_TIMELINE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS timeline (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        image_id TEXT UNIQUE REFERENCES images(id) ON DELETE SET NULL,
+        created_at REAL NOT NULL,
+        note TEXT NOT NULL,
+        note_revision INTEGER NOT NULL DEFAULT 0,
+        read_revision INTEGER NOT NULL DEFAULT 0,
+        deleting INTEGER NOT NULL DEFAULT 0 CHECK (deleting IN (0, 1)),
+        CHECK (image_id IS NULL OR image_id = id)
+    )
+"""
+_NODE_COLUMNS = """
+    timeline.id, timeline.sequence, coalesce(images.name, '文字记录') AS name, images.mime, timeline.created_at, timeline.note,
+    timeline.note_revision, timeline.read_revision,
+    coalesce(image_versions.version, '0') AS version, image_versions.mime AS version_mime
+"""
+_NODE_JOIN = """
+    FROM timeline LEFT JOIN images ON images.id = timeline.image_id
+    LEFT JOIN image_versions ON image_versions.node_id = images.id AND image_versions.active = 1
+"""
+_ANNOTATION_KEYWORD_MATCH = """
+    EXISTS (
+        SELECT 1 FROM image_editor AS editor,
+            json_each(CASE WHEN json_valid(editor.marks) THEN editor.marks END) AS mark
+        WHERE editor.node_id = timeline.image_id AND mark.type = 'object'
+          AND json_extract(mark.value, '$.tool') = 'text'
+          AND instr(lower(json_extract(mark.value, '$.text')), lower(?)) > 0
+    )
+"""
+_LEGACY_TEXT_FILTER = "text <> '' AND NOT EXISTS (SELECT 1 FROM blocks WHERE image_id IS NOT NULL)"
 
 
 class Drafts:
@@ -242,11 +357,14 @@ class Drafts:
         root = focus_db.with_name(focus_db.name + ".draft")
         self.images = root / "images"
         self.images.mkdir(parents=True, exist_ok=True)
+        if self.images.resolve() != self.images:
+            raise OSError("受管图片目录无法验证")
         self.database = root / "draft.sqlite3"
         self._mapping_lock = threading.Lock()
+        self._media_lock = threading.Lock()
         self._wsl_root = None
         self._wsl_retry_at = 0
-        with closing(self._connect()) as db, db:
+        with closing(self._connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS draft (
                     id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL
@@ -259,7 +377,63 @@ class Drafts:
                     position INTEGER PRIMARY KEY, text TEXT, image_id TEXT REFERENCES images(id),
                     CHECK ((text IS NULL) <> (image_id IS NULL))
                 );
+                CREATE TABLE IF NOT EXISTS image_versions (
+                    node_id TEXT NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+                    version TEXT NOT NULL,
+                    active INTEGER NOT NULL CHECK (active IN (0, 1)), mime TEXT,
+                    PRIMARY KEY (node_id, version)
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS image_versions_active ON image_versions (node_id) WHERE active = 1;
+                CREATE TABLE IF NOT EXISTS image_editor (
+                    node_id TEXT PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+                    base_version TEXT NOT NULL,
+                    marks TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS mcp_access (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), token TEXT
+                );
+                INSERT OR IGNORE INTO mcp_access VALUES (1, NULL);
+                CREATE TABLE IF NOT EXISTS mcp_tool_settings (
+                    name TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+                );
             """)
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                self._migrate_timeline(db)
+                if not any(col["name"] == "mime" for col in db.execute("PRAGMA table_info(image_versions)")):
+                    db.execute("ALTER TABLE image_versions ADD COLUMN mime TEXT")
+                self._migrate_legacy(db)
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS tags (
+                        id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+                        created_at REAL NOT NULL
+                    )
+                """)
+                if not any(column["name"] == "created_at" for column in db.execute("PRAGMA table_info(tags)")):
+                    db.execute("ALTER TABLE tags ADD COLUMN created_at REAL NOT NULL DEFAULT 0")
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS timeline_tags (
+                        node_id TEXT NOT NULL REFERENCES timeline(id) ON DELETE CASCADE,
+                        tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                        PRIMARY KEY (node_id, tag_id)
+                    )
+                """)
+                db.execute("CREATE INDEX IF NOT EXISTS timeline_tags_by_tag ON timeline_tags (tag_id, node_id)")
+                # Keep the sequence after deletion so a delayed retry cannot recreate a removed record.
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS mcp_timeline_creations (
+                        key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, sequence INTEGER NOT NULL
+                    )
+                """)
+            pending = db.execute("SELECT id FROM timeline WHERE deleting = 1").fetchall()
+            for row in pending:
+                try:
+                    self._finish_delete(db, row["id"])
+                except DraftDeleteError:
+                    logging.exception("恢复截图删除失败，截图在时间轴中保留")
+            unfinished = db.execute("SELECT DISTINCT node_id FROM image_versions WHERE active = 0").fetchall()
+            for row in unfinished:
+                self._retry_version_cleanup(db, row["node_id"])
 
     def _connect(self):
         db = sqlite3.connect(self.database)
@@ -267,10 +441,183 @@ class Drafts:
         db.execute("PRAGMA foreign_keys = ON")
         return db
 
-    def _image_file(self, image):
-        return self.images / (image["id"] + IMAGE_TYPES[image["mime"]])
+    def mcp_token(self):
+        with closing(self._connect()) as db:
+            return db.execute("SELECT token FROM mcp_access WHERE id = 1").fetchone()[0]
 
-    def _metadata(self, image):
+    def mcp_tool_settings(self):
+        with closing(self._connect()) as db:
+            return {row["name"]: bool(row["enabled"]) for row in db.execute("SELECT name, enabled FROM mcp_tool_settings")}
+
+    def set_mcp_tool_enabled(self, name, enabled):
+        with closing(self._connect()) as db, db:
+            db.execute("INSERT INTO mcp_tool_settings (name, enabled) VALUES (?, ?) "
+                       "ON CONFLICT(name) DO UPDATE SET enabled = excluded.enabled", (name, int(enabled)))
+
+    def set_mcp_enabled(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("enabled 须为布尔值")
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            token = db.execute("SELECT token FROM mcp_access WHERE id = 1").fetchone()[0]
+            token = (token or secrets.token_urlsafe(32)) if enabled else None
+            db.execute("UPDATE mcp_access SET token = ? WHERE id = 1", (token,))
+        return token
+
+    @staticmethod
+    def _migrate_timeline(db):
+        columns = {column["name"] for column in db.execute("PRAGMA table_info(timeline)")}
+        old_schema = columns and "sequence" not in columns
+        if old_schema:
+            db.execute("ALTER TABLE timeline RENAME TO legacy_timeline")
+        db.execute(_TIMELINE_SCHEMA)
+        if old_schema:
+            id_column = "id" if "id" in columns else "image_id"
+            db.execute(f"""
+                INSERT INTO timeline (id, image_id, created_at, note, deleting)
+                SELECT {id_column}, image_id, created_at, note, deleting FROM legacy_timeline
+                ORDER BY created_at, {id_column}
+            """)
+            db.execute("DROP TABLE legacy_timeline")
+        elif columns and "note_revision" not in columns:
+            db.execute("ALTER TABLE timeline ADD COLUMN note_revision INTEGER NOT NULL DEFAULT 0")
+            db.execute("ALTER TABLE timeline ADD COLUMN read_revision INTEGER NOT NULL DEFAULT 0")
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS timeline_created_at ON timeline (created_at DESC, id DESC) WHERE deleting = 0
+        """)
+
+    def _migrate_legacy(self, db):
+        # Keep legacy rows readable during source rollback and only initialize new metadata.
+        old_images = db.execute("""
+            SELECT images.id, images.mime, '0' AS version FROM images
+            LEFT JOIN timeline ON timeline.id = images.id WHERE timeline.id IS NULL
+        """).fetchall()
+        if not old_images:
+            return
+        legacy_notes = _legacy_notes(db)
+        dated_images = []
+        for image in old_images:
+            try:
+                created_at = self._managed_file(image).stat().st_mtime
+            except (OSError, DraftImageMissing):
+                created_at = 0.0
+            dated_images.append((created_at, image["id"]))
+        for created_at, image_id in sorted(dated_images):
+            note = "\n".join(row["text"] for row in legacy_notes.get(image_id, []))
+            db.execute("INSERT INTO timeline (id, image_id, created_at, note) VALUES (?, ?, ?, ?)",
+                       (image_id, image_id, created_at, note))
+
+    @staticmethod
+    def _effective_mime(image):
+        if image["version"] == ORIGINAL_VERSION:
+            return image["mime"]
+        return (image["version_mime"] if "version_mime" in image.keys() else None) or "image/png"
+
+    def _image_file(self, image):
+        image_id = image["id"]
+        version = image["version"]
+        extension = IMAGE_TYPES.get(self._effective_mime(image))
+        if not isinstance(image_id, str) or not IMAGE_ID.fullmatch(image_id) or not extension:
+            raise DraftImageMissing("受管图片路径无法验证")
+        if version != ORIGINAL_VERSION:
+            if not isinstance(version, str) or not IMAGE_ID.fullmatch(version):
+                raise DraftImageMissing("受管图片版本无法验证")
+            return self.images / f"{image_id}-{version}{extension}"
+        return self.images / (image_id + extension)
+
+    def list_tags(self, *, keyword="", tag_id=None):
+        key = _tag_text(keyword, allow_empty=True).translate(_TAG_CASE)
+        if tag_id is not None:
+            tag_id = _node_id(tag_id)
+        with closing(self._connect()) as db:
+            return [dict(row) for row in db.execute("""
+                SELECT id, name FROM tags WHERE (? IS NULL OR id = ?) AND (? = '' OR instr(name_key, ?) > 0)
+                ORDER BY created_at DESC, rowid DESC
+            """, (tag_id, tag_id, key, key))]
+
+    def save_tag(self, name, tag_id=None):
+        name = _tag_text(name)
+        try:
+            with closing(self._connect()) as db, db:
+                if tag_id is None:
+                    tag_id = uuid.uuid4().hex
+                    db.execute("INSERT INTO tags (id, name, name_key, created_at) VALUES (?, ?, ?, ?)",
+                               (tag_id, name, name.translate(_TAG_CASE), time.time()))
+                elif not db.execute("UPDATE tags SET name = ?, name_key = ? WHERE id = ?",
+                                    (name, name.translate(_TAG_CASE), _node_id(tag_id))).rowcount:
+                    raise DraftImageMissing("找不到这个标签")
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("已有同名标签") from exc
+        return {"id": tag_id, "name": name}
+
+    def delete_tag(self, tag_id):
+        with closing(self._connect()) as db, db:
+            if not db.execute("DELETE FROM tags WHERE id = ?", (_node_id(tag_id),)).rowcount:
+                raise DraftImageMissing("找不到这个标签")
+
+    @staticmethod
+    def _set_tags(db, node_id, tag_ids):
+        if not isinstance(tag_ids, list):
+            raise ValueError("请提供标签编号列表")
+        tag_ids = list(dict.fromkeys(_node_id(tag_id) for tag_id in tag_ids))
+        db.execute("DELETE FROM timeline_tags WHERE node_id = ?", (node_id,))
+        try:
+            db.executemany("INSERT INTO timeline_tags VALUES (?, ?)", [(node_id, tag_id) for tag_id in tag_ids])
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("所选标签已删除，请重新选择") from exc
+
+    @staticmethod
+    def _tags_for(db, node_ids):
+        if not node_ids:
+            return {}
+        placeholders = ",".join("?" for _ in node_ids)
+        rows = db.execute(f"""
+            SELECT link.node_id, tags.id, tags.name FROM timeline_tags AS link
+            JOIN tags ON tags.id = link.tag_id WHERE link.node_id IN ({placeholders})
+            ORDER BY tags.created_at DESC, tags.rowid DESC
+        """, node_ids)
+        result = {}
+        for row in rows:
+            result.setdefault(row["node_id"], []).append({"id": row["id"], "name": row["name"]})
+        return result
+
+    def set_node_tags(self, node_id, tag_ids, *, new_tag_name=None):
+        node_id = _node_id(node_id)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            node = self._get_node(db, node_id)
+            if node is None:
+                raise DraftImageMissing("找不到这条记录")
+            if new_tag_name is not None:
+                name = _tag_text(new_tag_name)
+                if not isinstance(tag_ids, list):
+                    raise ValueError("请提供标签编号列表")
+                key = name.translate(_TAG_CASE)
+                db.execute("""
+                    INSERT INTO tags (id, name, name_key, created_at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(name_key) DO NOTHING
+                """, (uuid.uuid4().hex, name, key, time.time()))
+                tag_ids = [*tag_ids, db.execute("SELECT id FROM tags WHERE name_key = ?", (key,)).fetchone()[0]]
+            self._set_tags(db, node_id, tag_ids)
+            tags = self._tags_for(db, [node_id]).get(node_id, [])
+        return self._metadata(node, tags)
+
+    def _metadata(self, image, tags=None):
+        if tags is None:
+            with closing(self._connect()) as db:
+                tags = self._tags_for(db, [image["id"]]).get(image["id"], [])
+        note_state = {
+            "tags": tags,
+            "note_revision": image["note_revision"],
+            "unread": image["read_revision"] < 0 or (
+                bool(image["note"].strip(_NOTE_WHITESPACE)) and image["note_revision"] > image["read_revision"]
+            ),
+        }
+        if image["mime"] is None:
+            return {
+                "id": image["id"], "sequence": image["sequence"], "name": image["name"], "url": None, "path": None, "windows_path": None,
+                "created_at": image["created_at"], "note": image["note"], **note_state,
+            }
         file = self._image_file(image)
         path, windows_path = str(file), None
         if os.name == "nt":
@@ -283,48 +630,190 @@ class Drafts:
                     self._wsl_retry_at = time.monotonic() + 30
                 if self._wsl_root is not None:
                     path = self._wsl_root + "/" + file.name
-        return {"id": image["id"], "name": image["name"], "url": f'/api/draft/images/{image["id"]}',
-                "path": path, "windows_path": windows_path}
+        url = f'/api/draft/images/{image["id"]}'
+        if image["version"] != ORIGINAL_VERSION:
+            url += f'?v={image["version"]}'
+        return {
+            "id": image["id"], "sequence": image["sequence"], "name": image["name"], "url": url,
+            "path": path, "windows_path": windows_path, "created_at": image["created_at"], "note": image["note"],
+            **note_state,
+        }
 
-    def _add_image(self, data, name, expected_mime=None, screenshot=False, reuse_upload=False):
+    def _begin_timeline_create(self, db, idempotency):
+        if idempotency is None:
+            return None
+        db.execute("BEGIN IMMEDIATE")
+        key, fingerprint = idempotency
+        previous = db.execute("SELECT fingerprint, sequence FROM mcp_timeline_creations WHERE key = ?", (key,)).fetchone()
+        if previous is None:
+            return None
+        if previous["fingerprint"] != fingerprint:
+            raise ValueError("idempotency_key 已用于不同的新建请求")
+        node = db.execute(f"SELECT {_NODE_COLUMNS} {_NODE_JOIN} WHERE timeline.sequence = ? AND deleting = 0",
+                          (previous["sequence"],)).fetchone()
+        if node is None:
+            raise DraftImageMissing(f"此幂等键对应的记录 #{previous['sequence']} 已删除或正在删除")
+        return node
+
+    @staticmethod
+    def _record_timeline_create(db, idempotency, sequence):
+        if idempotency is not None:
+            db.execute("INSERT INTO mcp_timeline_creations VALUES (?, ?, ?)", (*idempotency, sequence))
+
+    @staticmethod
+    def _check_revision(node, expected_revision):
+        if node is None:
+            raise DraftImageMissing("找不到这条记录")
+        if expected_revision is not None and node["note_revision"] != expected_revision:
+            raise DraftNoteConflict(f"备注已更新，当前版本为 {node['note_revision']}，请重新读取")
+
+    def _apply_node_fields(self, db, node_id, *, note=None, tag_ids=None, unread=None):
+        if note is not None:
+            db.execute("""
+                UPDATE timeline SET
+                    read_revision = CASE WHEN :blank AND note <> :note THEN note_revision + 1 ELSE read_revision END,
+                    note_revision = note_revision + (note <> :note), note = :note
+                WHERE id = :id
+            """, {"id": node_id, "note": note, "blank": not note.strip(_NOTE_WHITESPACE)})
+        if tag_ids is not None:
+            self._set_tags(db, node_id, tag_ids)
+        if unread is not None:
+            # A negative read revision also lets an image-only record be explicitly unread.
+            db.execute("UPDATE timeline SET read_revision = CASE WHEN ? THEN -1 ELSE note_revision END WHERE id = ?",
+                       (unread, node_id))
+
+    def create_note(self, note, *, created_at=None, idempotency=None, tag_ids=None, unread=None):
+        note = _note(note)
+        if not note.strip():
+            raise ValueError("请先输入备注或添加图片")
+        node_id = uuid.uuid4().hex
+        created_at = time.time() if created_at is None else created_at
+        with closing(self._connect()) as db, db:
+            node = self._begin_timeline_create(db, idempotency)
+            if node is None:
+                db.execute("INSERT INTO timeline (id, created_at, note, note_revision) VALUES (?, ?, ?, 1)",
+                           (node_id, created_at, note))
+                self._apply_node_fields(db, node_id, tag_ids=tag_ids, unread=unread)
+                node = self._get_node(db, node_id)
+                self._record_timeline_create(db, idempotency, node["sequence"])
+        return self._metadata(node)
+
+    def _add_image(self, data, name, expected_mime=None, screenshot=False, reuse_upload=False, note=None, node_id=None,
+                   created_at=None, editor=None, tag_id=None, idempotency=None, tag_ids=None, unread=None):
         mime = _image_mime(data)
         if expected_mime and mime != expected_mime:
             raise ValueError("图片内容与声明格式不一致")
         name = re.split(r"[/\\]", name)[-1]
         name = "".join(char for char in name if ord(char) >= 32).strip()[:255]
+        if node_id is not None:
+            return self._attach_image(_node_id(node_id), data, name or "图片" + IMAGE_TYPES[mime], mime, note)
         if reuse_upload:
             existing = self._matching_upload(name, mime, data)
             if existing is not None:
                 return self._metadata(existing)
-        image = {"id": uuid.uuid4().hex, "name": name or "图片" + IMAGE_TYPES[mime], "mime": mime}
-        file = self._image_file(image)
-        temporary = file.with_suffix(".part")
-        installed = False
+        version = uuid.uuid4().hex if editor else ORIGINAL_VERSION
+        image = {
+            "id": uuid.uuid4().hex, "name": name or "图片" + IMAGE_TYPES[mime],
+            "mime": mime, "created_at": time.time() if created_at is None else created_at, "note": note or "", "version": version,
+        }
+        files = [(self._image_file(image), data)]
+        if editor:
+            base_png, marks = editor
+            if _image_mime(base_png) != "image/png" or base_png[16:24] != data[16:24]:
+                raise ValueError("底图须为与渲染图尺寸相同的 PNG")
+            files.append((self._image_file({**image, "version": ORIGINAL_VERSION}), base_png))
+
+        installed = []
         try:
-            with temporary.open("xb") as stream:
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
-            temporary.replace(file)
-            installed = True
             with closing(self._connect()) as db, db:
-                db.execute("INSERT INTO images VALUES (?, ?, ?, ?)",
-                           (image["id"], image["name"], mime, screenshot))
+                node = self._begin_timeline_create(db, idempotency)
+                if node is None:
+                    for file, content in files:
+                        _install_image(file, content)
+                        installed.append(file)
+                    db.execute("INSERT INTO images VALUES (?, ?, ?, ?)", (image["id"], image["name"], mime, screenshot))
+                    db.execute("INSERT INTO timeline (id, image_id, created_at, note, note_revision) VALUES (?, ?, ?, ?, ?)",
+                               (image["id"], image["id"], image["created_at"], image["note"], bool(image["note"].strip())))
+                    self._apply_node_fields(db, image["id"], tag_ids=[tag_id] if tag_id is not None else tag_ids,
+                                            unread=unread)
+                    if editor:
+                        db.execute("INSERT INTO image_versions (node_id, version, active) VALUES (?, ?, 0), (?, ?, 1)",
+                                   (image["id"], ORIGINAL_VERSION, image["id"], version))
+                        db.execute("INSERT INTO image_editor VALUES (?, ?, ?)", (image["id"], ORIGINAL_VERSION, marks))
+                    node = self._get_node(db, image["id"])
+                    self._record_timeline_create(db, idempotency, node["sequence"])
         except Exception:
-            temporary.unlink(missing_ok=True)
-            if installed:
+            for file, _ in files:
+                file.with_suffix(".part").unlink(missing_ok=True)
+            for file in installed:
                 file.unlink(missing_ok=True)
             raise
-        return self._metadata(image)
+        return self._metadata(node)
 
-    def add_screenshot(self, png_bytes):
+    def _attach_image(self, node_id, data, name, mime, note):
+        image = {"id": node_id, "mime": mime, "version": ORIGINAL_VERSION}
+        with self._media_lock, closing(self._connect()) as db:
+            self._retry_version_cleanup(db, node_id)
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                node = self._get_node(db, node_id)
+                if node is None:
+                    raise DraftImageMissing("找不到这条记录")
+                if node["mime"] is not None:
+                    raise DraftImageConflict("这条记录已有图片")
+                if db.execute("SELECT 1 FROM images WHERE id = ?", (node_id,)).fetchone():
+                    raise DraftImageConflict("上次添加的图片文件仍在使用，请稍后重试")
+                file = self._unallocated_file(image)
+                # The image stays invisible until the managed file and its timeline link are ready.
+                db.execute("INSERT INTO images VALUES (?, ?, ?, 0)", (node_id, name, mime))
+                db.execute("INSERT INTO image_versions (node_id, version, active) VALUES (?, ?, 0)", (node_id, ORIGINAL_VERSION))
+            try:
+                _install_image(file, data)
+                with db:
+                    updated = db.execute("""
+                        UPDATE timeline SET image_id = id
+                        WHERE id = ? AND deleting = 0 AND image_id IS NULL
+                    """, (node_id,))
+                    if not updated.rowcount:
+                        raise DraftImageConflict("记录已更新，请刷新后重试")
+                    self._apply_node_fields(db, node_id, note=note)
+                    db.execute("DELETE FROM image_versions WHERE node_id = ? AND version = ? AND active = 0",
+                               (node_id, ORIGINAL_VERSION))
+                    node = self._get_node(db, node_id)
+            except Exception:
+                self._retry_version_cleanup(db, node_id)
+                raise
+        return self._metadata(node)
+
+    def add_screenshot(self, png_bytes, *, note="", base_png=None, marks=None, tag_id=None):
+        editor = None
+        if base_png is not None or marks is not None:
+            if base_png is None or marks is None:
+                raise ValueError("可编辑截图须同时包含底图和涂鸦")
+            encoded_marks = _editor_marks(marks)
+            if not encoded_marks:
+                raise ValueError("可编辑截图缺少涂鸦对象")
+            editor = (base_png, encoded_marks)
         name = datetime.now().strftime("截图 %Y-%m-%d %H-%M-%S.png")
-        return self._add_image(png_bytes, name, expected_mime="image/png", screenshot=True)
+        return self._add_image(png_bytes, name, expected_mime="image/png", screenshot=True,
+                               note=_note(note), editor=editor, tag_id=tag_id)
 
-    def import_bytes(self, data, name, content_type):
-        return self._add_image(data, name, expected_mime=UPLOAD_TYPES[content_type], reuse_upload=True)
+    def import_bytes(self, data, name, content_type, *, node_id=None, note=None, created_at=None,
+                     idempotency=None, tag_ids=None, unread=None):
+        return self._add_image(data, name, expected_mime=UPLOAD_TYPES[content_type], reuse_upload=note is None,
+                               node_id=node_id, note=_note(note) if note is not None else None, created_at=created_at,
+                               idempotency=idempotency, tag_ids=tag_ids, unread=unread)
 
-    def import_path(self, value):
+    def node_id_for_sequence(self, sequence, *, include_deleting=False):
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT id FROM timeline WHERE sequence = ? AND (deleting = 0 OR ?)",
+                             (sequence, include_deleting)).fetchone()
+        if row is None:
+            raise DraftImageMissing("找不到这条记录")
+        return row["id"]
+
+    def import_path(self, value, *, node_id=None, note=None):
+        note = _note(note) if note is not None else None
         source = _source_path(value)
         if source.suffix.lower() not in IMAGE_SUFFIXES:
             raise ValueError("仅支持 PNG、JPEG、GIF 和 BMP 图片路径")
@@ -334,100 +823,482 @@ class Drafts:
                 raise ValueError("仅支持本机图片路径")
             if not resolved.is_file():
                 raise ValueError("图片路径须指向文件")
-            if resolved.parent == self.images and IMAGE_ID.fullmatch(resolved.stem):
-                image = self._lookup_image(resolved.stem)
-                if image is not None and self._image_file(image) == resolved:
-                    return self._metadata(image)
+            managed_name = MANAGED_STEM.fullmatch(resolved.stem)
+            if node_id is None and note is None and resolved.parent == self.images and managed_name:
+                with self._media_lock:
+                    image = self._lookup_node(managed_name[1])
+                    if image is not None and image["mime"] is not None and self._image_file(image) == resolved:
+                        return self._metadata(image)
             data = _read_local_image(resolved)
         except (OSError, RuntimeError) as exc:
             raise ValueError("找不到本机图片或无法读取") from exc
-        return self._add_image(data, source.name)
+        return self._add_image(data, source.name, node_id=node_id, note=note)
 
-    def _managed_file(self, image):
+    def _unallocated_file(self, image):
         file = self._image_file(image)
-        if not file.is_file() or file.resolve() != file:
-            raise DraftImageMissing("受管图片已丢失或无法读取")
+        if os.path.lexists(file) or os.path.lexists(file.with_suffix(".part")):
+            raise OSError("受管图片路径已被占用")
         return file
 
-    def _lookup_image(self, image_id):
+    def _managed_file(self, image, *, missing_ok=False):
+        return self._verified_file(self._image_file(image), missing_ok=missing_ok)
+
+    def _verified_file(self, file, *, missing_ok=False):
+        try:
+            if file.resolve() != file:
+                raise DraftImageMissing("受管图片路径无法验证")
+        except RuntimeError as exc:
+            raise DraftImageMissing("受管图片路径无法验证") from exc
+        try:
+            info = file.lstat()
+        except FileNotFoundError as exc:
+            if missing_ok:
+                return file
+            raise DraftImageMissing("受管图片已丢失或无法读取") from exc
+        is_reparse_point = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        if not stat.S_ISREG(info.st_mode) or is_reparse_point:
+            raise DraftImageMissing("受管图片路径无法验证")
+        return file
+
+    @staticmethod
+    def _get_node(db, node_id):
+        return db.execute(f"SELECT {_NODE_COLUMNS} {_NODE_JOIN} WHERE timeline.id = ? AND deleting = 0",
+                          (node_id,)).fetchone()
+
+    def _lookup_node(self, node_id):
         with closing(self._connect()) as db:
-            return db.execute("SELECT id, name, mime FROM images WHERE id = ?", (image_id,)).fetchone()
+            return self._get_node(db, node_id)
 
     def _matching_upload(self, name, mime, data):
-        image_id, _, suffix = name.rpartition(".")
-        if not IMAGE_ID.fullmatch(image_id) or "." + suffix != IMAGE_TYPES[mime]:
+        stem, _, suffix = name.rpartition(".")
+        managed_name = MANAGED_STEM.fullmatch(stem)
+        if not managed_name or "." + suffix != IMAGE_TYPES[mime]:
             return None
-        image = self._lookup_image(image_id)
-        if image is not None and image["mime"] == mime:
-            try:
-                if _read_local_image(self._managed_file(image)) == data:
-                    return image
-            except (OSError, DraftImageMissing):
-                pass
+        with self._media_lock:
+            image = self._lookup_node(managed_name[1])
+            if image is not None and image["mime"] is not None and self._image_file(image).name == name:
+                try:
+                    if _read_local_image(self._managed_file(image)) == data:
+                        return image
+                except (OSError, DraftImageMissing):
+                    pass
         return None
 
-    def read_image(self, image_id):
-        if not IMAGE_ID.fullmatch(image_id):
-            raise DraftImageMissing("找不到草稿图片")
-        image = self._lookup_image(image_id)
-        if image is None:
-            raise DraftImageMissing("找不到草稿图片")
+    def _read_image(self, image):
         try:
             data = _read_local_image(self._managed_file(image))
         except OSError as exc:
             raise DraftImageMissing("受管图片已丢失或无法读取") from exc
         if not 0 < len(data) <= MAX_IMAGE_BYTES:
             raise DraftImageMissing("受管图片大小无效")
-        return data, image["mime"]
+        return data
 
-    def latest_screenshots(self):
+    def _editor_image(self, db, image_id, version):
+        image = self._get_node(db, _node_id(image_id))
+        if image is None or image["mime"] is None:
+            raise DraftImageMissing("找不到草稿图片")
+        if version != image["version"]:
+            raise DraftImageConflict("截图图片已更新，请重新打开图像编辑")
+        state = db.execute("""
+            SELECT e.base_version, e.marks, v.mime
+            FROM image_editor AS e LEFT JOIN image_versions AS v ON v.node_id = e.node_id AND v.version = e.base_version
+            WHERE e.node_id = ?
+        """, (image_id,)).fetchone()
+        return image, state
+
+    def editor_state(self, image_id, version):
+        with self._media_lock, closing(self._connect()) as db:
+            image, state = self._editor_image(db, image_id, version)
+        source = {**image, "version": state["base_version"], "version_mime": state["mime"]} if state else image
+        return {"marks": json.loads(state["marks"]) if state else None, "mime": self._effective_mime(source)}
+
+    def read_image(self, image_id, *, editor_version=None):
+        with self._media_lock, closing(self._connect()) as db:
+            if editor_version is not None:
+                image, state = self._editor_image(db, image_id, editor_version)
+                if state is not None:
+                    image = {**image, "version": state["base_version"], "version_mime": state["mime"]}
+            else:
+                image = self._get_node(db, image_id) if IMAGE_ID.fullmatch(image_id) else None
+                if image is None or image["mime"] is None:
+                    raise DraftImageMissing("找不到草稿图片")
+            return self._read_image(image), self._effective_mime(image)
+
+    def timeline(self, before=None, limit=30, start=None, end=None, q=None, *,
+                 has_note=None, unread=None, sequence=None, timestamp_start=None, timestamp_end=None,
+                 tag=None, tag_id=None, count_only=False, notes_only=False):
+        if not 1 <= limit <= MAX_TIMELINE_PAGE:
+            raise ValueError(f"每页须为 1 至 {MAX_TIMELINE_PAGE} 条记录")
+        filters, args = [], []
+        if sequence is not None:
+            filters.append("timeline.sequence = ?")
+            args.append(sequence)
+        if timestamp_start is not None:
+            filters.append("timeline.created_at >= ? AND timeline.created_at <= ?")
+            args.extend((timestamp_start, timestamp_end))
+        if start is not None or end is not None:
+            if (not isinstance(start, str) or not isinstance(end, str)
+                    or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", start)
+                    or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", end)):
+                raise ValueError("日期范围须同时提供 YYYY-MM-DD 格式的开始和结束日期")
+            first, last = date.fromisoformat(start), date.fromisoformat(end)
+            if last < first:
+                raise ValueError("结束日期不能早于开始日期")
+            # Add seconds to the timestamp so 9999-12-31 remains a valid end date.
+            filters.append("timeline.created_at >= ? AND timeline.created_at < ?")
+            args.extend((midnight(first), midnight(last) + 86400))
+        if q is not None:
+            q = _note(q.strip())
+            if q:
+                filters.append(f"(instr(lower(timeline.note), lower(?)) > 0 OR {_ANNOTATION_KEYWORD_MATCH})")
+                args.extend((q, q))
+        if has_note is not None:
+            filters.append("(trim(timeline.note, ?) <> '') = ?")
+            args.extend((_NOTE_WHITESPACE, has_note))
+        if unread is not None:
+            filters.append("""(timeline.read_revision < 0 OR
+                            (timeline.note_revision > timeline.read_revision AND trim(timeline.note, ?) <> '')) = ?""")
+            args.extend((_NOTE_WHITESPACE, unread))
+        if tag is not None:
+            tag = _tag_text(tag, allow_empty=True).translate(_TAG_CASE)
+            if tag:
+                filters.append("""EXISTS (SELECT 1 FROM timeline_tags AS link JOIN tags ON tags.id = link.tag_id
+                                  WHERE link.node_id = timeline.id AND instr(tags.name_key, ?) > 0)""")
+                args.append(tag)
+        if tag_id is not None:
+            filters.append("""EXISTS (SELECT 1 FROM timeline_tags AS link
+                              WHERE link.node_id = timeline.id AND link.tag_id = ?)""")
+            args.append(_node_id(tag_id))
+        if count_only and (before is not None or notes_only):
+            raise ValueError("仅计数时不使用分页游标或备注模式")
+        if before is not None:
+            timestamp, _, node_id = before.partition("~")
+            try:
+                created_at = float(timestamp)
+                _node_id(node_id)
+                if len(before) > 80 or not math.isfinite(created_at):
+                    raise ValueError
+            except ValueError as exc:
+                raise ValueError("截图时间轴分页游标无效") from exc
+            filters.append("(timeline.created_at, timeline.id) < (?, ?)")
+            args.extend((created_at, node_id))
+        conditions = "".join(f" AND {condition}" for condition in filters)
+        where = f"WHERE deleting = 0 {conditions}"
+        columns, source = ("id, sequence, created_at, note", "FROM timeline") if notes_only else (_NODE_COLUMNS, _NODE_JOIN)
         with closing(self._connect()) as db:
-            rows = db.execute(
-                "SELECT id, name, mime FROM images WHERE screenshot = 1 ORDER BY rowid DESC LIMIT 24"
-            ).fetchall()
-        return [self._metadata(image) for image in rows]
+            if count_only:
+                return {"count": db.execute(f"SELECT count(*) FROM timeline {where}", args).fetchone()[0]}
+            # The web timeline uses this flag to keep an edited note in the search results
+            # when its image still matches. Never send the stored marks with the list.
+            if q and not notes_only:
+                columns += f", {_ANNOTATION_KEYWORD_MATCH} AS annotation_match"
+                args.insert(0, q)
+            db.execute("BEGIN")
+            rows = db.execute(f"""
+                SELECT {columns} {source} {where}
+                ORDER BY created_at DESC, timeline.id DESC LIMIT ?
+            """, (*args, limit + 1)).fetchall()
+            page = rows[:limit]
+            cursor = f'{page[-1]["created_at"]}~{page[-1]["id"]}' if len(rows) > limit else None
+            if notes_only:
+                return {"items": [{"sequence": row["sequence"], "created_at": row["created_at"], "note": row["note"]}
+                                  for row in page], "next_before": cursor}
+            has_legacy_text = db.execute(f"SELECT 1 FROM blocks WHERE {_LEGACY_TEXT_FILTER} LIMIT 1").fetchone()
+            tags = self._tags_for(db, [row["id"] for row in page])
+        items = [self._metadata(row, tags.get(row["id"], [])) for row in page]
+        if q:
+            for item, row in zip(items, page):
+                if row["annotation_match"]:
+                    item["annotation_match"] = True
+        result = {"items": items, "next_before": cursor}
+        if has_legacy_text:
+            result["legacy_text_url"] = "/api/draft/timeline/legacy-text"
+        return result
 
-    def read(self):
+    def legacy_text(self):
         with closing(self._connect()) as db:
-            rows = db.execute("""
-                SELECT draft.revision, blocks.position, blocks.text, images.id, images.name, images.mime
-                FROM draft LEFT JOIN blocks ON 1
-                LEFT JOIN images ON blocks.image_id = images.id
-                ORDER BY blocks.position
-            """).fetchall()
-        blocks = [
-            {"text": row["text"]} if row["text"] is not None else {"image": self._metadata(row)}
-            for row in rows if row["position"] is not None
-        ]
-        return {"revision": rows[0]["revision"], "blocks": blocks}
+            fragments = db.execute(f"SELECT text FROM blocks WHERE {_LEGACY_TEXT_FILTER} ORDER BY position")
+            text = "".join(row["text"] for row in fragments)
+        if not text:
+            raise DraftImageMissing("暂无可下载的旧草稿文字")
+        return text
 
-    def save(self, revision, blocks):
-        if type(revision) is not int or not 0 <= revision < (1 << 63) - 1:
-            raise ValueError("草稿版本须为有效整数")
-        blocks = _parse_blocks(blocks)
+    def update_note(self, node_id, note, *, expected_revision=None):
+        return self.update_node(node_id, note=_note(note), expected_revision=expected_revision)
+
+    def update_node(self, node_id, *, note=None, tag_ids=None, unread=None,
+                    expected_revision=None, image=...):
+        node_id = _node_id(node_id)
+        if note is not None:
+            note = _note(note)
+
+        def apply_fields(db, current):
+            self._check_revision(current, expected_revision)
+            self._apply_node_fields(db, node_id, note=note, tag_ids=tag_ids, unread=unread)
+
+        if image is not ...:
+            if image is None:
+                return self._detach_node_image(node_id, apply_fields)
+            data, mime = image
+            if _image_mime(data) != mime:
+                raise ValueError("图片内容与声明格式不一致")
+            return self._write_image_version(node_id, data, mime, name="图片" + IMAGE_TYPES[mime],
+                                             apply_fields=apply_fields)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            apply_fields(db, self._get_node(db, node_id))
+            updated = self._get_node(db, node_id)
+        return self._metadata(updated)
+
+    def _detach_node_image(self, node_id, apply_fields):
+        with self._media_lock, closing(self._connect()) as db:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                current = self._get_node(db, node_id)
+                apply_fields(db, current)
+                if current["mime"] is not None:
+                    self._retire_active_image(db, current)
+                    db.execute("DELETE FROM image_editor WHERE node_id = ?", (node_id,))
+                    db.execute("UPDATE timeline SET image_id = NULL WHERE id = ?", (node_id,))
+                    self._remove_legacy_image_reference(db, node_id)
+                updated = self._get_node(db, node_id)
+            self._retry_version_cleanup(db, node_id)
+        return self._metadata(updated)
+
+    @staticmethod
+    def _retire_active_image(db, image):
+        if image["version"] == ORIGINAL_VERSION:
+            db.execute("INSERT INTO image_versions (node_id, version, active) VALUES (?, ?, 0)",
+                       (image["id"], ORIGINAL_VERSION))
+        else:
+            db.execute("UPDATE image_versions SET active = 0 WHERE node_id = ? AND active = 1", (image["id"],))
+
+    @staticmethod
+    def _remove_legacy_image_reference(db, node_id):
+        notes = _legacy_notes(db).get(node_id, [])
+        db.executemany("DELETE FROM blocks WHERE position = ?", ((row["position"],) for row in notes))
+        db.execute("DELETE FROM blocks WHERE image_id = ?", (node_id,))
+
+    def replace_image(self, image_id, data, expected_version=None, *, marks=None):
+        image_id = _node_id(image_id)
+        if expected_version is not None and expected_version != ORIGINAL_VERSION and not IMAGE_ID.fullmatch(expected_version):
+            raise ValueError("截图图片版本无效")
+        if _image_mime(data) != "image/png":
+            raise ValueError("编辑后的图片须为 PNG")
+        if marks is not None:
+            if expected_version is None:
+                raise ValueError("保存涂鸦须指定截图版本")
+            marks = _editor_marks(marks)
+        return self._write_image_version(image_id, data, "image/png", expected_version=expected_version, marks=marks)
+
+    def _write_image_version(self, image_id, data, mime, *, expected_version=None, marks=None,
+                             name=None, apply_fields=None):
+        version = uuid.uuid4().hex
+        with self._media_lock, closing(self._connect()) as db:
+            if name is not None:
+                self._retry_version_cleanup(db, image_id)
+            # Record staged ownership before touching the file so startup can recover an interrupted write.
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                image = self._get_node(db, image_id)
+                if image is None or (image["mime"] is None and name is None):
+                    raise DraftImageMissing("找不到这条记录或它的图片")
+                if expected_version is not None and image["version"] != expected_version:
+                    raise DraftImageConflict("截图图片已更新，请重新打开图像编辑")
+                if image["mime"] is None:
+                    if db.execute("SELECT 1 FROM images WHERE id = ?", (image_id,)).fetchone():
+                        raise DraftImageConflict("上次移除的图片仍在使用，请稍后重试")
+                    db.execute("INSERT INTO images VALUES (?, ?, ?, 0)", (image_id, name, mime))
+                elif name is None:
+                    self._managed_file(image)
+                file = self._unallocated_file({**image, "version": version, "version_mime": mime})
+                db.execute("INSERT INTO image_versions (node_id, version, active, mime) VALUES (?, ?, 0, ?)",
+                           (image_id, version, mime))
+            try:
+                _install_image(file, data)
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    current = self._get_node(db, image_id)
+                    if current is None:
+                        raise DraftImageMissing("找不到这条记录")
+                    if (current["mime"] is None) != (image["mime"] is None) or current["version"] != image["version"]:
+                        raise DraftImageConflict("截图图片已更新，请重新读取")
+                    if apply_fields is not None:
+                        apply_fields(db, current)
+                    if image["mime"] is not None:
+                        self._retire_active_image(db, image)
+                    db.execute("UPDATE image_versions SET active = 1 WHERE node_id = ? AND version = ?", (image_id, version))
+                    if name is not None:
+                        db.execute("UPDATE images SET name = ? WHERE id = ?", (name, image_id))
+                        db.execute("UPDATE timeline SET image_id = id WHERE id = ?", (image_id,))
+                    if marks:
+                        db.execute("""
+                            INSERT INTO image_editor (node_id, base_version, marks) VALUES (?, ?, ?)
+                            ON CONFLICT (node_id) DO UPDATE SET marks = excluded.marks
+                        """, (image_id, image["version"], marks))
+                    else:
+                        db.execute("DELETE FROM image_editor WHERE node_id = ?", (image_id,))
+                    updated = self._get_node(db, image_id)
+            finally:
+                self._retry_version_cleanup(db, image_id)
+        return self._metadata(updated)
+
+    def _remove_inactive_versions(self, db, image_id, *, best_effort=False):
+        inactive = db.execute("""
+            SELECT images.id, images.mime, image_versions.version, image_versions.mime AS version_mime, timeline.image_id
+            FROM image_versions JOIN images ON images.id = image_versions.node_id
+            JOIN timeline ON timeline.id = images.id
+            WHERE node_id = ? AND active = 0
+              AND NOT EXISTS (
+                  SELECT 1 FROM image_editor
+                  WHERE image_editor.node_id = image_versions.node_id AND base_version = image_versions.version
+              )
+        """, (image_id,)).fetchall()
+        for image in inactive:
+            try:
+                file = self._image_file(image)
+                if image["version"] != ORIGINAL_VERSION or image["image_id"] is None:
+                    self._verified_file(file.with_suffix(".part"), missing_ok=True).unlink(missing_ok=True)
+                self._verified_file(file, missing_ok=True).unlink(missing_ok=True)
+            except (OSError, DraftImageMissing):
+                if not best_effort:
+                    raise
+                logging.exception("清理已替换的受管图片失败，将在下次启动或图片变更时重试")
+            else:
+                db.execute("DELETE FROM image_versions WHERE node_id = ? AND version = ?",
+                           (image_id, image["version"]))
+        if inactive and inactive[0]["image_id"] is None:
+            db.execute("""
+                DELETE FROM images WHERE id = ? AND NOT EXISTS (
+                    SELECT 1 FROM image_versions WHERE node_id = images.id
+                )
+            """, (image_id,))
+
+    def _retry_version_cleanup(self, db, image_id):
         try:
-            with closing(self._connect()) as db, db:
-                changed = db.execute("UPDATE draft SET revision = revision + 1 WHERE revision = ?", (revision,))
-                if not changed.rowcount:
-                    raise DraftConflict(db.execute("SELECT revision FROM draft").fetchone()["revision"])
-                db.execute("DELETE FROM blocks")
-                db.executemany("INSERT INTO blocks VALUES (?, ?, ?)",
-                               ((position, text, image_id) for position, (text, image_id) in enumerate(blocks)))
-        except sqlite3.IntegrityError as exc:
-            raise ValueError("草稿引用的图片不存在") from exc
-        return revision + 1
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                self._remove_inactive_versions(db, image_id, best_effort=True)
+        except sqlite3.Error:
+            logging.exception("无法提交受管图片清理，下次启动或图片变更时重试")
 
-    def resolve_copy(self, blocks):
-        blocks = _parse_blocks(blocks)
-        ids = {image_id for _, image_id in blocks if image_id}
-        images = {}
-        if ids:
-            placeholders = ", ".join("?" for _ in ids)
-            with closing(self._connect()) as db:
-                rows = db.execute(f"SELECT id, name, mime FROM images WHERE id IN ({placeholders})", tuple(ids)).fetchall()
-            for row in rows:
-                self._managed_file(row)
-                images[row["id"]] = self._metadata(row)
-        if ids != images.keys():
-            raise ValueError("草稿引用的图片不存在")
-        return [{"text": text} if image_id is None else {"image": images[image_id]} for text, image_id in blocks]
+    def delete(self, node_id, *, expected_revision=None):
+        node_id = _node_id(node_id)
+        with self._media_lock, closing(self._connect()) as db:
+            # A durable intent lets a retry finish if the process exits after unlink but before commit.
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                if expected_revision is not None:
+                    current = db.execute("SELECT note_revision FROM timeline WHERE id = ?", (node_id,)).fetchone()
+                    self._check_revision(current, expected_revision)
+                pending = db.execute("UPDATE timeline SET deleting = 1 WHERE id = ?", (node_id,)).rowcount
+            if pending:
+                self._finish_delete(db, node_id)
+
+    def _finish_delete(self, db, node_id):
+        failure = None
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            node = db.execute(f"SELECT {_NODE_COLUMNS}, deleting {_NODE_JOIN} WHERE timeline.id = ?",
+                              (node_id,)).fetchone()
+            if node is None:
+                return
+            if not node["deleting"]:
+                raise DraftDeleteError("无法删除受管图片，请重试")
+            active_removed = False
+            try:
+                self._remove_inactive_versions(db, node_id)
+                if node["mime"] is not None:
+                    self._managed_file(node, missing_ok=True).unlink(missing_ok=True)
+                    active_removed = True
+                    if db.execute("DELETE FROM image_editor WHERE node_id = ?", (node_id,)).rowcount:
+                        self._remove_inactive_versions(db, node_id)
+            except (OSError, DraftImageMissing) as exc:
+                if not active_removed:
+                    db.execute("UPDATE timeline SET deleting = 0 WHERE id = ?", (node_id,))
+                failure = exc
+            else:
+                db.execute("DELETE FROM timeline WHERE id = ?", (node_id,))
+                if node["mime"] is not None:
+                    self._remove_legacy_image_reference(db, node_id)
+                    db.execute("DELETE FROM images WHERE id = ?", (node_id,))
+        if failure is not None:
+            raise DraftDeleteError("无法删除受管图片，请确认文件可访问后重试") from failure
+
+    def _selection(self, ids):
+        if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_SELECTION_NODES:
+            raise ValueError(f"请选择 1 至 {MAX_SELECTION_NODES} 条记录")
+        ids = [_node_id(node_id) for node_id in ids]
+        placeholders = ", ".join("?" for _ in ids)
+        with closing(self._connect()) as db:
+            rows = db.execute(f"""
+                SELECT {_NODE_COLUMNS} {_NODE_JOIN} WHERE deleting = 0 AND timeline.id IN ({placeholders})
+            """, ids)
+            nodes = {node["id"]: node for node in rows}
+        if any(node_id not in nodes for node_id in ids):
+            raise DraftImageMissing("所选记录中有记录已不存在")
+        return [nodes[node_id] for node_id in ids]
+
+    @contextmanager
+    def resolve_copy(self, ids):
+        # The native host reads these files asynchronously before reporting copy completion.
+        with self._media_lock:
+            blocks = []
+            nodes = self._selection(ids)
+            for node in nodes:
+                note = node["note"]
+                if node["mime"] is not None:
+                    self._managed_file(node)
+                    blocks.append({"image": self._metadata(node)})
+                if note.strip():
+                    if (blocks and "text" in blocks[-1] and not blocks[-1]["text"].endswith(("\n", "\r"))
+                            and not note.startswith(("\n", "\r"))):
+                        note = "\n" + note
+                    blocks.append({"text": note})
+            if not blocks:
+                raise ValueError("所选记录没有可复制的内容")
+            revisions = {node["id"]: node["note_revision"] for node in nodes}
+            yield blocks, revisions
+            # A newer edit or an explicit read-state change can arrive during the clipboard write.
+            with closing(self._connect()) as db, db:
+                db.executemany("""
+                    UPDATE timeline SET read_revision = note_revision
+                    WHERE id = ? AND deleting = 0 AND note_revision = ? AND read_revision = ?
+                      AND read_revision < note_revision
+                """, ((node["id"], node["note_revision"], node["read_revision"]) for node in nodes))
+
+    def export_html(self, ids):
+        remaining = MAX_EXPORT_IMAGE_BYTES
+        document = io.BytesIO()
+        document.write("""<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<title>Focus Time 时间轴</title>
+<style>
+body { width: min(900px, 92vw); margin: 2rem auto; font: 1rem/1.6 system-ui, sans-serif; }
+article { margin: 0 0 2rem; }
+img { display: block; max-width: 100%; height: auto; }
+p { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<body>
+""".encode())
+        with self._media_lock:
+            nodes = [node for node in self._selection(ids) if node["mime"] is not None or node["note"].strip()]
+            if not nodes:
+                raise ValueError("所选记录没有可导出的内容")
+            for node in nodes:
+                document.write(b"<article>")
+                if node["mime"] is not None:
+                    data = self._read_image(node)
+                    remaining -= len(data)
+                    if remaining < 0:
+                        raise ValueError("导出的图片数据超过 32 MiB，请分批导出")
+                    name = escape(node["name"], quote=True)
+                    mime = self._effective_mime(node)
+                    document.write(f'<img alt="{name}" src="data:{mime};base64,'.encode())
+                    document.write(base64.b64encode(data))
+                    document.write(b'">')
+                if node["note"].strip():
+                    document.write(f'<p>{escape(node["note"])}</p>'.encode())
+                document.write(b"</article>\n")
+        document.write(b'</body></html>\n')
+        return document.getvalue()
