@@ -9,7 +9,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from focus.drafts import Drafts
 from focus.server import Server
@@ -339,6 +339,52 @@ class McpHttpTests(unittest.TestCase):
         for bad in (None, 42, ["Q4"], "q" * 2001, "bad\0value"):
             with self.subTest(keyword=bad):
                 self.assertTrue(self.call(token, {"keyword": bad})["isError"])
+
+    def test_annotation_text_search_across_web_and_mcp_after_image_changes(self):
+        token = self.enable()
+        base = png()
+        drawn = png(pixel=b"\0\xff\0")
+        points = [{"x": 0, "y": 0}, {"x": 30, "y": 16}]
+        mark = {"tool": "text", "text": "复盘 Q4 100%\n下一段", "lines": ["复盘 Q4 100%", "下一段"],
+                "color": "#111111", "points": points}
+        outline = {"tool": "rectangle", "color": "#abcdef", "weight": 2, "points": points}
+        image = self.drafts.add_screenshot(drawn, base_png=base, marks=[mark, outline])
+        self.drafts.create_note("另一个备注 Q4 100x")
+
+        def web(keyword, **params):
+            status, body, _ = self.request("GET", "/api/draft/timeline?" + urlencode({"q": keyword, **params}))
+            self.assertEqual(status, 200, body)
+            return json.loads(body)["items"]
+
+        matches = web("  q4 100%  ", has_note="false")
+        self.assertEqual([(row["sequence"], row["annotation_match"]) for row in matches], [(image["sequence"], True)])
+        self.assertNotIn("marks", matches[0])
+        self.assertEqual(web("abcdef"), [])
+        self.assertEqual(web("100%\n下一"), matches)
+
+        filters = {"keyword": "复盘", "sequence": image["sequence"], "has_note": False}
+        compact = self.call(token, {**filters, "notes_only": True})["structuredContent"]
+        self.assertIsNone(compact["next_before"])
+        self.assertEqual(len(compact["items"]), 1)
+        row = compact["items"][0]
+        self.assertEqual(set(row), {"sequence", "created_at", "note"})
+        self.assertEqual((row["sequence"], row["note"]), (image["sequence"], ""))
+        self.assertAlmostEqual(datetime.fromisoformat(row["created_at"]).timestamp(), image["created_at"], places=5)
+        self.assertEqual(self.call(token, {**filters, "count_only": True})["structuredContent"], {"count": 1})
+        self.assertEqual(self.call(token, {**filters, "has_note": True, "count_only": True})["structuredContent"], {"count": 0})
+
+        version = urlsplit(image["url"]).query
+        updated = {**mark, "text": "已更新", "lines": ["已更新"]}
+        status, body, _ = self.request("POST", f'/api/draft/timeline/image?id={image["id"]}&{version}',
+                                       {"png": base64.b64encode(drawn).decode(), "marks": [updated]})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(web("复盘"), [])
+        self.assertEqual([row["sequence"] for row in web("已更新")], [image["sequence"]])
+
+        self.drafts.replace_image(image["id"], base)
+        self.assertEqual(web("已更新"), [])
+        self.assertEqual(self.call(token, {**filters, "keyword": "已更新", "count_only": True})["structuredContent"],
+                         {"count": 0})
 
     def test_tags_compose_with_keyword_and_limit_across_web_mcp_and_capture(self):
         token = self.enable()

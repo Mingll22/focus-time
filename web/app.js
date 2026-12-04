@@ -499,9 +499,9 @@ function screenshotLayout(){return `
           <div id="screenshot-search-slot" class="screenshot-search-slot">
             <div class="screenshot-search-control">
               <label id="screenshot-search-field" class="search-field" hidden>
-                <input id="screenshot-search" type="text" role="searchbox" inputmode="search" aria-label="搜索备注" placeholder="搜索备注" maxlength="2000">
+                <input id="screenshot-search" type="text" role="searchbox" inputmode="search" aria-label="搜索备注或涂鸦文字" placeholder="搜索备注或涂鸦文字" maxlength="2000">
               </label>
-              ${screenshotButton('search-toggle','搜索备注','search','aria-expanded="false" aria-controls="screenshot-search-field"')}
+              ${screenshotButton('search-toggle','搜索备注或涂鸦文字','search','aria-expanded="false" aria-controls="screenshot-search-field"')}
             </div>
           </div>
           <details id="screenshot-filter-menu" class="filter-menu screenshot-list-menu">

@@ -500,7 +500,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       const saved = await request('/api/draft/timeline/image?' + editorParams(item), {
         method:'POST', body:JSON.stringify({png:dataURL.split(',')[1], marks}),
       });
-      updateMedia(saved);
+      updateMedia(saved, marks);
       paint();
     },
   });
@@ -510,7 +510,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const day = dateRange && dayName(item);
     // Match SQLite's literal substring search, which folds ASCII letters.
     if ((!dateRange || day >= dateRange.start && day <= dateRange.end) &&
-        (!query || foldSearchText(item.note).includes(foldSearchText(query))) &&
+        (!query || item.annotation_match || foldSearchText(item.note).includes(foldSearchText(query))) &&
         (!tagFilter || item.tags?.some(tag => tagId ? tag.id === tagId : foldSearchText(tag.name).includes(foldSearchText(tagFilter)))) &&
         (!noteFilter || String(Boolean(item.note.trim())) === noteFilter) &&
         (!unreadFilter || String(item.unread) === unreadFilter)) {
@@ -522,10 +522,15 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
-  function updateMedia({id, name, url, path, windows_path}) {
+  function updateMedia({id, name, url, path, windows_path}, marks = []) {
     mutation++;
     const record = recordFor(id);
-    if (record) storeSavedRecord({...record, name, url, path, windows_path});
+    if (!record) return;
+    const keyword = foldSearchText(query);
+    const annotation_match = Boolean(keyword && marks.some(mark =>
+      mark.tool === 'text' && foldSearchText(mark.text).includes(keyword)
+    ));
+    storeSavedRecord({...record, name, url, path, windows_path, annotation_match});
   }
 
   function showNative(status) {

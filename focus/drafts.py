@@ -339,6 +339,15 @@ _NODE_JOIN = """
     FROM timeline LEFT JOIN images ON images.id = timeline.image_id
     LEFT JOIN image_versions ON image_versions.node_id = images.id AND image_versions.active = 1
 """
+_ANNOTATION_KEYWORD_MATCH = """
+    EXISTS (
+        SELECT 1 FROM image_editor AS editor,
+            json_each(CASE WHEN json_valid(editor.marks) THEN editor.marks END) AS mark
+        WHERE editor.node_id = timeline.image_id AND mark.type = 'object'
+          AND json_extract(mark.value, '$.tool') = 'text'
+          AND instr(lower(json_extract(mark.value, '$.text')), lower(?)) > 0
+    )
+"""
 _LEGACY_TEXT_FILTER = "text <> '' AND NOT EXISTS (SELECT 1 FROM blocks WHERE image_id IS NOT NULL)"
 
 
@@ -941,8 +950,8 @@ class Drafts:
         if q is not None:
             q = _note(q.strip())
             if q:
-                filters.append("instr(lower(timeline.note), lower(?)) > 0")
-                args.append(q)
+                filters.append(f"(instr(lower(timeline.note), lower(?)) > 0 OR {_ANNOTATION_KEYWORD_MATCH})")
+                args.extend((q, q))
         if has_note is not None:
             filters.append("(trim(timeline.note, ?) <> '') = ?")
             args.extend((_NOTE_WHITESPACE, has_note))
@@ -979,6 +988,11 @@ class Drafts:
         with closing(self._connect()) as db:
             if count_only:
                 return {"count": db.execute(f"SELECT count(*) FROM timeline {where}", args).fetchone()[0]}
+            # The web timeline uses this flag to keep an edited note in the search results
+            # when its image still matches. Never send the stored marks with the list.
+            if q and not notes_only:
+                columns += f", {_ANNOTATION_KEYWORD_MATCH} AS annotation_match"
+                args.insert(0, q)
             db.execute("BEGIN")
             rows = db.execute(f"""
                 SELECT {columns} {source} {where}
@@ -991,7 +1005,12 @@ class Drafts:
                                   for row in page], "next_before": cursor}
             has_legacy_text = db.execute(f"SELECT 1 FROM blocks WHERE {_LEGACY_TEXT_FILTER} LIMIT 1").fetchone()
             tags = self._tags_for(db, [row["id"] for row in page])
-        result = {"items": [self._metadata(row, tags.get(row["id"], [])) for row in page], "next_before": cursor}
+        items = [self._metadata(row, tags.get(row["id"], [])) for row in page]
+        if q:
+            for item, row in zip(items, page):
+                if row["annotation_match"]:
+                    item["annotation_match"] = True
+        result = {"items": items, "next_before": cursor}
         if has_legacy_text:
             result["legacy_text_url"] = "/api/draft/timeline/legacy-text"
         return result
