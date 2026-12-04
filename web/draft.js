@@ -162,6 +162,9 @@ function mountScreenshotNote(get, escapeHTML) {
 function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, record, refresh, save}) {
   const dialog = get('tag-dialog');
   const list = get('tag-list');
+  const existing = get('tag-existing');
+  const newRow = get('tag-new-row');
+  const newName = get('tag-new-name');
   const search = get('tag-search');
   const name = get('tag-name');
   const submit = get('tag-submit');
@@ -180,7 +183,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   function paintList() {
     const query = foldSearchText(search.value.trim());
     const matches = tags.filter(tag => foldSearchText(tag.name).includes(query));
-    list.innerHTML = matches.map(tag => {
+    existing.innerHTML = matches.map(tag => {
       const label = escapeHTML(tag.name);
       return item
         ? `<label class="screenshot-tag-row screenshot-tag-option">
@@ -223,9 +226,8 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     const title = get('tag-title');
     title.textContent = item ? '记录标签' : '标签管理';
     title.classList.toggle('sr-only', Boolean(item));
-    if (item) title.parentElement.after(form);
-    else feedback.after(form);
-    showCreateForm(!item);
+    form.hidden = Boolean(item);
+    closeNewRow();
     create.hidden = !item;
     apply.hidden = !item;
     editTag();
@@ -240,7 +242,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
       const available = new Set(tags.map(tag => tag.id));
       selected = new Set([...selected].filter(id => available.has(id)));
     } catch (error) {
-      list.textContent = '';
+      existing.textContent = '';
       message(error.message, true);
     } finally {
       setBusy(false);
@@ -256,10 +258,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
       const result = await request(path, {method:'POST', body:JSON.stringify(body)});
       if (result.deleted) tags = tags.filter(tag => tag.id !== body.id);
       else if (body.id) tags = tags.map(tag => tag.id === result.id ? result : tag);
-      else {
-        tags = [result, ...tags];
-        if (item) search.value = '';
-      }
+      else tags = [result, ...tags];
       loaded = true;
       paintList();
       refresh(tags);
@@ -272,14 +271,23 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     }
   }
 
-  function showCreateForm(visible) {
-    form.hidden = !visible;
-    create.setAttribute('aria-expanded', String(visible));
+  function closeNewRow() {
+    newRow.hidden = true;
+    newName.value = '';
+    create.setAttribute('aria-expanded', 'false');
   }
 
   create.addEventListener('click', () => {
-    showCreateForm(form.hidden);
-    if (!form.hidden) name.focus();
+    newRow.hidden = false;
+    create.setAttribute('aria-expanded', 'true');
+    newName.focus();
+  });
+  get('tag-new-cancel').addEventListener('click', () => {
+    closeNewRow();
+    create.focus();
+  });
+  newName.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) apply.click();
   });
   get('tag-manage').addEventListener('click', () => void open());
   get('assign-tags').addEventListener('click', () => { const node = record(); if (node) void open(node); });
@@ -324,11 +332,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     }
     if (await mutate('/api/draft/tags', editing ? {id:editing, name:name.value} : {name:name.value})) {
       editTag();
-      if (item) {
-        showCreateForm(false);
-        search.focus();
-        list.scrollTop = 0;
-      } else name.focus();
+      name.focus();
     }
   });
   apply.addEventListener('click', async () => {
@@ -336,7 +340,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     setBusy(true);
     message();
     try {
-      await save(item, [...selected]);
+      await save(item, [...selected], newRow.hidden ? undefined : newName.value.trim() || undefined);
       dialog.close();
     } catch (error) {
       message(error.message, true);
@@ -1301,8 +1305,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         void loadPage();
       }
     },
-    save: async (item, ids) => {
-      const saved = await post('tags', {id:item.id, tag_ids:ids});
+    save: async (item, ids, newName) => {
+      const saved = await post('tags', {id:item.id, tag_ids:ids, new_tag_name:newName});
       mutation++;
       const current = recordFor(item.id) ?? item;
       storeSavedRecord({...current, tags:saved.tags});

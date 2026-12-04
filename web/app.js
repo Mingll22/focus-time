@@ -498,12 +498,19 @@ function screenshotLayout(){return `
         <input id="screenshot-tag-search" type="search" aria-label="搜索标签" placeholder="搜索标签" maxlength="64">
       </label>
       <div class="screenshot-actions screenshot-tag-head-actions">
-        ${screenshotButton('tag-create','新建标签','plus','aria-controls="screenshot-tag-form" aria-expanded="false" hidden')}
+        ${screenshotButton('tag-create','新建标签','plus','aria-controls="screenshot-tag-new-row" aria-expanded="false" hidden')}
         ${screenshotButton('tag-close','关闭标签窗口','close')}
         ${screenshotButton('tag-save','保存标签','save','hidden')}
       </div>
     </div>
-    <div class="screenshot-tag-list" id="screenshot-tag-list"></div>
+    <div class="screenshot-tag-list" id="screenshot-tag-list">
+      <div class="screenshot-tag-row screenshot-tag-option screenshot-tag-new-row" id="screenshot-tag-new-row" hidden>
+        <span class="screenshot-tag-mark" aria-hidden="true">${icon('check')}</span>
+        <input type="text" id="screenshot-tag-new-name" aria-label="新标签名称（随记录保存）" placeholder="输入新标签名称" maxlength="64">
+        ${screenshotButton('tag-new-cancel','移除待新建标签','close')}
+      </div>
+      <div id="screenshot-tag-existing"></div>
+    </div>
     <p class="save-feedback" id="screenshot-tag-feedback" role="status"></p>
     <form id="screenshot-tag-form" class="screenshot-tag-form">
       <label for="screenshot-tag-name" class="sr-only">标签名称</label>
