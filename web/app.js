@@ -480,11 +480,11 @@ function screenshotLayout(){return `
   <dialog class="screenshot-tag-dialog" id="screenshot-tag-dialog" aria-labelledby="screenshot-tag-title">
     <div class="screenshot-tag-head">
       <h2 id="screenshot-tag-title">标签管理</h2>
+      <label class="search-field screenshot-tag-search">${icon('search')}
+        <input id="screenshot-tag-search" type="search" aria-label="搜索标签" placeholder="搜索标签" maxlength="64">
+      </label>
       ${screenshotButton('tag-close','关闭标签窗口','close')}
     </div>
-    <label class="search-field screenshot-tag-search">${icon('search')}
-      <input id="screenshot-tag-search" type="search" aria-label="搜索标签" placeholder="搜索标签" maxlength="64">
-    </label>
     <div class="screenshot-tag-list" id="screenshot-tag-list"></div>
     <p class="save-feedback" id="screenshot-tag-feedback" role="status"></p>
     <form id="screenshot-tag-form" class="screenshot-tag-form">
