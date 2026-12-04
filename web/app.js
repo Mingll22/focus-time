@@ -481,16 +481,15 @@ function screenshotLayout(){return `
         <input id="screenshot-tag-search" type="search" aria-label="搜索标签" placeholder="搜索标签" maxlength="64">
       </label>
       <div class="screenshot-actions screenshot-tag-head-actions">
-        ${screenshotButton('tag-create','新建标签','plus','aria-controls="screenshot-tag-new-row" aria-expanded="false" hidden')}
         ${screenshotButton('tag-close','关闭标签窗口','close')}
         ${screenshotButton('tag-save','保存标签','save','hidden')}
       </div>
     </div>
     <div class="screenshot-tag-list" id="screenshot-tag-list">
       <div class="screenshot-tag-row screenshot-tag-option screenshot-tag-new-row" id="screenshot-tag-new-row" hidden>
-        <span class="screenshot-tag-mark" aria-hidden="true">${icon('check')}</span>
-        <input type="text" id="screenshot-tag-new-name" aria-label="新标签名称（随记录保存）" placeholder="输入新标签名称" maxlength="64">
-        ${screenshotButton('tag-new-cancel','移除待新建标签','close')}
+        <input type="checkbox" id="screenshot-tag-new-selected" class="sr-only" aria-label="保存并关联新标签" disabled>
+        <label class="screenshot-tag-mark" for="screenshot-tag-new-selected" aria-hidden="true">${icon('check')}</label>
+        <input type="text" id="screenshot-tag-new-name" aria-label="新标签名称" placeholder="输入新标签名称" maxlength="64">
       </div>
       <div id="screenshot-tag-existing"></div>
     </div>
