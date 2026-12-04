@@ -148,6 +148,8 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   const search = get('tag-search');
   const name = get('tag-name');
   const submit = get('tag-submit');
+  const form = get('tag-form');
+  const create = get('tag-create');
   const cancelEdit = get('tag-cancel-edit');
   const apply = get('tag-save');
   const feedback = get('tag-feedback');
@@ -184,7 +186,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
 
   function setBusy(value) {
     busy = value;
-    for (const control of [apply, submit, name, get('tag-close')]) control.disabled = value;
+    for (const control of [apply, submit, name, create, get('tag-close')]) control.disabled = value;
     list.inert = value;
   }
 
@@ -200,8 +202,14 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     selected = new Set(node?.tags?.map(tag => tag.id));
     tags = [];
     loaded = false;
-    get('tag-title').textContent = item ? '设置记录标签' : '标签管理';
-    get('tag-form').hidden = Boolean(item);
+    dialog.classList.toggle('is-assigning', Boolean(item));
+    const title = get('tag-title');
+    title.textContent = item ? '记录标签' : '标签管理';
+    title.classList.toggle('sr-only', Boolean(item));
+    if (item) title.parentElement.after(form);
+    else feedback.after(form);
+    showCreateForm(!item);
+    create.hidden = !item;
     apply.hidden = !item;
     editTag();
     message();
@@ -230,9 +238,10 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     try {
       const result = await request(path, {method:'POST', body:JSON.stringify(body)});
       if (result.deleted) tags = tags.filter(tag => tag.id !== body.id);
+      else if (body.id) tags = tags.map(tag => tag.id === result.id ? result : tag);
       else {
-        tags = [...tags.filter(tag => tag.id !== result.id), result];
-        tags.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+        tags = [result, ...tags];
+        if (item) search.value = '';
       }
       loaded = true;
       paintList();
@@ -246,6 +255,15 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     }
   }
 
+  function showCreateForm(visible) {
+    form.hidden = !visible;
+    create.setAttribute('aria-expanded', String(visible));
+  }
+
+  create.addEventListener('click', () => {
+    showCreateForm(form.hidden);
+    if (!form.hidden) name.focus();
+  });
   get('tag-manage').addEventListener('click', () => void open());
   get('assign-tags').addEventListener('click', () => { const node = record(); if (node) void open(node); });
   get('tag-close').addEventListener('click', () => dialog.close());
@@ -280,7 +298,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
       });
     }
   });
-  get('tag-form').addEventListener('submit', async event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!name.value.trim()) {
       message('请输入标签名称', true);
@@ -289,7 +307,11 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     }
     if (await mutate('/api/draft/tags', editing ? {id:editing, name:name.value} : {name:name.value})) {
       editTag();
-      name.focus();
+      if (item) {
+        showCreateForm(false);
+        search.focus();
+        list.scrollTop = 0;
+      } else name.focus();
     }
   });
   apply.addEventListener('click', async () => {
