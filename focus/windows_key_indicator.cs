@@ -18,6 +18,7 @@ namespace FocusTimeDraft
     {
         private static readonly int[] Keys = { 0x14, 0x90, 0x91 };
         private static readonly string[] Names = { "Caps Lock", "Num Lock", "Scroll Lock" };
+        private static readonly string[] Keycaps = { "A", "1", "↓" };
         private readonly Timer timer = new Timer { Interval = 65 };
         private readonly bool[] states = new bool[Keys.Length];
         private readonly Func<bool> captureActive;
@@ -52,7 +53,7 @@ namespace FocusTimeDraft
                     continue;
                 states[i] = state;
                 if (!captureActive())
-                    Show(Names[i], state);
+                    Show(i, state);
             }
         }
 
@@ -60,15 +61,15 @@ namespace FocusTimeDraft
         {
             if (captureActive())
                 throw new InvalidOperationException("请先完成当前截图");
-            Show(Names[0], IsOn(Keys[0]));
+            Show(0, IsOn(Keys[0]));
         }
 
-        private void Show(string name, bool state)
+        private void Show(int key, bool state)
         {
             Dismiss();
             IntPtr foreground = GetForegroundWindow();
             Screen screen = foreground == IntPtr.Zero ? Screen.FromPoint(Cursor.Position) : Screen.FromHandle(foreground);
-            popup = new KeyIndicatorPopup(name, state, settings, screen);
+            popup = new KeyIndicatorPopup(Names[key], Keycaps[key], state, settings, screen);
             popup.FormClosed += (sender, args) => popup = null;
             popup.Show();
         }
@@ -99,19 +100,21 @@ namespace FocusTimeDraft
     internal sealed class KeyIndicatorPopup : Form
     {
         private readonly Timer dismiss = new Timer { Interval = 1250 };
-        private readonly string keyName;
-        private readonly string state;
+        private readonly string keycap;
+        private readonly bool locked;
         private readonly Font keyFont;
         private readonly Font stateFont;
-        private readonly Color stateColor;
+        private readonly Color inactive;
         private readonly int pad;
-        private readonly int stateHeight;
+        private readonly int keySize;
+        private readonly int lockWidth;
+        private readonly int unlockWidth;
 
-        public KeyIndicatorPopup(string keyName, bool enabled, KeyIndicatorSettings settings, Screen screen)
+        public KeyIndicatorPopup(string keyName, string keycap, bool enabled, KeyIndicatorSettings settings, Screen screen)
         {
-            this.keyName = keyName;
-            state = enabled ? "已开启" : "已关闭";
-            Text = "Focus Time · " + keyName + " " + state;
+            this.keycap = keycap;
+            locked = enabled;
+            Text = "Focus Time · " + keyName + (enabled ? " 已开启" : " 已关闭");
             AccessibleName = Text;
             AccessibleRole = AccessibleRole.Alert;
             FormBorderStyle = FormBorderStyle.None;
@@ -119,21 +122,20 @@ namespace FocusTimeDraft
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
             TopMost = true;
-            Opacity = 0.96;
             DoubleBuffered = true;
 
             bool light = settings.style == "light";
             bool green = settings.style == "green";
-            BackColor = light ? Color.FromArgb(248, 251, 248) :
-                green ? Color.FromArgb(36, 62, 49) : Color.FromArgb(33, 36, 35);
-            ForeColor = light ? Color.FromArgb(30, 48, 39) : Color.White;
-            stateColor = enabled
-                ? (light ? Color.FromArgb(31, 104, 72) : Color.FromArgb(174, 230, 194))
-                : (light ? Color.FromArgb(74, 86, 80) : Color.FromArgb(214, 220, 217));
+            Opacity = light ? 0.96 : 0.89;
+            BackColor = light ? Color.FromArgb(246, 250, 247) :
+                green ? Color.FromArgb(25, 49, 37) : Color.FromArgb(13, 15, 14);
+            ForeColor = light ? Color.FromArgb(24, 44, 33) : Color.White;
+            inactive = light ? Color.FromArgb(99, 119, 106) : Color.FromArgb(148, 155, 150);
             if (SystemInformation.HighContrast)
             {
                 BackColor = SystemColors.Window;
-                ForeColor = stateColor = SystemColors.WindowText;
+                ForeColor = SystemColors.WindowText;
+                inactive = SystemColors.GrayText;
                 Opacity = 0.99;
             }
 
@@ -141,13 +143,13 @@ namespace FocusTimeDraft
             uint dpiX, dpiY;
             double factor = GetDpiForMonitor(monitor, 0, out dpiX, out dpiY) == 0 ? dpiX / 96.0 : 1;
             factor *= settings.size == "small" ? 0.84 : settings.size == "large" ? 1.25 : 1;
-            pad = (int)Math.Round(14 * factor);
-            stateHeight = (int)Math.Round(23 * factor);
-            keyFont = new Font("Segoe UI", (float)(16 * factor), FontStyle.Bold, GraphicsUnit.Pixel);
-            stateFont = new Font("Microsoft YaHei UI", (float)(14 * factor), GraphicsUnit.Pixel);
-            ClientSize = new Size(Math.Max((int)Math.Round(146 * factor),
-                TextRenderer.MeasureText(keyName, keyFont).Width + pad * 2),
-                (int)Math.Round(67 * factor));
+            pad = (int)Math.Round(13 * factor);
+            keySize = (int)Math.Round(27 * factor);
+            keyFont = new Font("Segoe UI Semibold", (float)(18 * factor), GraphicsUnit.Pixel);
+            stateFont = new Font("Segoe UI", (float)(24 * factor), GraphicsUnit.Pixel);
+            lockWidth = TextRenderer.MeasureText("Lock", stateFont).Width;
+            unlockWidth = TextRenderer.MeasureText("UnLock", stateFont).Width;
+            ClientSize = new Size(pad * 4 + keySize + lockWidth + unlockWidth, keySize + pad * 2);
             Rectangle area = screen.WorkingArea;
             int x = settings.position.EndsWith("left") ? area.Left + pad :
                 settings.position.EndsWith("right") ? area.Right - Width - pad : area.Left + (area.Width - Width) / 2;
@@ -181,9 +183,17 @@ namespace FocusTimeDraft
         protected override void OnPaint(PaintEventArgs args)
         {
             const TextFormatFlags centered = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
-            int nameHeight = Height - stateHeight - pad;
-            TextRenderer.DrawText(args.Graphics, keyName, keyFont, new Rectangle(0, 3, Width, nameHeight), ForeColor, centered);
-            TextRenderer.DrawText(args.Graphics, state, stateFont, new Rectangle(0, nameHeight, Width, stateHeight), stateColor, centered);
+            var key = new Rectangle(pad, pad, keySize, keySize);
+            args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath frame = CapturePanel.RoundedRectangle(key, 4))
+            using (var pen = new Pen(locked ? ForeColor : inactive))
+                args.Graphics.DrawPath(pen, frame);
+            TextRenderer.DrawText(args.Graphics, keycap, keyFont, key, locked ? ForeColor : inactive, centered);
+            int stateX = key.Right + pad * 2;
+            TextRenderer.DrawText(args.Graphics, "Lock", stateFont,
+                new Rectangle(stateX, 0, lockWidth, Height), locked ? ForeColor : inactive, centered);
+            TextRenderer.DrawText(args.Graphics, "UnLock", stateFont,
+                new Rectangle(stateX + lockWidth, 0, unlockWidth, Height), locked ? inactive : ForeColor, centered);
         }
 
         protected override void Dispose(bool disposing)

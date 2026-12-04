@@ -166,6 +166,22 @@ function settingControl(key,title,min,max,step){
   </div>`;
 }
 function appearanceOptions(key,options){const labels={theme:'主题模式',palette:'配色',hour12:'时间显示格式'};return `<div class="segmented" aria-label="${labels[key]}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
+function keyIndicatorMenu(key,title,options){
+  const id='key-indicator-'+key;
+  return `<div class="setting-row">
+    <h3 id="${id}-label">${title}</h3>
+    <details class="filter-menu key-indicator-menu" id="${id}">
+      <summary class="key-indicator-select" aria-labelledby="${id}-label ${id}-value" aria-disabled="true" tabindex="-1">
+        <span id="${id}-value">${options[0][1]}</span>${icon('chevron')}
+      </summary>
+      <div class="filter-options" role="group" aria-labelledby="${id}-label">
+        ${options.map(([value,label])=>`<button type="button" data-value="${value}" aria-pressed="false">
+          <span>${label}</span>${icon('check')}
+        </button>`).join('')}
+      </div>
+    </details>
+  </div>`;
+}
 function settingsLayout(){
   return `${pageHeading('设置')}
     <div class="panel settings-layout workspace-fill">
@@ -198,33 +214,19 @@ function settingsLayout(){
         <div class="setting-row">
           <div><h3 id="key-indicator-title">锁定键提示</h3>
             <span class="subtle">Caps Lock、Num Lock、Scroll Lock</span></div>
-          <button type="button" id="key-indicator-enable" class="switch" role="switch"
-            aria-labelledby="key-indicator-title" aria-checked="false" disabled></button>
+          <div class="key-indicator-top-actions">
+            <button type="button" id="key-indicator-enable" class="switch" role="switch"
+              aria-labelledby="key-indicator-title" aria-checked="false" disabled></button>
+            ${button('key-indicator-preview','预览提示','','outline','id="key-indicator-preview" disabled')}
+          </div>
         </div>
-        <div class="setting-row">
-          <h3><label for="key-indicator-style">样式</label></h3>
-          <select id="key-indicator-style" class="setting-select" disabled>
-            <option value="dark">深色</option><option value="light">浅色</option><option value="green">森林绿</option>
-          </select>
-        </div>
-        <div class="setting-row">
-          <h3><label for="key-indicator-position">位置</label></h3>
-          <select id="key-indicator-position" class="setting-select" disabled>
-            <option value="top-left">左上</option><option value="top-center">顶部居中</option>
-            <option value="top-right">右上</option><option value="bottom-left">左下</option>
-            <option value="bottom-center">底部居中</option><option value="bottom-right">右下</option>
-          </select>
-        </div>
-        <div class="setting-row">
-          <h3><label for="key-indicator-size">大小</label></h3>
-          <select id="key-indicator-size" class="setting-select" disabled>
-            <option value="small">小</option><option value="medium" selected>标准</option><option value="large">大</option>
-          </select>
-        </div>
-        <div class="setting-row key-indicator-actions">
-          <p id="key-indicator-feedback" class="save-feedback" role="status"></p>
-          ${button('key-indicator-preview','预览提示','','outline','id="key-indicator-preview" disabled')}
-        </div>
+        ${keyIndicatorMenu('style','样式',[['dark','深色'],['light','浅色'],['green','森林绿']])}
+        ${keyIndicatorMenu('position','位置',[
+          ['top-left','左上'],['top-center','顶部居中'],['top-right','右上'],
+          ['bottom-left','左下'],['bottom-center','底部居中'],['bottom-right','右下'],
+        ])}
+        ${keyIndicatorMenu('size','大小',[['small','小'],['medium','标准'],['large','大']])}
+        <p id="key-indicator-feedback" class="save-feedback" role="status"></p>
       </section>
       <section id="mcp-settings" data-settings-panel="mcp" hidden>
         ${panelHead('MCP')}
@@ -302,7 +304,10 @@ function mountKeyIndicatorSettings(panel){
   const enabled=$('#key-indicator-enable',panel);
   const preview=$('#key-indicator-preview',panel);
   const feedback=$('#key-indicator-feedback',panel);
-  const selects=['style','position','size'].map(key=>[key,$('#key-indicator-'+key,panel)]);
+  const menus=['style','position','size'].map(key=>{
+    const menu=$('#key-indicator-'+key,panel);
+    return {key,menu,summary:$('summary',menu),label:$('summary span',menu),options:$$('button[data-value]',menu)};
+  });
   let settings, available=false;
 
   function message(text='',error=false){
@@ -310,11 +315,20 @@ function mountKeyIndicatorSettings(panel){
     feedback.classList.toggle('error',error);
   }
   function paint(busy=false){
-    if(settings){
-      enabled.setAttribute('aria-checked',String(settings.enabled));
-      for(const [key,control] of selects) control.value=settings[key];
+    const disabled=busy||!available;
+    enabled.disabled=preview.disabled=disabled;
+    if(settings) enabled.setAttribute('aria-checked',String(settings.enabled));
+    for(const {key,menu,summary,label,options} of menus){
+      summary.tabIndex=disabled?-1:0;
+      summary.setAttribute('aria-disabled',String(disabled));
+      if(disabled) menu.open=false;
+      for(const option of options){
+        const selected=settings?.[key]===option.dataset.value;
+        option.setAttribute('aria-pressed',String(selected));
+        option.disabled=disabled;
+        if(selected) label.textContent=option.textContent.trim();
+      }
     }
-    for(const control of [enabled,preview,...selects.map(([,control])=>control)]) control.disabled=busy||!available;
   }
   async function update(body){
     paint(true);
@@ -326,7 +340,23 @@ function mountKeyIndicatorSettings(panel){
     finally{paint();}
   }
   enabled.addEventListener('click',()=>void update({...settings,enabled:!settings.enabled}));
-  for(const [key,control] of selects) control.addEventListener('change',()=>void update({...settings,[key]:control.value}));
+  for(const {key,menu,summary,options} of menus){
+    summary.addEventListener('click',event=>{
+      if(summary.getAttribute('aria-disabled')==='true'){event.preventDefault();return;}
+      for(const peer of menus) if(peer.menu!==menu) peer.menu.open=false;
+    });
+    menu.addEventListener('keydown',event=>{
+      if(!menu.open||event.key!=='Escape') return;
+      event.preventDefault();
+      menu.open=false;
+      summary.focus();
+    });
+    for(const option of options) option.addEventListener('click',()=>{
+      menu.open=false;
+      if(settings[key]!==option.dataset.value) void update({...settings,[key]:option.dataset.value});
+      summary.focus({preventScroll:true});
+    });
+  }
   preview.addEventListener('click',()=>void update({preview:true}));
   void request(endpoint).then(data=>{
     ({settings,available}=data);
