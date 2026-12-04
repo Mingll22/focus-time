@@ -188,7 +188,19 @@ namespace FocusTimeDraft
             using (GraphicsPath frame = CapturePanel.RoundedRectangle(key, 4))
             using (var pen = new Pen(locked ? ForeColor : inactive))
                 args.Graphics.DrawPath(pen, frame);
-            TextRenderer.DrawText(args.Graphics, keycap, keyFont, key, locked ? ForeColor : inactive, centered);
+            using (var glyph = new GraphicsPath())
+            using (var transform = new Matrix())
+            using (var ink = new SolidBrush(locked ? ForeColor : inactive))
+            {
+                // The font's line box differs from the visible shape, particularly for digits and arrows.
+                glyph.AddString(keycap, keyFont.FontFamily, (int)keyFont.Style, keyFont.Size,
+                    PointF.Empty, StringFormat.GenericTypographic);
+                RectangleF bounds = glyph.GetBounds();
+                transform.Translate(key.X + (key.Width - bounds.Width) / 2 - bounds.X,
+                    key.Y + (key.Height - bounds.Height) / 2 - bounds.Y);
+                glyph.Transform(transform);
+                args.Graphics.FillPath(ink, glyph);
+            }
             int stateX = key.Right + pad * 2;
             TextRenderer.DrawText(args.Graphics, "Lock", stateFont,
                 new Rectangle(stateX, 0, lockWidth, Height), locked ? ForeColor : inactive, centered);
