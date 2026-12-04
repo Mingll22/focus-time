@@ -453,7 +453,6 @@ function screenshotLayout(){return `
               </button>
             </div>
             <div class="screenshot-note-toolbar">
-              ${screenshotButton('note-outline-toggle','备注大纲','outline','aria-controls="screenshot-note-outline" aria-expanded="false" hidden')}
               <div class="segmented" role="group" aria-label="备注视图">
                 <button type="button" id="screenshot-note-edit" aria-pressed="true" aria-controls="screenshot-note">编辑</button>
                 <button type="button" id="screenshot-note-read" aria-pressed="false" aria-controls="screenshot-note-reader">阅读</button>
@@ -476,10 +475,13 @@ function screenshotLayout(){return `
               aria-describedby="screenshot-note-status"></textarea>
             <div class="screenshot-note-reading" id="screenshot-note-reading" hidden>
               <article id="screenshot-note-reader" aria-label="Markdown 备注" tabindex="0"></article>
-              <nav id="screenshot-note-outline" class="screenshot-note-outline" aria-label="备注大纲" hidden>
-                <h3>大纲</h3>
-                <div class="screenshot-note-outline-links" id="screenshot-note-outline-links"></div>
-              </nav>
+              <div id="screenshot-note-outline-float" class="screenshot-note-outline-float" hidden>
+                ${screenshotButton('note-outline-toggle','展开备注大纲','outline','aria-controls="screenshot-note-outline" aria-expanded="false"')}
+                <nav id="screenshot-note-outline" class="screenshot-note-outline" aria-label="备注大纲" inert>
+                  <h3>大纲</h3>
+                  <div class="screenshot-note-outline-links" id="screenshot-note-outline-links"></div>
+                </nav>
+              </div>
             </div>
             <div class="screenshot-actions screenshot-note-actions">
               <span id="screenshot-note-status" class="subtle" role="status"></span>

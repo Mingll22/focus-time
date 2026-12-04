@@ -66,6 +66,7 @@ function mountScreenshotNote(get, escapeHTML) {
   const reader = get('note-reader');
   const readingPane = get('note-reading');
   const outline = get('note-outline');
+  const outlineFloat = get('note-outline-float');
   const outlineToggle = get('note-outline-toggle');
   const links = get('note-outline-links');
   const edit = get('note-edit');
@@ -84,16 +85,20 @@ function mountScreenshotNote(get, escapeHTML) {
   };
 
   let reading = false;
-  let outlineOpen = false;
+  let outlineOpen = true;
   let lastValue, lastRecord, currentRecord;
   let headings = [];
 
   function paintOutline() {
     const available = reading && headings.length > 0;
     const open = available && outlineOpen;
-    outlineToggle.hidden = !available;
+    outlineFloat.hidden = !available;
     outlineToggle.setAttribute('aria-expanded', String(open));
-    outline.hidden = !open;
+    const label = open ? '收起备注大纲' : '展开备注大纲';
+    outlineToggle.setAttribute('aria-label', label);
+    outlineToggle.dataset.tip = label;
+    outline.inert = !open;
+    readingPane.classList.toggle('has-headings', available);
     readingPane.classList.toggle('has-outline', open);
   }
 
@@ -143,7 +148,7 @@ function mountScreenshotNote(get, escapeHTML) {
     paintOutline();
   });
   readingPane.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !outlineOpen) return;
+    if (event.key !== 'Escape' || outline.inert) return;
     outlineOpen = false;
     paintOutline();
     outlineToggle.focus({preventScroll:true});

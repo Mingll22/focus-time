@@ -626,20 +626,41 @@
 .screenshot-detail-tools .screenshot-tag-controls {flex:0 1 auto;margin-bottom:0}
 .screenshot-note-toolbar {flex:none;display:flex;align-items:center;gap:5px;min-height:32px;margin-inline-start:auto}
 .screenshot-note-toolbar .segmented button {min-height:28px;padding:3px 10px}
-#screenshot-note-outline-toggle {width:32px;height:32px}
-#screenshot-note-outline-toggle[aria-expanded=true] {background:var(--blue-soft);color:var(--blue)}
+#screenshot-note-outline-toggle {
+  position:absolute;z-index:1;inset-block-start:0;inset-inline-end:0;width:38px;height:38px;
+  background:transparent;color:var(--blue)
+}
+#screenshot-note-outline-toggle .icon {width:17px;height:17px}
+#screenshot-note-outline-toggle:is(:hover,:focus-visible) {background:var(--blue-soft);outline-offset:-3px}
 .screenshot-note-reading {
   --outline-width:clamp(132px,26%,218px);
   position:relative;display:flex;min-height:0
 }
-.screenshot-note-reading.has-outline::after {content:"";block-size:104px;inline-size:0;flex:none}
-.screenshot-note-reading.has-outline #screenshot-note-reader {padding-inline-end:calc(var(--outline-width) + 24px)}
-.screenshot-note-outline {
-  position:absolute;inset-block:8px;inset-inline-end:12px;width:var(--outline-width);
-  display:flex;flex-direction:column;min-height:0;padding:7px;
-  color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:9px
+.screenshot-note-reading.has-headings {--outline-room:56px;--outline-minimum:56px}
+.screenshot-note-reading.has-outline {--outline-room:calc(var(--outline-width) + 24px);--outline-minimum:104px}
+.screenshot-note-reading.has-headings::after {content:"";block-size:var(--outline-minimum);inline-size:0;flex:none}
+.screenshot-note-outline-float {
+  position:absolute;inset-block-start:8px;inset-inline-end:12px;width:40px;height:40px;overflow:hidden;
+  background:var(--muted-bg);border:1px solid transparent;border-radius:50%;box-shadow:var(--elevation);
+  transition:width .23s cubic-bezier(.2,.7,.3,1),height .23s cubic-bezier(.2,.7,.3,1),
+    border-radius .2s ease,border-color .2s ease,background .2s ease,box-shadow .2s ease
 }
-.screenshot-note-outline h3 {margin:2px 7px 5px;color:var(--muted);font-size:12px;font-weight:650}
+.screenshot-note-reading.has-outline .screenshot-note-outline-float {
+  width:var(--outline-width);height:calc(100% - 16px);border-radius:10px;
+  background:var(--panel);border-color:var(--line);box-shadow:0 2px 8px #18302512
+}
+.screenshot-note-outline {
+  position:absolute;inset:0;display:flex;flex-direction:column;min-height:0;width:var(--outline-width);padding:7px;
+  color:var(--ink);opacity:0;visibility:hidden;transform:translateX(6px);
+  transition:opacity .12s ease,transform .16s ease,visibility 0s linear .16s
+}
+.screenshot-note-reading.has-outline .screenshot-note-outline {
+  opacity:1;visibility:visible;transform:none;transition-delay:.06s,.03s,0s
+}
+.screenshot-note-outline h3 {
+  margin:0 7px 5px;min-height:28px;display:flex;align-items:center;padding-inline-end:32px;
+  color:var(--muted);font-size:12px;font-weight:650
+}
 .screenshot-note-outline-links {overflow:auto;overscroll-behavior:contain}
 .screenshot-note-outline button {
   color:var(--ink);background:transparent;display:block;text-align:start;width:100%;min-height:30px;
@@ -652,9 +673,10 @@
 .screenshot-note-outline button[data-level="4"] {padding-inline-start:31px}
 .screenshot-note-outline button:is([data-level="5"],[data-level="6"]) {padding-inline-start:39px}
 @media (max-width:760px) {
-  .screenshot-note-reading {--outline-width:min(64%,218px)}
-  .screenshot-note-reading.has-outline #screenshot-note-reader {padding-inline-end:12px}
-  .screenshot-note-outline {box-shadow:var(--elevation)}
+  .screenshot-note-reading {--outline-width:clamp(108px,40%,175px)}
+}
+@media (prefers-reduced-motion:reduce) {
+  .screenshot-note-outline-float,.screenshot-note-outline {transition:none}
 }
 .screenshot-note-actions {justify-content:flex-end;min-height:22px;margin-top:4px}
 .screenshot-note-actions:not(:has(#screenshot-note-status:not(:empty),button:not([hidden]))) {display:none}
@@ -665,7 +687,7 @@
   border:1px solid color-mix(in srgb,var(--blue) 30%,var(--line));border-radius:9px
 }
 #screenshot-note {resize:none;field-sizing:content}
-#screenshot-note-reader {overflow-wrap:anywhere}
+#screenshot-note-reader {overflow-wrap:anywhere;padding-inline-end:var(--outline-room,12px)}
 #screenshot-note-reader:focus-visible {outline:2px solid var(--blue-soft);outline-offset:-2px;border-color:var(--blue)}
 #screenshot-note-reader > :first-child {margin-top:0}
 #screenshot-note-reader > :last-child {margin-bottom:0}
