@@ -235,15 +235,12 @@ namespace FocusTimeDraft
         bool IMessageFilter.PreFilterMessage(ref Message message)
         {
             const int RightButtonDown = 0x0204;
-            if (message.Msg != RightButtonDown ||
-                (message.HWnd != Handle && !IsChild(Handle, message.HWnd)))
+            // The modal overlay owns this thread while the filter is installed, including native popups.
+            if (message.Msg != RightButtonDown)
                 return false;
             CancelCapture();
             return true;
         }
-
-        [DllImport("user32.dll")]
-        private static extern bool IsChild(IntPtr parent, IntPtr child);
 
         protected override void OnPaint(PaintEventArgs args)
         {

@@ -397,10 +397,11 @@ namespace FocusTimeDraft
         public static List<Rectangle> CaptureWindowBounds()
         {
             var windows = new List<Rectangle>();
+            IntPtr shellWindow = GetShellWindow();
             // EnumWindows visits the top-level windows in stacking order before the overlay appears.
             EnumWindows((window, unused) =>
             {
-                if (!IsWindowVisible(window) || IsIconic(window) || window == GetShellWindow())
+                if (!IsWindowVisible(window) || IsIconic(window) || window == shellWindow)
                     return true;
                 var className = new StringBuilder(64);
                 GetClassName(window, className, className.Capacity);
