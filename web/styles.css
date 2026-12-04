@@ -370,7 +370,7 @@
   content:"";position:absolute;inset-inline:0;top:100%;height:4px;pointer-events:none;
   background:linear-gradient(to bottom,color-mix(in srgb,var(--ink) 5%,transparent),transparent)
 }
-.screenshot-history .screenshot-bar {padding-inline-start:var(--toolbar-edge)}
+.screenshot-history .screenshot-bar {padding-inline-start:var(--toolbar-edge);container-type:inline-size}
 .screenshot-bar .screenshot-actions {gap:var(--bar-gap)}
 .screenshot-bar h2 {font-size:15px;white-space:nowrap}
 .screenshot-bar .icon-button {width:var(--bar-button-size);height:32px;border-radius:8px;background:transparent}
@@ -384,12 +384,9 @@
 .screenshot-list-menu > summary .icon {display:block}
 .screenshot-list-menu[open] > summary,
 .screenshot-list-menu > summary[data-active] {background:var(--blue-soft);color:var(--blue)}
-.screenshot-list-menu .filter-options {
-  inset-inline-end:var(--toolbar-edge);top:calc(100% + 4px);
-  width:min(236px,calc(100% - 2 * var(--toolbar-edge)));min-width:0
-}
 .screenshot-list-menu .screenshot-filter-options {
-  width:min(272px,calc(100% - 2 * var(--toolbar-edge)));max-block-size:min(444px,64dvh);
+  inset-inline-end:var(--toolbar-edge);top:calc(100% + 4px);
+  width:min(272px,100cqi);min-width:0;max-block-size:min(444px,64dvh);
   padding:0 10px 10px;overflow:auto;overscroll-behavior:contain;scroll-padding-block-start:48px
 }
 .screenshot-filter-heading {
