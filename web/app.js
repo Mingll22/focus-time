@@ -390,12 +390,16 @@ function screenshotLayout(){return `
                 ${icon('calendar')}<span>日期范围<small id="screenshot-range-value">全部日期</small></span>${icon('chevron')}
               </button>
               <button id="screenshot-range-clear" type="button" hidden>清除日期范围</button>
-              <div class="screenshot-tag-filter screenshot-search-control">
+              <div id="screenshot-tag-filter-area" class="screenshot-tag-filter screenshot-search-control">
                 <label class="search-field">${icon('tag')}
-                  <input id="screenshot-tag-filter" type="text" role="searchbox" inputmode="search"
-                    aria-label="按标签筛选" placeholder="搜索标签" maxlength="64">
+                  <input id="screenshot-tag-filter" type="text" role="combobox" inputmode="search"
+                    aria-label="按标签筛选" aria-autocomplete="list" aria-expanded="false"
+                    aria-controls="screenshot-tag-filter-options" placeholder="搜索标签" autocomplete="off" maxlength="64">
                 </label>
                 ${screenshotButton('tag-filter-clear','清除标签筛选','close','hidden')}
+                ${screenshotButton('tag-filter-toggle','展开标签选项','chevron','aria-controls="screenshot-tag-filter-options" aria-expanded="false"')}
+                <div id="screenshot-tag-filter-options" class="screenshot-tag-filter-options"
+                  role="listbox" aria-label="可选标签" hidden></div>
               </div>
               <div class="screenshot-note-filters" role="group" aria-label="是否有备注">
                 <button type="button" data-has-note="" aria-pressed="true">不限备注${icon('check')}</button>

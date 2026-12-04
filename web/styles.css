@@ -389,14 +389,28 @@
   width:min(236px,calc(100% - 2 * var(--toolbar-edge)));min-width:0
 }
 .screenshot-filter-options #screenshot-range .icon {visibility:visible}
+.screenshot-filter-options {max-height:min(480px,72dvh);overflow:auto;overscroll-behavior:contain}
 .screenshot-tag-filter {
-  min-height:34px;min-width:0;width:100%;margin:4px 0;
-  background:var(--muted-bg);box-shadow:inset 0 0 0 1px var(--line)
+  min-width:0;width:100%;margin:4px 0;flex-wrap:wrap;
+  background:var(--input);box-shadow:inset 0 0 0 1px var(--line)
 }
-.screenshot-tag-filter:focus-within {box-shadow:inset 0 0 0 2px var(--blue)}
-.screenshot-filter-options #screenshot-tag-filter-clear {
+.screenshot-tag-filter:focus-within {box-shadow:inset 0 0 0 1px var(--blue)}
+.screenshot-tag-filter .search-field {min-height:34px}
+.screenshot-filter-options :is(#screenshot-tag-filter-clear,#screenshot-tag-filter-toggle) {
   min-width:30px;width:30px;min-height:30px;padding:0;display:grid;place-items:center;background:transparent;color:var(--blue)
 }
+.screenshot-filter-options #screenshot-tag-filter-toggle .icon {visibility:visible;rotate:90deg;transition:rotate .16s ease}
+.screenshot-filter-options #screenshot-tag-filter-toggle[aria-expanded=true] .icon {rotate:-90deg}
+.screenshot-tag-filter-options {
+  flex:0 0 100%;max-height:min(176px,25dvh);overflow:auto;overscroll-behavior:contain;
+  border-top:1px solid var(--line);padding:4px;font-size:12px
+}
+.screenshot-tag-filter-options > [role=option] {
+  padding:6px 8px;border-radius:6px;cursor:pointer;overflow-wrap:anywhere
+}
+.screenshot-tag-filter-options > [role=option]:is(:hover,.is-active,[aria-selected=true]) {background:var(--blue-soft);color:var(--blue)}
+.screenshot-tag-filter-options > [role=option][aria-selected=true] {font-weight:650}
+.screenshot-tag-filter-options > p {color:var(--muted);margin:4px 8px 6px}
 .screenshot-tag-search input {min-width:0;width:100%}
 .screenshot-tag-dialog[open] {display:flex;flex-direction:column;gap:12px}
 .screenshot-tag-form {display:flex;align-items:center;gap:8px}

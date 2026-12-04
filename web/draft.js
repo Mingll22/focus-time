@@ -260,6 +260,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const searchSlot = get('search-slot');
   const filterMenu = get('filter-menu');
   const tagFilterInput = get('tag-filter');
+  const tagOptions = get('tag-filter-options');
+  const tagToggle = get('tag-filter-toggle');
   const noteFilters = [...filterMenu.querySelectorAll('[data-has-note]')];
   const readFilters = [...filterMenu.querySelectorAll('[data-unread]')];
   const detail = get('detail');
@@ -279,6 +281,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let noteFilter = '';
   let unreadFilter = '';
   let tagFilter = '';
+  let tagId = '';
+  let tagChoices, tagLoad, tagError;
+  let activeTagOption = -1;
   let searchTimer, tagTimer;
   let sheetOpen = false;
   let nextBefore = null;
@@ -338,7 +343,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     // Match SQLite's literal substring search, which folds ASCII letters.
     if ((!dateRange || day >= dateRange.start && day <= dateRange.end) &&
         (!query || foldSearchText(item.note).includes(foldSearchText(query))) &&
-        (!tagFilter || item.tags?.some(tag => foldSearchText(tag.name).includes(foldSearchText(tagFilter)))) &&
+        (!tagFilter || item.tags?.some(tag => tagId ? tag.id === tagId : foldSearchText(tag.name).includes(foldSearchText(tagFilter)))) &&
         (!noteFilter || String(Boolean(item.note.trim())) === noteFilter) &&
         (!unreadFilter || String(item.unread) === unreadFilter)) {
       records.set(item.id, item);
@@ -757,15 +762,16 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
-  function applyCriteria(range, text, presence = noteFilter, unread = unreadFilter, tag = tagFilter) {
+  function applyCriteria(range, text, presence = noteFilter, unread = unreadFilter, tag = tagFilter, selectedTag = tagId) {
     if (dateRange?.start === range?.start && dateRange?.end === range?.end &&
-        query === text && noteFilter === presence && unreadFilter === unread && tagFilter === tag) return;
+        query === text && noteFilter === presence && unreadFilter === unread && tagFilter === tag && tagId === selectedTag) return;
     void saveNote(active);
     dateRange = range;
     query = text;
     noteFilter = presence;
     unreadFilter = unread;
     tagFilter = tag;
+    tagId = selectedTag;
     pageController?.abort();
     pageController = null;
     pendingPage = null;
@@ -799,7 +805,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (query) params.set('q', query);
     if (noteFilter) params.set('has_note', noteFilter);
     if (unreadFilter) params.set('unread', unreadFilter);
-    if (tagFilter) params.set('tag', tagFilter);
+    if (tagId) params.set('tag_id', tagId);
+    else if (tagFilter) params.set('tag', tagFilter);
     if (more) params.set('before', nextBefore);
     const url = '/api/draft/timeline' + (params.size ? '?' + params : '');
     const controller = new AbortController();
@@ -1130,7 +1137,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   });
   get('history').addEventListener('keydown', event => {
     const menu = event.target.closest('.screenshot-list-menu[open]');
-    if (event.key !== 'Escape' || !menu) return;
+    if (event.key !== 'Escape' || !menu || event.defaultPrevented) return;
     event.preventDefault();
     menu.open = false;
     menu.querySelector('summary').focus({preventScroll:true});
@@ -1152,36 +1159,153 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       applyCriteria(dateRange, query, option.dataset.hasNote, option.dataset.unread);
     });
   }
-  function applyTagSearch() {
+  function applyTagSearch(name = tagFilterInput.value.trim(), id = '') {
     clearTimeout(tagTimer);
-    applyCriteria(dateRange, query, noteFilter, unreadFilter, tagFilterInput.value.trim());
+    applyCriteria(dateRange, query, noteFilter, unreadFilter, name, id);
     paintFilters();
   }
 
+  function paintTagOptions() {
+    const typed = tagFilterInput.value.trim();
+    const search = tagId && typed === tagFilter ? '' : foldSearchText(typed);
+    const matches = (tagChoices ?? []).filter(tag => foldSearchText(tag.name).includes(search));
+    const choices = search ? matches : [{id:'', name:'全部标签'}, ...matches];
+    tagFilterInput.removeAttribute('aria-activedescendant');
+    activeTagOption = -1;
+    tagOptions.replaceChildren(...choices.map(({id, name}, index) => {
+      const option = document.createElement('div');
+      option.id = 'screenshot-tag-option-' + index;
+      option.dataset.tagId = id;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(id === tagId && (Boolean(id) || !tagFilter)));
+      option.textContent = name;
+      return option;
+    }));
+    const status = tagLoad ? '正在读取标签…' : tagError || (search && !matches.length ? '没有匹配的标签' : '');
+    if (status) {
+      const message = document.createElement('p');
+      message.setAttribute('role', 'status');
+      message.textContent = status;
+      tagOptions.append(message);
+    }
+  }
+
+  function showTagOptions(open) {
+    const changed = tagOptions.hidden === open;
+    tagOptions.hidden = !open;
+    tagFilterInput.setAttribute('aria-expanded', String(open));
+    tagToggle.setAttribute('aria-expanded', String(open));
+    tagToggle.setAttribute('aria-label', open ? '收起标签选项' : '展开标签选项');
+    if (!open) {
+      tagFilterInput.removeAttribute('aria-activedescendant');
+      return;
+    }
+    if (changed && !tagLoad) {
+      tagError = '';
+      const load = request('/api/draft/tags');
+      tagLoad = load;
+      load.then(({items}) => {
+        if (tagLoad === load) tagChoices = items;
+      }).catch(error => {
+        if (tagLoad === load) tagError = error.message;
+      }).finally(() => {
+        if (tagLoad !== load) return;
+        tagLoad = undefined;
+        if (!tagOptions.hidden) paintTagOptions();
+      });
+    }
+    paintTagOptions();
+  }
+
+  function chooseTag(option) {
+    const id = option.dataset.tagId;
+    const name = id ? option.textContent : '';
+    tagFilterInput.value = name;
+    applyTagSearch(name, id);
+    tagFilterInput.focus({preventScroll:true});
+    showTagOptions(false);
+  }
+
+  tagFilterInput.addEventListener('focus', () => showTagOptions(true));
+  tagFilterInput.addEventListener('click', () => {
+    if (tagOptions.hidden) showTagOptions(true);
+  });
   tagFilterInput.addEventListener('input', event => {
     clearTimeout(tagTimer);
+    showTagOptions(true);
     paintFilters();
-    if (!event.isComposing) tagTimer = setTimeout(applyTagSearch, 200);
+    if (!event.isComposing) tagTimer = setTimeout(() => applyTagSearch(), 200);
   });
-  tagFilterInput.addEventListener('compositionend', applyTagSearch);
-  tagFilterInput.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
-    event.preventDefault();
+  tagFilterInput.addEventListener('compositionend', () => {
     applyTagSearch();
-    filterMenu.open = false;
-    get('filter-toggle').focus({preventScroll:true});
+    paintTagOptions();
+  });
+  tagFilterInput.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape' && !tagOptions.hidden) {
+      event.preventDefault();
+      showTagOptions(false);
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (tagOptions.hidden) showTagOptions(true);
+      const options = [...tagOptions.querySelectorAll('[role=option]')];
+      if (!options.length) return;
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      activeTagOption = activeTagOption < 0 && step < 0 ? options.length - 1 :
+        (activeTagOption + step + options.length) % options.length;
+      const option = options[activeTagOption];
+      tagOptions.querySelector('.is-active')?.classList.remove('is-active');
+      option.classList.add('is-active');
+      tagFilterInput.setAttribute('aria-activedescendant', option.id);
+      option.scrollIntoView({block:'nearest'});
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const option = !tagOptions.hidden && tagOptions.querySelector('.is-active');
+      if (option) chooseTag(option);
+      else {
+        if (tagFilterInput.value.trim() !== tagFilter) applyTagSearch();
+        showTagOptions(false);
+      }
+    }
+  });
+  tagToggle.addEventListener('click', () => {
+    const open = tagOptions.hidden;
+    if (open) tagFilterInput.focus({preventScroll:true});
+    showTagOptions(open);
+  });
+  tagOptions.addEventListener('mousedown', event => event.preventDefault());
+  tagOptions.addEventListener('click', event => {
+    const option = event.target.closest('[role=option]');
+    if (option) chooseTag(option);
+  });
+  get('tag-filter-area').addEventListener('focusout', event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) showTagOptions(false);
+  });
+  filterMenu.addEventListener('toggle', () => {
+    if (!filterMenu.open) showTagOptions(false);
   });
   get('tag-filter-clear').addEventListener('click', () => {
     tagFilterInput.value = '';
     applyTagSearch();
     tagFilterInput.focus();
+    showTagOptions(true);
   });
   mountTimelineTags(get, {request, escapeHTML, icon, confirmAction,
     record: () => recordFor(active),
     refresh: tags => {
       mutation++;
       if (tags) {
+        tagLoad = tagError = undefined;
+        tagChoices = tags;
         const names = new Map(tags.map(tag => [tag.id, tag]));
+        if (tagId && !names.has(tagId)) {
+          tagFilterInput.value = '';
+          applyTagSearch('', '');
+        } else if (tagId && tagFilterInput.value === tagFilter) {
+          tagFilterInput.value = tagFilter = names.get(tagId);
+        }
         for (const item of [...records.values(), ...(excludedActive ? [excludedActive] : [])]) {
           if (item.tags?.length) storeSavedRecord({...item, tags:item.tags.map(tag => names.get(tag.id)).filter(Boolean)});
         }
