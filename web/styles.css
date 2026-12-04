@@ -423,20 +423,18 @@
 .screenshot-tag-option + .screenshot-tag-option {margin-top:2px}
 .screenshot-tag-option:hover {background:var(--muted-bg)}
 .screenshot-tag-option:has(:checked) {background:var(--blue-soft);border-color:color-mix(in srgb,var(--blue) 28%,transparent)}
-.screenshot-tag-option:has(:focus-visible) {outline:2px solid var(--blue);outline-offset:-2px}
+.screenshot-tag-option:not(.screenshot-tag-new-row):has(:focus-visible) {outline:2px solid var(--blue);outline-offset:-2px}
 .screenshot-tag-mark {
   display:grid;place-items:center;flex:none;width:17px;height:17px;
   border:1px solid var(--line);border-radius:5px;background:var(--input)
 }
-.screenshot-tag-new-row {
-  background:var(--blue-soft);border-color:color-mix(in srgb,var(--blue) 28%,transparent);margin-bottom:4px
+.screenshot-tag-new-row {background:var(--input);border-color:var(--line);margin-bottom:4px;cursor:text}
+.screenshot-tag-new-row:focus-within {box-shadow:inset 0 0 0 1px var(--blue),0 0 0 2px var(--blue-soft)}
+.screenshot-tag-new-row .screenshot-tag-mark {cursor:pointer}
+#screenshot-tag-new-name {
+  flex:1;min-width:0;padding:3px 0;border:0;outline:none;background:transparent
 }
-.screenshot-tag-new-row .screenshot-tag-mark {background:var(--blue);color:var(--on-accent,#fff);border-color:var(--blue)}
-.screenshot-tag-new-row .screenshot-tag-mark .icon {visibility:visible}
-.screenshot-tag-new-row > input {
-  flex:1;min-width:0;margin:0;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--input)
-}
-.screenshot-tag-new-row > .icon-button {width:28px;height:28px}
+#screenshot-tag-new-name:focus-visible {outline:none}
 .screenshot-tag-mark .icon {width:12px;height:12px;visibility:hidden}
 .screenshot-tag-option:has(:checked) .screenshot-tag-mark {background:var(--blue);color:var(--on-accent,#fff);border-color:var(--blue)}
 .screenshot-tag-option:has(:checked) .screenshot-tag-mark .icon {visibility:visible}
