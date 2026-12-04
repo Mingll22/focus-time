@@ -481,6 +481,7 @@ function screenshotLayout(){return `
         <input id="screenshot-tag-search" type="search" aria-label="搜索标签" placeholder="搜索标签" maxlength="64">
       </label>
       <div class="screenshot-actions screenshot-tag-head-actions">
+        ${screenshotButton('tag-create','新建标签','plus','aria-controls="screenshot-tag-form" aria-expanded="false" hidden')}
         ${screenshotButton('tag-close','关闭标签窗口','close')}
         ${screenshotButton('tag-save','保存标签','save','hidden')}
       </div>
