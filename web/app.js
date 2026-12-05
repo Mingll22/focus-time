@@ -54,6 +54,12 @@ function applyPrefs(){
   const root=document.documentElement;
   root.dataset.theme=prefs.theme==='system'?(media.matches?'dark':'light'):prefs.theme;
   root.dataset.palette=prefs.palette;
+  if(typeof focusDesktop!=='undefined' && focusDesktop){
+    void window.__TAURI__.core.invoke('desktop_request',{request:{
+      method:'POST',url:'/api/desktop/frame',mime:'application/json',
+      body:JSON.stringify({dark:root.dataset.theme==='dark'}),binary:false,
+    }}).catch(error=>console.error('窗口样式更新失败',error));
+  }
 }
 function storePrefs(){try{localStorage.setItem('focus-appearance',JSON.stringify(prefs));}catch{notify('显示偏好无法持久保存，当前页面仍已应用。',true);}applyPrefs();}
 media.addEventListener('change',applyPrefs);applyPrefs();
@@ -65,7 +71,9 @@ const arrow = (action,label,symbol='chevron',extra='') => `<button type="button"
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
 const settingsSections = [
   ['focus','专注','target'], ['keyboard','键盘','keyboard'], ['mcp','MCP','link'],
-  ['export','导出','download'], ['display','显示','computer'], ['about','关于','info'],
+  ['export','导出','download'], ['display','显示','computer'],
+  ...(typeof focusDesktop !== 'undefined' && focusDesktop ? [['desktop','桌面','computer']] : []),
+  ['about','关于','info'],
 ];
 
 const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['draft','camera','截图'],['settings','settings','设置']];
@@ -76,7 +84,7 @@ let loadGeneration=0,statusGeneration=0,notifyTimer,statusTimer,reportTimer,acti
 const renderedMarkup = new WeakMap();
 function markup(selector,html){const el=$(selector);if(!el||renderedMarkup.get(el)===html)return;renderedMarkup.set(el,html);const active=document.activeElement;const key=el.contains(active)?active.dataset.focus:null;el.innerHTML=html;if(key){const target=$$('[data-focus]',el).find(n=>n.dataset.focus===key);target?.focus({preventScroll:true});}}
 function notify(message,error=false){clearTimeout(notifyTimer);const el=$('#notification');el.textContent=message;el.className=`notification${error?' error':''}`;el.hidden=false;notifyTimer=setTimeout(()=>el.hidden=true,error?8000:3500);}
-async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await fetch(path,{...options,signal:controller.signal,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.error||`请求失败 (${res.status})`);}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
+async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await (typeof focusFetch === 'function' ? focusFetch : fetch)(path,{...options,signal:controller.signal,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.error||`请求失败 (${res.status})`);}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
 const reportURL=(a,b)=>`/api/report?start=${a}&end=${b}`;
 function comparison(field){if(!model.summary||!model.prior)return '';const before=model.prior[field],now=model.summary[field];if(!model.prior.days.some(d=>d.observed_seconds>0))return '<span>上期无记录</span>';if(field==='active_days'){const change=now-before;return `<span class="comparison ${change<0?'negative':''}">${change>0?'+':''}${change} 天</span><span>较上期</span>`;}if(!before)return '<span>上期无专注</span>';const pct=Math.round((now-before)/before*100);return `<span class="comparison ${pct<0?'negative':''}">${pct>0?'↑ +':pct<0?'↓ ':''}${pct}%</span><span>较上期</span>`;}
 function pageHeading(title,controls=''){
@@ -284,6 +292,25 @@ function settingsLayout(){
           ${settingsRow('时间格式',appearanceOptions('hour12',[[false,'24 小时制'],[true,'12 小时制']]))}
         `)}
       </section>
+      <section data-settings-panel="desktop" hidden>
+        ${settingsGroup('desktop-runtime','Windows 桌面','关闭统计窗口后，Focus Time 会继续在托盘记录。',`
+          ${settingsRow('登录后自动启动', `
+            <button type="button" class="switch" id="desktop-startup" role="switch" aria-checked="false"
+              aria-labelledby="desktop-startup-label" disabled></button>
+          `,{labelId:'desktop-startup-label'})}
+          ${settingsRow('浏览器访问', `
+            <button type="button" class="switch" id="desktop-browser" role="switch" aria-checked="false"
+              aria-labelledby="desktop-browser-label" disabled></button>
+          `,{labelId:'desktop-browser-label'})}
+          <p class="save-feedback" id="desktop-feedback" role="status"></p>
+        `)}
+        ${settingsGroup('desktop-storage','数据与备份','备份包含专注记录、时间轴和受管图片。',`
+          ${settingsRow('数据目录',`<button type="button" id="desktop-open-data" class="button outline">打开目录</button>`)}
+          <p class="subtle desktop-data-path" id="desktop-data-path"></p>
+          ${settingsRow('完整备份',`<button type="button" id="desktop-backup" class="button outline">创建备份</button>`)}
+          <p class="save-feedback" id="desktop-backup-feedback" role="status"></p>
+        `)}
+      </section>
       <section data-settings-panel="about" hidden>
         ${settingsGroup('about-app','应用信息','查看当前版本，打开使用帮助和隐私说明。',`
         <div class="about-content">
@@ -316,6 +343,51 @@ function paintSettingsSection(main){
     mountKeyIndicatorSettings(panel);
   }else if(section==='mcp'){
     mountMcpSettings(panel);
+  }else if(section==='desktop'){
+    mountDesktopSettings(panel);
+  }
+}
+
+function mountDesktopSettings(panel){
+  const feedback=$('#desktop-feedback',panel);
+  const dataPath=$('#desktop-data-path',panel);
+  const backupFeedback=$('#desktop-backup-feedback',panel);
+  void request('/api/desktop/data').then(data=>{dataPath.textContent=data.path;})
+    .catch(error=>{dataPath.textContent=error.message;});
+  $('#desktop-open-data',panel).addEventListener('click',()=>void request('/api/desktop/data/open',{
+    method:'POST',body:'{}',
+  }).catch(error=>notify(error.message,true)));
+  const backup=$('#desktop-backup',panel);
+  backup.addEventListener('click',async ()=>{
+    backup.disabled=true;
+    backupFeedback.textContent='';
+    try{
+      const response=await focusFetch('/api/desktop/data/backup',{method:'POST',body:'{}'});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'备份失败');
+      if(!data.cancelled)backupFeedback.textContent='已备份到 '+data.path;
+    }catch(error){backupFeedback.textContent=error.message;}
+    finally{backup.disabled=false;}
+  });
+  for(const key of ['startup','browser']){
+    const control=$('#desktop-'+key,panel);
+    const endpoint='/api/desktop/'+key;
+    async function update(enabled){
+      control.disabled=true;
+      try{
+        const options=enabled===undefined?{}:{method:'POST',body:JSON.stringify({enabled})};
+        const data=await request(endpoint,options);
+        control.setAttribute('aria-checked',String(data.enabled));
+        control.disabled=data.available===false;
+        if(key==='browser' && data.enabled) feedback.textContent='浏览器地址 '+data.url;
+        else if(key==='browser') feedback.textContent='';
+      }catch(error){
+        feedback.textContent=error.message;
+        if(enabled!==undefined)control.disabled=false;
+      }
+    }
+    control.addEventListener('click',()=>void update(control.getAttribute('aria-checked')!=='true'));
+    void update();
   }
 }
 
@@ -1427,7 +1499,7 @@ async function toggle(){
   }catch(exc){notify('操作失败：'+exc.message,true);await refreshStatus();}
   finally{actionBusy=false;paintStatus();}
 }
-async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify('导出范围须为 1–366 天，结束日期不能晚于今天。',true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await fetch(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('服务未能生成导出文件');const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('CSV 已生成并开始下载');}catch(exc){notify('导出失败：'+exc.message,true);}finally{control.disabled=false;}}
+async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify('导出范围须为 1–366 天，结束日期不能晚于今天。',true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await (typeof focusFetch === 'function' ? focusFetch : fetch)(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('服务未能生成导出文件');const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('CSV 已生成并开始下载');}catch(exc){notify('导出失败：'+exc.message,true);}finally{control.disabled=false;}}
 document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind,changed=model[kind+'Filter']!==el.dataset.value;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else if(changed)void loadEvents(true);}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='chart-style'){prefs[el.dataset.key]=el.dataset.value;storePrefs();$$('button',el.parentElement).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintAnalysisCharts();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='reload-events'){void loadEvents();}});
 document.addEventListener('input',event=>{
   const input=event.target;

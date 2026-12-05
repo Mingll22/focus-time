@@ -946,7 +946,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       const sequence = escapeHTML(item.sequence);
       const summary = item.note.split(/\r?\n/).find(line => line.trim())?.trim() || '';
       const thumb = item.url
-        ? `<img src="${escapeHTML(item.url)}" alt="" loading="lazy">`
+        ? `<img src="${escapeHTML(focusImageUrl(item.url))}" alt="" loading="lazy">`
         : `<span class="screenshot-text-thumb" aria-hidden="true">${icon('file')}</span>`;
       const selected = selecting && picked.has(item.id);
       const current = item.id === currentId;
@@ -1002,7 +1002,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
 
     const edit = edits.get(active);
     const attachment = edit?.attachment;
-    paintImage(get('preview'), item?.url);
+    paintImage(get('preview'), focusImageUrl(item?.url));
     const pending = get('pending-preview');
     paintImage(pending, attachment?.preview);
     pending.hidden = !attachment?.preview;
@@ -1230,7 +1230,23 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       for (const id of picked) if (!records.has(id)) picked.delete(id);
       const archive = get('legacy');
       archive.hidden = !data.legacy_text_url;
-      if (data.legacy_text_url) archive.href = data.legacy_text_url;
+      if (data.legacy_text_url) {
+        archive.href = data.legacy_text_url;
+        if (typeof focusDesktop !== 'undefined' && focusDesktop) archive.onclick = async event => {
+          event.preventDefault();
+          try {
+            const response = await focusFetch(data.legacy_text_url);
+            if (!response.ok) throw new Error('无法读取旧草稿文字');
+            const link = document.createElement('a');
+            link.download = 'focus-time-legacy-draft.txt';
+            link.href = URL.createObjectURL(await response.blob());
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+          } catch (error) {
+            notify(error.message, true);
+          }
+        };
+      }
       showNative(data.native);
       if (!more) {
         listReadFailed = false;
@@ -1278,7 +1294,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         paint();
         notify(ids.length===1?'已复制记录':'已按勾选顺序复制 ' + ids.length + ' 条记录');
       } else {
-        const response = await fetch('/api/draft/timeline/export', {
+        const response = await (typeof focusFetch === 'function' ? focusFetch : fetch)('/api/draft/timeline/export', {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ids}),
           signal:AbortSignal.timeout(30000),
         });

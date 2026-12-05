@@ -1,29 +1,23 @@
 # Focus Time
 
-Windows 本机专注时间记录工具。后台采集当前登录会话的键盘、鼠标按钮、滚轮和锁屏状态，网页提供今日进度、历史统计、输入活动与截图时间轴。数据保存在本机，服务仅监听回环地址。
+Focus Time 是 Windows 本机的专注时间记录工具。托盘进程记录专注时段和键鼠活动，也支持截图、标注与时间轴。统计窗口随用随开，关闭窗口后继续采集。
 
-## 快速上手
+## 安装 Windows 桌面版
 
-已设置 Windows 登录自启时，直接打开 [Focus Time](http://127.0.0.1:8765/)。
+1. 使用有仓库访问权限的 GitHub 账号打开 [Releases](https://github.com/Mingll22/focus-time/releases)。下载 Windows x64 的 `Focus.Time_*_x64-setup.exe`。
+2. 运行安装程序。每用户安装通常无需管理员权限。若电脑缺少 WebView2，安装程序会联网下载 Microsoft Evergreen WebView2。
+3. 在开始菜单打开 **Focus Time**。在托盘打开统计窗口、截图或退出。在设置中可分别开启登录自启、浏览器访问和 MCP。浏览器访问与 MCP 默认关闭。
+4. 已使用 Python 版的用户先准备完整备份，再按[迁移旧数据](docs/USAGE.md#迁移旧数据)导入。新版数据保存在 `%LOCALAPPDATA%\com.mingll.focus-time`。
 
-单独克隆使用时，安装 Python 3.10+，在 Windows PowerShell 中进入检出根目录：
+Windows 首版的安装程序和应用 EXE 使用未签名的 Authenticode 状态。下载后可在 PowerShell 用 `Get-AuthenticodeSignature` 查看签名。安装、备份、卸载和回退见[正式运行与维护](docs/OPERATIONS.md)。
 
-```powershell
-.\Start.ps1
-```
+## 项目文档
 
-打开 [http://127.0.0.1:8765/](http://127.0.0.1:8765/)。脚本默认使用检出内的 `data/focus.sqlite3`。关闭网页或终端后，后台仍会采集。在同一检出运行 `.\Stop.ps1` 可停止默认端口服务。网页无需构建或安装 npm 依赖。
+- [使用指南](docs/USAGE.md)
+- [计时与数据](docs/DATA.md)
+- [HTTP 与 MCP 接口](docs/API.md)
+- [开发与验收](docs/DEVELOPMENT.md)
+- [产品范围](PRODUCT.md)
+- [当前设计](DESIGN.md)
 
-本机 `dev/`、`main/` 和正式 `data/` 并列的环境，请使用[正式运行与维护](docs/OPERATIONS.md#手动启动与停止)中的启动命令。开发或评审请使用[隔离预览](docs/DEVELOPMENT.md#隔离预览)。
-
-## 文档
-
-| 入口 | 内容 |
-| --- | --- |
-| [使用指南](docs/USAGE.md) | 专注报表、Windows 快捷键、截图编辑、时间轴与标签 |
-| [计时与数据](docs/DATA.md) | 专注时长、平均值、采集规则、数据位置与隐私 |
-| [HTTP 与 MCP](docs/API.md) | 本机接口、分页筛选、MCP 工具与授权 |
-| [开发与验收](docs/DEVELOPMENT.md) | 工作区、模块职责、依赖、测试及隔离预览 |
-| [正式运行与维护](docs/OPERATIONS.md) | Windows 启停与登录自启、发布、备份和重算 |
-| [AGENTS.md](AGENTS.md) | 开发约定及专题文档入口 |
-| [产品范围](PRODUCT.md) · [当前设计](DESIGN.md) · [原始设计需求](DESIGN_BRIEF.md) | 产品与界面的维护依据 |
+项目自有源码采用 [MIT](LICENSE)。随包依赖的许可见安装目录中的第三方许可文件，WebView2 由 Microsoft 分发。

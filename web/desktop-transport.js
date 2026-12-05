@@ -1,0 +1,41 @@
+'use strict';
+
+const focusDesktop = typeof window !== 'undefined' && Boolean(window.__TAURI__?.core);
+function focusImageUrl(path) {
+  return focusDesktop && path?.startsWith('/api/draft/images/')
+    ? 'http://focus-image.localhost' + path
+    : path;
+}
+async function focusFetch(path, options = {}) {
+  if (!focusDesktop) return fetch(path, options);
+  options.signal?.throwIfAborted();
+  const headers = new Headers(options.headers);
+  const binary = options.body instanceof Blob;
+  let body = options.body ?? null;
+  if (binary) {
+    body = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => resolve(reader.result.split(',', 2)[1]);
+      reader.readAsDataURL(options.body);
+    });
+  }
+  options.signal?.throwIfAborted();
+  const request = window.__TAURI__.core.invoke('desktop_request', {request:{
+    url:path, method:options.method || 'GET', mime:headers.get('Content-Type'),
+    note:headers.get('X-Focus-Note'), body, binary,
+  }});
+  let abort;
+  try {
+    const operation = options.signal ? Promise.race([request, new Promise((resolve, reject) => {
+      abort = () => reject(options.signal.reason);
+      options.signal.addEventListener('abort', abort, {once:true});
+    })]) : request;
+    const reply = await operation;
+    return new Response(reply.binary ? Uint8Array.from(atob(reply.body), character => character.charCodeAt(0)) : reply.body, {
+      status:reply.status, headers:{'Content-Type':reply.mime},
+    });
+  } finally {
+    if (abort) options.signal.removeEventListener('abort', abort);
+  }
+}

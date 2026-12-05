@@ -998,3 +998,15 @@
   .mcp-tool>.switch {grid-area:auto}
 }
 .save-feedback.error{color:var(--red)}
+
+
+.capture-window {padding:12px}
+.capture-window .screenshot-viewer {width:calc(100% - 20px);height:calc(100dvh - 20px);grid-template-rows:auto minmax(0,1fr) auto auto auto}
+.capture-fields {display:flex;align-items:flex-end;gap:12px;padding-inline:6px;flex-wrap:wrap}
+.capture-fields label {display:grid;gap:4px;font-size:12px;color:var(--muted)}
+.capture-fields label:first-child {flex:1;min-width:150px}
+.capture-fields textarea,.capture-fields select,.capture-fields input {border:1px solid var(--line);border-radius:8px;padding:7px;background:var(--input);color:var(--ink);font:inherit}
+.capture-fields textarea {resize:vertical;max-height:90px}
+.capture-fields [hidden] {display:none}
+
+.desktop-data-path {overflow-wrap:anywhere;margin:4px 0 12px}
