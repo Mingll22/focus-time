@@ -12,8 +12,8 @@ use windows_sys::Win32::{
     Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, CreateCompatibleDC,
         CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint,
-        FillRect, FrameRect, GetDC, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject,
-        SetBkMode, SetTextColor, StretchDIBits, TRANSPARENT, TextOutW,
+        FillRect, GetDC, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject, SetBkMode,
+        SetTextColor, StretchDIBits, TRANSPARENT, TextOutW,
     },
     System::LibraryLoader::GetModuleHandleW,
     UI::{
@@ -27,9 +27,9 @@ use windows_sys::Win32::{
             GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, IDC_CROSS,
             LoadCursorW, RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
             SM_YVIRTUALSCREEN, SW_SHOW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
-            WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE,
-            WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-            WS_OVERLAPPEDWINDOW, WS_POPUP,
+            WM_CAPTURECHANGED, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+            WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WNDCLASSW, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP,
         },
     },
 };
@@ -40,6 +40,9 @@ use windows_sys::Win32::{
 };
 
 use super::{indicator::Indicator, wide};
+
+mod selection;
+use selection::Selection;
 
 struct Frame {
     width: i32,
@@ -167,9 +170,7 @@ type Finished = Box<dyn FnOnce(Result<RgbImage>)>;
 
 enum Content {
     Selection {
-        origin: POINT,
-        rect: Option<RECT>,
-        drag: Option<(POINT, RECT, (i32, i32))>,
+        selection: Selection,
         finished: Option<Finished>,
     },
     Pin,
@@ -216,9 +217,7 @@ pub fn select(finished: impl FnOnce(Result<RgbImage>) + 'static) -> Result<()> {
     let data = Window {
         frame: Some(Frame::grab(width, height, x, y)?),
         content: Content::Selection {
-            origin: POINT { x, y },
-            rect: None,
-            drag: None,
+            selection: Selection::new(POINT { x, y }, width, height),
             finished: Some(Box::new(finished)),
         },
     };
@@ -347,24 +346,6 @@ fn create(title: &str, window: Window, style: u32, x: i32, y: i32, w: i32, h: i3
     Ok(handle)
 }
 
-fn selection_bounds(rect: RECT, frame: &Frame) -> RECT {
-    RECT {
-        left: rect.left.min(rect.right).clamp(0, frame.width),
-        right: rect.left.max(rect.right).clamp(0, frame.width),
-        top: rect.top.min(rect.bottom).clamp(0, frame.height),
-        bottom: rect.top.max(rect.bottom).clamp(0, frame.height),
-    }
-}
-
-fn pointer(origin: POINT) -> POINT {
-    let mut point = POINT::default();
-    unsafe { GetCursorPos(&mut point) };
-    POINT {
-        x: point.x - origin.x,
-        y: point.y - origin.y,
-    }
-}
-
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if message == WM_NCCREATE {
         let create = unsafe { &*(l as *const CREATESTRUCTW) };
@@ -410,15 +391,13 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
     }
     if !matches!(
         message,
-        WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_KEYDOWN
+        WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_KEYDOWN | WM_CAPTURECHANGED
     ) {
         return unsafe { DefWindowProcW(window, message, w, l) };
     }
     let state = unsafe { &mut *state };
     let Content::Selection {
-        origin,
-        rect,
-        drag,
+        selection,
         finished,
     } = &mut state.content
     else {
@@ -427,80 +406,25 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
     let frame = state.frame.as_ref().unwrap();
     match message {
         WM_LBUTTONDOWN => {
-            let start = pointer(*origin);
-            let existing = *rect;
-            *drag = Some(match existing {
-                Some(old)
-                    if start.x >= old.left - 8
-                        && start.x <= old.right + 8
-                        && start.y >= old.top - 8
-                        && start.y <= old.bottom + 8 =>
-                {
-                    let edge = |point: i32, low: i32, high: i32| {
-                        if (point - low).abs() <= 8 {
-                            -1
-                        } else if (point - high).abs() <= 8 {
-                            1
-                        } else {
-                            0
-                        }
-                    };
-                    (
-                        start,
-                        old,
-                        (
-                            edge(start.x, old.left, old.right),
-                            edge(start.y, old.top, old.bottom),
-                        ),
-                    )
-                }
-                _ => (
-                    start,
-                    RECT {
-                        left: start.x,
-                        top: start.y,
-                        right: start.x,
-                        bottom: start.y,
-                    },
-                    (1, 1),
-                ),
-            });
+            selection.press();
             unsafe { SetCapture(window) };
         }
         WM_MOUSEMOVE | WM_LBUTTONUP => {
-            if let Some((start, previous, (horizontal, vertical))) = *drag {
-                let current = pointer(*origin);
-                let (dx, dy) = (current.x - start.x, current.y - start.y);
-                let next = if horizontal == 0 && vertical == 0 {
-                    let dx = dx.clamp(-previous.left, frame.width - previous.right);
-                    let dy = dy.clamp(-previous.top, frame.height - previous.bottom);
-                    RECT {
-                        left: previous.left + dx,
-                        right: previous.right + dx,
-                        top: previous.top + dy,
-                        bottom: previous.bottom + dy,
-                    }
-                } else {
-                    RECT {
-                        left: previous.left + if horizontal < 0 { dx } else { 0 },
-                        right: previous.right + if horizontal > 0 { dx } else { 0 },
-                        top: previous.top + if vertical < 0 { dy } else { 0 },
-                        bottom: previous.bottom + if vertical > 0 { dy } else { 0 },
-                    }
-                };
-                *rect = Some(selection_bounds(next, frame));
-                if message == WM_LBUTTONUP {
-                    *drag = None;
-                    unsafe { ReleaseCapture() };
-                }
+            if selection.motion(message == WM_LBUTTONUP) {
+                unsafe { InvalidateRect(window, null(), 0) };
+            }
+            if message == WM_LBUTTONUP {
+                unsafe { ReleaseCapture() };
+            }
+        }
+        WM_CAPTURECHANGED => {
+            if selection.release_capture() {
                 unsafe { InvalidateRect(window, null(), 0) };
             }
         }
         WM_KEYDOWN => {
             if w == usize::from(VK_RETURN) {
-                if let Some(rect) =
-                    rect.filter(|rect| rect.right > rect.left && rect.bottom > rect.top)
-                {
+                if let Some(rect) = selection.accepted() {
                     let image = frame.crop(rect);
                     let completion = finished.take();
                     unsafe { DestroyWindow(window) };
@@ -508,10 +432,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                         completion(image);
                     }
                 }
-            } else if let Some(rect) = rect
-                .as_mut()
-                .filter(|rect| rect.right > rect.left && rect.bottom > rect.top)
-            {
+            } else {
                 let (dx, dy) = match w as u16 {
                     VK_LEFT => (-1, 0),
                     VK_RIGHT => (1, 0),
@@ -519,18 +440,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                     VK_DOWN => (0, 1),
                     _ => return 0,
                 };
-                if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 {
-                    rect.right = (rect.right + dx).clamp(rect.left + 1, frame.width);
-                    rect.bottom = (rect.bottom + dy).clamp(rect.top + 1, frame.height);
-                } else {
-                    let dx = dx.clamp(-rect.left, frame.width - rect.right);
-                    let dy = dy.clamp(-rect.top, frame.height - rect.bottom);
-                    rect.left += dx;
-                    rect.right += dx;
-                    rect.top += dy;
-                    rect.bottom += dy;
+                let resize = unsafe { GetKeyState(VK_SHIFT as i32) } < 0;
+                if selection.nudge(dx, dy, resize) {
+                    unsafe { InvalidateRect(window, null(), 0) };
                 }
-                unsafe { InvalidateRect(window, null(), 0) };
             }
         }
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
@@ -561,30 +474,8 @@ fn paint(window: HWND, state: &Window) {
                 SRCCOPY,
             );
         }
-        if let Content::Selection { rect, .. } = &state.content {
-            let green = CreateSolidBrush(0x00577126);
-            if let Some(rect) = rect {
-                FrameRect(dc, rect, green);
-                let inner = RECT {
-                    left: rect.left + 1,
-                    top: rect.top + 1,
-                    right: rect.right - 1,
-                    bottom: rect.bottom - 1,
-                };
-                FrameRect(dc, &inner, green);
-            }
-            let label = RECT {
-                left: 20,
-                top: 20,
-                right: 390,
-                bottom: 51,
-            };
-            FillRect(dc, &label, green);
-            SetBkMode(dc, TRANSPARENT as i32);
-            SetTextColor(dc, 0x00ffffff);
-            let text = wide("拖动选择区域 · Enter 确认 · Esc 取消");
-            TextOutW(dc, 27, 25, text.as_ptr(), (text.len() - 1) as i32);
-            DeleteObject(green);
+        if let Content::Selection { selection, .. } = &state.content {
+            selection.paint(dc);
         }
         if let Content::Indicator(text, settings) = &state.content {
             let (background, ink) = settings.colors();
