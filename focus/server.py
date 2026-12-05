@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .drafts import (
-    MAX_EDITOR_BYTES, MAX_IMAGE_BYTES, UPLOAD_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing, Drafts,
+    MAX_EDITOR_BYTES, MAX_IMAGE_BYTES, TAG_COLORS, UPLOAD_TYPES, DraftDeleteError, DraftImageConflict, DraftImageMissing, Drafts,
 )
 from .events import InputEvents
 from . import mcp
@@ -258,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
                                          tag_id=params.get("tag_id", [None])[0], **filters),
                        "native": self.native_status()})
         elif path == "/api/draft/tags":
-            self.json({"items": drafts.list_tags()})
+            self.json({"items": drafts.list_tags(), "palette": TAG_COLORS})
         elif path == "/api/draft/timeline/legacy-text":
             self.send_bytes(drafts.legacy_text().encode(), "text/plain; charset=utf-8",
                             filename="focus-time-legacy-draft.txt", same_origin=True)
@@ -560,6 +560,7 @@ def main():
         if os.name == "nt" and server.drafts:
             server.native_drafts = WindowsDrafts(
                 server.drafts.add_screenshot, list_tags=server.drafts.list_tags,
+                create_tag=server.drafts.create_capture_tag,
                 hotkey_path=server.drafts.database.with_name("screenshot-hotkey.txt"),
                 register_hotkey=not args.no_screenshot_hotkey,
             )

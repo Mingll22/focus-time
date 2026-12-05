@@ -12,6 +12,7 @@ import struct
 import subprocess
 import threading
 import time
+import unicodedata
 import uuid
 import zlib
 from contextlib import closing, contextmanager
@@ -30,7 +31,7 @@ MAX_EXPORT_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_NOTE_CHARS = 2000
 MAX_TAG_CHARS = 64
 TAG_COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"
-_TAG_COLORS = (
+TAG_COLORS = (
     "#db707d", "#d88053", "#d0a34a", "#a7ad52",
     "#78aa62", "#58a77f", "#4ca4a0", "#4f9abd",
     "#6d94d6", "#8587d3", "#a57cc9", "#c37ab5",
@@ -303,6 +304,10 @@ def _tag_text(value, *, allow_empty=False):
     return text
 
 
+def _capture_tag_key(value):
+    return "".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
 def _tag_color(value):
     if not isinstance(value, str) or not re.fullmatch(TAG_COLOR_PATTERN, value):
         raise ValueError("标签颜色须为 #RRGGBB 格式")
@@ -310,7 +315,7 @@ def _tag_color(value):
 
 
 def _unused_tag_color(used):
-    available = [color for color in _TAG_COLORS if color not in used]
+    available = [color for color in TAG_COLORS if color not in used]
     if available:
         return secrets.choice(available)
     start = secrets.randbelow(1 << 24)
@@ -603,6 +608,17 @@ class Drafts:
                 return dict(db.execute("SELECT id, name, color FROM tags WHERE id = ?", (tag_id,)).fetchone())
         except sqlite3.IntegrityError as exc:
             raise ValueError("已有同名标签") from exc
+
+    def create_capture_tag(self, name):
+        name = _tag_text(name)
+        key = _capture_tag_key(name)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("SELECT id, name, color FROM tags ORDER BY created_at DESC, rowid DESC")
+            for tag in rows:
+                if _capture_tag_key(tag["name"]) == key:
+                    return dict(tag)
+            return self._insert_tag(db, name)
 
     def delete_tag(self, tag_id):
         with closing(self._connect()) as db, db:

@@ -270,6 +270,128 @@ function screenshotRecordTagLine(tags, escapeHTML) {
   return `<span class="screenshot-record-tag-line">${group(2, 'screenshot-record-tags-wide')}${group(1, 'screenshot-record-tags-narrow')}</span>`;
 }
 
+function screenshotHslFromColor(color) {
+  const [red, green, blue] = [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16) / 255);
+  const high = Math.max(red, green, blue), low = Math.min(red, green, blue);
+  const lightness = (high + low) / 2;
+  const difference = high - low;
+  if (!difference) return [0, 0, Math.round(lightness * 100)];
+  let hue;
+  if (high === red) hue = ((green - blue) / difference + 6) % 6;
+  else if (high === green) hue = (blue - red) / difference + 2;
+  else hue = (red - green) / difference + 4;
+  const saturation = difference / (1 - Math.abs(2 * lightness - 1));
+  return [Math.round(hue * 60) % 360, Math.round(saturation * 100), Math.round(lightness * 100)];
+}
+
+function screenshotColorFromHsl(hue, saturation, lightness) {
+  const light = lightness / 100;
+  const chroma = (1 - Math.abs(2 * light - 1)) * saturation / 100;
+  const sector = hue / 60;
+  const side = chroma * (1 - Math.abs(sector % 2 - 1));
+  const offset = light - chroma / 2;
+  const channels = [[chroma, side, 0], [side, chroma, 0], [0, chroma, side],
+    [0, side, chroma], [side, 0, chroma], [chroma, 0, side]][Math.floor(sector)];
+  return '#' + channels.map(channel => Math.round((channel + offset) * 255).toString(16).padStart(2, '0')).join('');
+}
+
+function mountScreenshotTagColorEditor(get, {apply, close}) {
+  const form = get('tag-color-form');
+  const label = get('tag-color-name');
+  const preview = get('tag-color-preview');
+  const palette = get('tag-palette');
+  const hex = get('tag-hex');
+  const ranges = [get('tag-hue'), get('tag-saturation'), get('tag-lightness')];
+  const submit = get('tag-color-apply');
+  const cancel = get('tag-color-cancel');
+  let tag, current;
+  let saving = false;
+
+  function paint(color) {
+    current = color.toLowerCase();
+    const [hue, saturation, lightness] = ranges.map(input => Number(input.value));
+    preview.style.setProperty('--picker-color', current);
+    form.style.setProperty('--picker-hue', hue);
+    form.style.setProperty('--picker-saturation', saturation + '%');
+    form.style.setProperty('--picker-lightness', lightness + '%');
+    for (const option of palette.querySelectorAll('button'))
+      option.setAttribute('aria-pressed', String(option.dataset.tagColor === current));
+    hex.setAttribute('aria-invalid', 'false');
+    submit.disabled = saving;
+  }
+
+  function setColor(color) {
+    screenshotHslFromColor(color).forEach((value, index) => { ranges[index].value = value; });
+    hex.value = color.toUpperCase();
+    paint(color);
+  }
+
+  function dismiss(restoreFocus = true) {
+    if (saving) return;
+    const previous = tag;
+    tag = undefined;
+    form.hidden = true;
+    if (previous && restoreFocus) close(previous);
+  }
+
+  function open(selected, colors) {
+    tag = selected;
+    label.textContent = selected.name;
+    palette.replaceChildren(...colors.map(value => {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.dataset.tagColor = value;
+      option.setAttribute('aria-label', `选择颜色 ${value.toUpperCase()}`);
+      option.style.setProperty('--picker-color', value);
+      return option;
+    }));
+    palette.hidden = !colors.length;
+    form.hidden = false;
+    setColor(screenshotTagColor(tag.color) || '#267157');
+    hex.focus({preventScroll:true});
+  }
+
+  palette.addEventListener('click', event => {
+    const option = event.target.closest('button[data-tag-color]');
+    if (option && !saving) setColor(option.dataset.tagColor);
+  });
+  for (const range of ranges) {
+    range.addEventListener('input', () => {
+      const color = screenshotColorFromHsl(...ranges.map(input => Number(input.value)));
+      hex.value = color.toUpperCase();
+      paint(color);
+    });
+  }
+  hex.addEventListener('input', () => {
+    const raw = hex.value.trim();
+    const candidate = screenshotTagColor(raw.startsWith('#') ? raw : '#' + raw);
+    if (!candidate) {
+      hex.setAttribute('aria-invalid', 'true');
+      submit.disabled = true;
+      return;
+    }
+    screenshotHslFromColor(candidate).forEach((value, index) => { ranges[index].value = value; });
+    paint(candidate);
+  });
+  cancel.addEventListener('click', () => dismiss());
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!tag || submit.disabled || saving) return;
+    saving = true;
+    for (const control of form.elements) control.disabled = true;
+    try {
+      if (tag.color !== current && !await apply(tag, current)) return;
+      saving = false;
+      dismiss();
+    } finally {
+      saving = false;
+      for (const control of form.elements) control.disabled = false;
+    }
+  });
+
+  return {open, dismiss, isOpen: () => !form.hidden};
+}
+
 function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, record, refresh, save}) {
   const dialog = get('tag-dialog');
   const list = get('tag-list');
@@ -284,7 +406,17 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   const cancelEdit = get('tag-cancel-edit');
   const apply = get('tag-save');
   const feedback = get('tag-feedback');
-  let tags = [], item, editing, selected, busy = false, loaded = false;
+  let tags = [], colors = [], item, editing, selected, busy = false, loaded = false, colorTag;
+  const colorEditor = mountScreenshotTagColorEditor(get, {
+    apply: (tag, color) => mutate('/api/draft/tags', {id:tag.id, color}),
+    close: tag => {
+      colorTag = undefined;
+      form.hidden = Boolean(item);
+      const button = existing.querySelector(`[data-color-id="${tag.id}"]`);
+      button?.setAttribute('aria-expanded', 'false');
+      (button ?? search).focus({preventScroll:true});
+    },
+  });
 
   function message(text = '', error = false) {
     feedback.textContent = text;
@@ -302,8 +434,10 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
           <span class="screenshot-tag-mark" aria-hidden="true">${icon('check')}</span>${screenshotTagChip(tag, escapeHTML)}
         </label>`
         : `<div class="screenshot-tag-row"><span>${label}</span>
-          <input type="color" class="screenshot-tag-color" data-color-id="${tag.id}" value="${screenshotTagColor(tag.color)}"
-            aria-label="修改 ${label} 的颜色" data-tip="修改标签颜色">
+          <button type="button" class="screenshot-tag-color" data-color-id="${tag.id}" aria-label="修改 ${label} 的颜色"
+            aria-controls="screenshot-tag-color-form" aria-expanded="${colorTag === tag.id}" data-tip="修改标签颜色">
+            <span class="screenshot-tag-color-swatch" data-tag-color="${screenshotTagColor(tag.color)}" aria-hidden="true"></span>
+          </button>
           <button class="icon-button" type="button" data-rename="${tag.id}" aria-label="重命名 ${label}">${icon('pencil')}</button>
           <button class="icon-button" type="button" data-remove="${tag.id}" aria-label="删除 ${label}">${icon('trash')}</button></div>`;
     }).join('') || `<p class="subtle tag-empty">${!loaded ? '正在读取标签…' : query ? '没有匹配的标签' : '暂无标签'}</p>`;
@@ -325,7 +459,9 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   }
 
   async function fetchTags() {
-    tags = (await request('/api/draft/tags')).items;
+    const response = await request('/api/draft/tags');
+    tags = response.items;
+    colors = (response.palette ?? []).map(screenshotTagColor).filter(Boolean).map(color => color.toLowerCase());
     loaded = true;
     paintList();
   }
@@ -333,6 +469,8 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   async function open(node = null) {
     if (dialog.open) return;
     item = node;
+    colorTag = undefined;
+    colorEditor.dismiss(false);
     selected = new Set(node?.tags?.map(tag => tag.id));
     tags = [];
     loaded = false;
@@ -399,22 +537,20 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   get('tag-manage').addEventListener('click', () => void open());
   get('assign-tags').addEventListener('click', () => { const node = record(); if (node) void open(node); });
   get('tag-close').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener('cancel', event => {
+    if (busy) event.preventDefault();
+    else if (colorEditor.isOpen()) {
+      event.preventDefault();
+      colorEditor.dismiss();
+    }
+  });
   search.addEventListener('input', () => {
     if (loaded) paintList();
   });
   cancelEdit.addEventListener('click', () => { editTag(); name.focus(); });
-  existing.addEventListener('change', async event => {
+  existing.addEventListener('change', event => {
     const input = event.target;
-    if (input.matches('input[type=color][data-color-id]')) {
-      const tag = tags.find(candidate => candidate.id === input.dataset.colorId);
-      if (!tag || tag.color === input.value) return;
-      if (await mutate('/api/draft/tags', {id:tag.id, color:input.value})) {
-        existing.querySelector(`[data-color-id="${tag.id}"]`)?.focus({preventScroll:true});
-      } else {
-        input.value = tag.color;
-      }
-    } else if (input.matches('input[type=checkbox]')) {
+    if (input.matches('input[type=checkbox]')) {
       const {value, checked} = event.target;
       if (checked) selected.add(value);
       else selected.delete(value);
@@ -423,10 +559,25 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   list.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!button) return;
-    const {rename, remove} = button.dataset;
-    const tag = tags.find(tag => tag.id === (rename ?? remove));
+    const {rename, remove, colorId} = button.dataset;
+    const tag = tags.find(tag => tag.id === (rename ?? remove ?? colorId));
     if (!tag) return;
-    if (rename) {
+    if (colorId) {
+      if (colorId === colorTag) {
+        colorEditor.dismiss();
+        return;
+      }
+      colorTag = colorId;
+      existing.querySelector('[data-color-id][aria-expanded=true]')?.setAttribute('aria-expanded', 'false');
+      button.setAttribute('aria-expanded', 'true');
+      form.hidden = true;
+      colorEditor.open(tag, colors);
+      message();
+    } else if (rename) {
+      colorEditor.dismiss(false);
+      colorTag = undefined;
+      form.hidden = false;
+      existing.querySelector('[data-color-id][aria-expanded=true]')?.setAttribute('aria-expanded', 'false');
       editTag(tag);
       name.focus();
       name.select();

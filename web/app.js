@@ -663,6 +663,28 @@ function screenshotLayout(){return `
       <div id="screenshot-tag-existing"></div>
     </div>
     <p class="save-feedback" id="screenshot-tag-feedback" role="status"></p>
+    <form id="screenshot-tag-color-form" class="screenshot-tag-color-form" aria-labelledby="screenshot-tag-color-title" novalidate hidden>
+      <div class="screenshot-tag-color-head">
+        <div>
+          <span id="screenshot-tag-color-title">标签颜色</span>
+          <strong id="screenshot-tag-color-name"></strong>
+        </div>
+        <span class="screenshot-tag-color-preview" id="screenshot-tag-color-preview" aria-hidden="true"></span>
+      </div>
+      <div class="screenshot-tag-palette" id="screenshot-tag-palette" role="group" aria-label="常用颜色"></div>
+      <div class="screenshot-tag-color-ranges" role="group" aria-label="自定义颜色">
+        <label>色相<input type="range" id="screenshot-tag-hue" class="screenshot-tag-hue" min="0" max="359"></label>
+        <label>饱和度<input type="range" id="screenshot-tag-saturation" class="screenshot-tag-saturation" min="0" max="100"></label>
+        <label>亮度<input type="range" id="screenshot-tag-lightness" class="screenshot-tag-lightness" min="0" max="100"></label>
+      </div>
+      <div class="screenshot-tag-color-footer">
+        <label class="screenshot-tag-hex-field">
+          <span>HEX</span><input id="screenshot-tag-hex" maxlength="7" aria-label="HEX 颜色" spellcheck="false" autocomplete="off">
+        </label>
+        <button type="button" class="button quiet" id="screenshot-tag-color-cancel">取消</button>
+        <button type="submit" class="button" id="screenshot-tag-color-apply">应用</button>
+      </div>
+    </form>
     <form id="screenshot-tag-form" class="screenshot-tag-form">
       <label for="screenshot-tag-name" class="sr-only">标签名称</label>
       <input id="screenshot-tag-name" maxlength="64" placeholder="新标签名称">

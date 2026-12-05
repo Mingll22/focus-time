@@ -140,6 +140,19 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual({tag["name"]: tag["color"] for tag in json.loads(body)["items"][0]["tags"]},
                          {"项目文档": "#abcdef", "待处理": "#abcdef"})
 
+    def test_capture_tag_creation_reuses_case_space_and_width_variants(self):
+        original = self.drafts.save_tag("Focus Time")
+        for name in ("fOCUS  tIME", "ＦｏｃｕｓＴｉｍｅ", "Focus\u3000Time"):
+            self.assertEqual(self.drafts.create_capture_tag(name), original)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = list(pool.map(self.drafts.create_capture_tag, ("新 标签", "新标签")))
+        self.assertEqual(first, second)
+        self.assertNotEqual(first["color"], original["color"])
+        captured = self.drafts.add_screenshot(png(), tag_id=first["id"])
+        self.assertEqual(captured["tags"], [first])
+        self.assertEqual(len(self.drafts.list_tags()), 2)
+
     def test_migrates_legacy_tag_colors_and_serializes_automatic_assignment(self):
         legacy_path = self.root / "legacy.sqlite3"
         legacy_root = legacy_path.with_name(legacy_path.name + ".draft")
