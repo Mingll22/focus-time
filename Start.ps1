@@ -19,11 +19,10 @@ $focusPythonW = Join-Path (Split-Path $focusPython) 'pythonw.exe'
 if (-not (Test-Path -LiteralPath $focusPythonW)) { throw 'pythonw.exe was not found. Install Python 3.10+.' }
 $focusDataPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataPath)
 $focusLogPath = Join-Path (Split-Path -Parent $focusDataPath) 'service.log'
-$focusArguments = @('-m', 'focus.server', '--data', ('"{0}"' -f $focusDataPath))
+$focusArguments = @('-m', 'focus.windows_supervisor', '--data', ('"{0}"' -f $focusDataPath))
 $focusProcess = Start-Process -FilePath $focusPythonW -ArgumentList $focusArguments -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
 for ($focusAttempt = 0; $focusAttempt -lt 20; $focusAttempt++) {
     Start-Sleep -Milliseconds 250
-    if ($focusProcess.HasExited) { throw "Startup failed. See $focusLogPath." }
     try {
         $focusStatus = Invoke-RestMethod "$focusUrl/api/status" -TimeoutSec 1
         if ($focusStatus.app -eq 'focus-time') {
@@ -31,5 +30,8 @@ for ($focusAttempt = 0; $focusAttempt -lt 20; $focusAttempt++) {
             exit 0
         }
     } catch { }
+    if ($focusProcess.HasExited -and $focusProcess.ExitCode -ne 0) {
+        throw "Startup failed. See $focusLogPath."
+    }
 }
 throw "Startup timed out. See $focusLogPath."
