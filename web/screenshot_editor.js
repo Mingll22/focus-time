@@ -189,6 +189,21 @@ function wrapScreenshotText(context, text, width) {
   return lines;
 }
 
+function layoutScreenshotText(context, text, origin, fontSize, imageWidth, imageHeight, padding) {
+  const y = boundScreenshotPoint(origin.y, 0, Math.max(0, imageHeight - fontSize * screenshotTextLineHeight));
+  const availableHeight = imageHeight - y;
+  measureScreenshotText(context, fontSize, '');
+  let lines = wrapScreenshotText(context, text, imageWidth - padding);
+  const size = Math.min(fontSize, availableHeight / (lines.length * screenshotTextLineHeight));
+  measureScreenshotText(context, size, '');
+  lines = wrapScreenshotText(context, text, imageWidth - padding);
+  const textWidth = Math.max(1, ...lines.map(line => context.measureText(line.trimEnd()).width));
+  const width = Math.min(imageWidth, Math.max(size, textWidth) + padding);
+  const height = size * screenshotTextLineHeight * lines.length;
+  const x = boundScreenshotPoint(origin.x, 0, imageWidth - width);
+  return {x, y, width, height, size, lines};
+}
+
 function drawScreenshotMark(context, mark) {
   const [start, end] = mark.points;
   context.fillStyle = context.strokeStyle = mark.color;
@@ -469,19 +484,9 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
   function positionTextInput() {
     if (!textMark) return;
     const {xScale, yScale} = pointerGeometry();
-    const {origin} = textMark;
     const padding = Math.min(3 * xScale, image.naturalWidth / 2);
-    let size = textMark.fontSize;
-    measureScreenshotText(preview, size, '');
-    let lines = wrapScreenshotText(preview, input.value, image.naturalWidth - padding);
-    size = Math.min(size, image.naturalHeight / (lines.length * screenshotTextLineHeight));
-    measureScreenshotText(preview, size, '');
-    lines = wrapScreenshotText(preview, input.value, image.naturalWidth - padding);
-    const textWidth = Math.max(1, ...lines.map(line => preview.measureText(line.trimEnd()).width));
-    const width = Math.min(image.naturalWidth, Math.max(size, textWidth) + padding);
-    const height = size * screenshotTextLineHeight * lines.length;
-    const x = Math.max(0, Math.min(origin.x, image.naturalWidth - width));
-    const y = Math.max(0, Math.min(origin.y, image.naturalHeight - height));
+    const {x, y, width, height, size, lines} = layoutScreenshotText(
+      preview, input.value, textMark.origin, textMark.fontSize, image.naturalWidth, image.naturalHeight, padding);
     textMark.lines = lines;
     textMark.points = [{x, y}, {x:x + width, y:y + height}];
     input.style.left = x / xScale + 'px';
@@ -789,5 +794,5 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
 }
 
 if (typeof module !== 'undefined' && module.exports) module.exports = {
-  snapScreenshotLine, screenshotShapeGrips, adjustScreenshotShape,
+  snapScreenshotLine, screenshotShapeGrips, adjustScreenshotShape, layoutScreenshotText,
 };

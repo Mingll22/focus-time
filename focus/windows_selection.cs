@@ -974,20 +974,19 @@ namespace FocusTimeDraft
             textInput.Focus();
         }
 
-        private Size MeasureTextInput(Font font, Graphics graphics)
+        private static Size MeasureTextLine(Graphics graphics, string line, Font font)
         {
-            string value = textInput.Text;
-            int width = font.Height;
-            foreach (string line in value.Split('\n'))
-            {
-                Size measured = TextRenderer.MeasureText(graphics, line.TrimEnd('\r'), font, Size.Empty,
-                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-                width = Math.Max(width, measured.Width);
-            }
+            return TextRenderer.MeasureText(graphics, line, font, Size.Empty, TextLayout | TextFormatFlags.SingleLine);
+        }
+
+        private Size MeasureTextInput(Font font, Graphics graphics, int lineHeight)
+        {
+            int width = lineHeight;
+            foreach (string line in textInput.Text.Split('\n'))
+                width = Math.Max(width, MeasureTextLine(graphics, line.TrimEnd('\r'), font).Width);
             width = Math.Min(Selection.Width, width + 12);
             textInput.Width = width;
-            int height = font.Height * textInput.DisplayLineCount + 2;
-            return new Size(width, height);
+            return new Size(width, lineHeight * textInput.DisplayLineCount + 2);
         }
 
         private void LayoutTextInput()
@@ -995,20 +994,26 @@ namespace FocusTimeDraft
             Rectangle before = textInput.Bounds;
             if (textFont == null || textFont.Size != editingTextSize)
                 SetEditorFont(editingTextSize);
+            int y;
             Size size;
             using (Graphics graphics = CreateGraphics())
             {
-                size = MeasureTextInput(textFont, graphics);
-                if (size.Height > Selection.Height)
+                // Use the font metrics from TextRenderer so the saved image includes the last line.
+                int lineHeight = MeasureTextLine(graphics, "M", textFont).Height;
+                int oneLineHeight = Math.Min(Selection.Height, lineHeight + 2);
+                y = Bound(textOrigin.Y, Selection.Top, Selection.Bottom - oneLineHeight);
+                int availableHeight = Selection.Bottom - y;
+                size = MeasureTextInput(textFont, graphics, lineHeight);
+                while (size.Height > availableHeight && textFont.Size > 1f)
                 {
-                    float fit = Math.Max(1f, textFont.Size * Selection.Height / size.Height);
-                    SetEditorFont(fit);
-                    size = MeasureTextInput(textFont, graphics);
+                    float fit = textFont.Size * Math.Max(1, availableHeight - 2) / (size.Height - 2);
+                    SetEditorFont(Math.Max(1f, Math.Min(textFont.Size - 1f, fit)));
+                    lineHeight = MeasureTextLine(graphics, "M", textFont).Height;
+                    size = MeasureTextInput(textFont, graphics, lineHeight);
                 }
+                size.Height = Math.Min(availableHeight, size.Height);
             }
-            size.Height = Math.Min(Selection.Height, size.Height);
             int x = Bound(textOrigin.X, Selection.Left, Selection.Right - size.Width);
-            int y = Bound(textOrigin.Y, Selection.Top, Selection.Bottom - size.Height);
             var bounds = new Rectangle(new Point(x, y), size);
             if (bounds != before || !textInput.HasBackdrop)
             {
@@ -1023,6 +1028,8 @@ namespace FocusTimeDraft
                 textInput.Invalidate();
                 Invalidate(Rectangle.Union(EditorFrame(before), EditorFrame(bounds)));
             }
+            if (textInput.Focused)
+                textInput.ScrollToCaret();
         }
 
         private void SetEditorFont(float size)
@@ -1225,9 +1232,25 @@ namespace FocusTimeDraft
         private sealed class AnnotationTextBox : TextBox
         {
             private const int TransparentBackground = 1;
+            private const int EditAutoVerticalScroll = 0x0040;
+            private const int EditGetLineCount = 0x00BA;
             private IntPtr backdropBrush;
 
-            public int DisplayLineCount { get { return GetLineFromCharIndex(TextLength) + 1; } }
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    CreateParams parameters = base.CreateParams;
+                    // Accept the next line before the TextChanged handler grows the editor.
+                    parameters.Style |= EditAutoVerticalScroll;
+                    return parameters;
+                }
+            }
+
+            public int DisplayLineCount
+            {
+                get { return SendMessage(Handle, EditGetLineCount, IntPtr.Zero, IntPtr.Zero).ToInt32(); }
+            }
             public bool HasBackdrop { get { return backdropBrush != IntPtr.Zero; } }
 
             public string DisplayText()
@@ -1286,6 +1309,8 @@ namespace FocusTimeDraft
             private static extern int SetBkMode(IntPtr context, int mode);
             [DllImport("gdi32.dll")]
             private static extern uint SetTextColor(IntPtr context, int color);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+            private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
         }
 
         private sealed class Annotation : IDisposable
