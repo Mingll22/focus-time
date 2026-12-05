@@ -1,0 +1,88 @@
+# 开发与验收
+
+## 工作区和 Git
+
+日常从 WSL 进入实际的 `dev/` 检出。路径名表示用途，开始工作时用 Git 核对当前分支与提交。有并行任务、未提交改动或正在使用的预览时，把独立检出放在同一项目容器下的 `tasks/`。
+
+```bash
+cd -- "$HOME/data/focus-time/dev"
+git status --short --branch
+git worktree list
+code -C "$PWD"
+```
+
+从确认的 `dev` 基线建任务分支，完成本地验证后向私有 `origin` 提交以 `dev` 为目标的 PR。经授权合入后完成验收并关闭本任务预览。发布与正式运行加载见[正式运行与维护](OPERATIONS.md)。
+
+## 源码职责与依赖
+
+| 位置 | 职责 |
+| --- | --- |
+| `focus/server.py` | `python -m focus.server` 的入口，装配采集、存储和 Windows 桌面桥接，提供本机 HTTP 与静态资源 |
+| `focus/events.py`、`focus/native.py` | Windows 键鼠原始事件与会话锁定状态 |
+| `focus/tracker.py` | 主库、状态观测、时间段推导和统计 |
+| `focus/drafts.py`、`focus/mcp.py` | 截图及备注、标签、标注和搜索的持久化逻辑，以及调用这些能力的 MCP 工具 |
+| `focus/windows_draft.py`、`focus/windows_*.cs` | 通过 Windows PowerShell 的 `Add-Type` 加载桌面组件，处理热键、截图、标注、剪贴板与锁定键提示 |
+| `focus/manage.py` | `python -m focus.manage` 的入口，导出、备份和重算主库 |
+| `web/` | 原生 HTML、CSS 与 JavaScript。页面从所在检出的 `web/` 服务，`web/vendor/` 随仓库分发 markdown-it 及其许可证 |
+| `Start.ps1`、`Stop.ps1` | Windows 默认端口服务的运维入口，启动脚本在自身检出加载 Python 模块 |
+| `tests/` | Python `unittest` 测试及 Node.js 前端逻辑测试 |
+
+运行时使用 Python 3.10+ 标准库。Windows 桌面功能需要当前登录会话与系统自带的 Windows PowerShell 5.1。网页直接提供源文件，无需 npm 安装或构建。Node.js 22+ 用于下方带引号的测试文件通配符。当前 PR 验证在本地执行，仓库没有 GitHub Actions 工作流。
+
+## 测试
+
+从待验收检出的根目录运行。Python 测试使用临时库。锁屏、休眠等自动测试输入是可控观测，实际 Windows 事件另按改动范围验证。
+
+```bash
+python3 -B -m unittest discover -s tests -v
+node --test "tests/test_web*.js"
+```
+
+从同一检出根目录在 Windows PowerShell 运行 `python -B -m unittest discover -s tests -v`，或从 WSL 用 `py.exe -3 -B -m unittest discover -s tests -v` 调用 Windows Python。Node.js 命令也适用于 PowerShell。
+
+- `test_tracker.py`、`test_events.py` 覆盖采集数据、计时规则、导出和重算。
+- `test_api.py`、`test_drafts.py`、`test_mcp.py` 覆盖本机接口、截图存储和 MCP 行为。
+- Web 测试覆盖图表、数据加载、时间轴分页与截图编辑。页面交互使用 Chrome DevTools MCP 验收。
+
+## 隔离预览
+
+从待验收检出根目录启动。示例用空闲的 `8766` 和一次性数据目录。仅在验收目标需要时启用真实采集。
+
+WSL 可直接验证 HTTP：
+
+```bash
+focus_preview=$(mktemp -d)
+python3 -B -m focus.server --port 8766 --data "$focus_preview/focus.sqlite3" --no-focus-collector
+```
+
+在 Windows PowerShell 启动预览后访问 [预览网页](http://127.0.0.1:8766/)，可覆盖原生截图桥接与剪贴板。默认关闭预览的全局快捷键，避免与正式实例竞争。
+
+```powershell
+$focusPreview = Join-Path $env:TEMP ('focus-time-preview-' + [guid]::NewGuid())
+python -B -m focus.server --port 8766 --data (Join-Path $focusPreview 'focus.sqlite3') --no-focus-collector --no-screenshot-hotkey
+```
+
+涉及快捷键注册时，确认候选服务将注册未被占用的组合键。用可丢弃的图片验收截图保存和取消、剪贴板复制、WPS 混排、资源管理器文件粘贴及原版 Codex CLI 粘贴。涉及真实采集时，检查两次 `/api/status` 的 `last_sample` 是否前进以及 `error` 是否为空。锁屏、休眠、注销和登录自启需要对应的 Windows 事件。
+
+### 停止预览
+
+验收完成后核对本次预览的进程、端口和数据路径。前台可按 Ctrl+C，也可从同一系统的另一终端发送：
+
+```bash
+curl --fail --request POST --header 'Content-Type: application/json' --data '{}' http://127.0.0.1:8766/api/stop
+```
+
+Windows PowerShell 可用 `Invoke-RestMethod http://127.0.0.1:8766/api/stop -Method Post -ContentType application/json -Body '{}'`。确认进程退出、端口释放后，删除本次验收创建且无后续用途的数据目录。
+
+## 页面读取与响应
+
+活动页分别读取所选范围的三个键鼠计数和最新 100 条事件。事件类型在 SQL 中筛选，按时间倒序读取，表内搜索在当前结果中进行。时长报表默认只计算时间段。分析页选日只读取所选范围和上期范围，半年热力图按当前半年单独加载。各区块独立显示结果，相同 URL 的在途报表请求共享。换范围取消过期前端请求并丢弃旧结果，已经开始的 SQLite 查询可能继续执行。
+
+页面只保留各区块当前成功的数据与对应 URL，不创建持久缓存。每 15 秒只刷新包含今天的范围，历史范围在手动重试或重新加载页面时刷新；已有请求未完成时不叠加轮询。失败明确显示，换范围不会把旧数据标为新日期。键鼠聚合使用独立的只读 WAL 连接，不持有采集与状态接口的共享锁。
+
+## 实现参考
+
+- [ActivityWatch 采集器架构](https://docs.activitywatch.net/en/latest/watchers.html)
+- [WTSINFOEX_LEVEL1_W 会话状态](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w)
+- [LowLevelKeyboardProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc)
+- [LowLevelMouseProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelmouseproc)

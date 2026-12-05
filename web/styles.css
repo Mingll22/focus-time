@@ -637,19 +637,17 @@
 }
 .screenshot-detail-panes {
   --split-min-image:72px;
-  --split-min-note:120px;
+  --note-padding-block:10px;
+  --split-min-note:calc(4lh + 2 * var(--note-padding-block) + 2px);
   --split-handle:26px;
   --image-height:clamp(160px,47dvh,540px);
   display:flex;flex:1;flex-direction:column;min-height:0
 }
 .screenshot-detail-media {flex:none}
 .screenshot-detail-media:has(+ .screenshot-detail-divider:not([hidden])) {
-  block-size:var(--split-size,var(--image-height));min-block-size:var(--split-min-image);
+  block-size:var(--split-size,min(var(--image-height),61%));min-block-size:var(--split-min-image);
   max-block-size:calc(100% - var(--split-min-note));
   border:1px solid var(--line);border-radius:11px 11px 0 0;overflow:hidden
-}
-.screenshot-detail-panes:not(.has-custom-split) > .screenshot-detail-media:has(+ .screenshot-detail-divider:not([hidden])) {
-  max-block-size:min(61%,calc(100% - var(--split-min-note)))
 }
 .screenshot-detail-media > .screenshot-attachment:has(> .screenshot-preview:not([hidden])),
 .screenshot-detail-media .screenshot-preview {block-size:100%}
@@ -670,10 +668,6 @@
 .screenshot-detail-divider:is(:hover,:focus-visible,.is-dragging)::before {background-color:var(--blue-soft);color:var(--blue)}
 .screenshot-detail-divider:not([hidden]) + .screenshot-note-field :is(#screenshot-note,#screenshot-note-reader) {
   border-top:0;border-start-start-radius:0;border-start-end-radius:0
-}
-.screenshot-detail-panes.has-custom-split > .screenshot-detail-divider:not([hidden]) + .screenshot-note-field,
-.screenshot-detail-panes.has-custom-split > .screenshot-detail-divider:not([hidden]) + .screenshot-note-field > :is(.screenshot-note-reading,#screenshot-note) {
-  flex:1
 }
 .screenshot-preview {
   width:100%;display:grid;place-items:center;padding:0;
@@ -696,7 +690,7 @@
 #screenshot-detach {width:32px;height:32px;border-radius:8px;background:#fff;color:#bc4053}
 #screenshot-detach:hover:not(:disabled) {background:#fff0f2;color:#bc4053}
 .screenshot-detail-media:not([hidden]) + .screenshot-detail-divider[hidden] + .screenshot-note-field {margin-top:12px}
-.screenshot-note-field {display:flex;flex-direction:column;min-height:0;max-height:100%}
+.screenshot-note-field {display:flex;flex-direction:column;min-block-size:var(--split-min-note);max-height:100%}
 .screenshot-detail-tools {flex:none;display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .screenshot-detail-tools .screenshot-tag-controls {flex:0 1 auto;margin-bottom:0}
 .screenshot-note-toolbar {flex:none;display:flex;align-items:center;gap:5px;min-height:32px;margin-inline-start:auto}
@@ -715,7 +709,7 @@
 #screenshot-note-outline-toggle[aria-expanded=true] .screenshot-note-outline-title {opacity:1;transition-delay:.07s}
 .screenshot-note-reading {
   --outline-width:clamp(132px,26%,218px);
-  position:relative;display:flex;min-height:0
+  position:relative;display:flex;flex:auto;min-height:0
 }
 .screenshot-note-reading.has-headings {--outline-room:56px;--outline-minimum:56px}
 .screenshot-note-reading.has-outline {--outline-room:calc(var(--outline-width) + 24px);--outline-minimum:104px}
@@ -759,11 +753,11 @@
 .screenshot-note-actions:not(:has(#screenshot-note-status:not(:empty),button:not([hidden]))) {display:none}
 #screenshot-retry-attachment {min-height:28px;padding:3px 9px;border-radius:7px;font-size:12px}
 #screenshot-note,#screenshot-note-reader {
-  width:100%;padding:10px 12px;min-height:0;overflow:auto;overscroll-behavior:contain;
+  width:100%;padding:var(--note-padding-block) 12px;min-height:0;overflow:auto;overscroll-behavior:contain;
   font:inherit;color:var(--ink);background:var(--input);
   border:1px solid color-mix(in srgb,var(--blue) 30%,var(--line));border-radius:9px
 }
-#screenshot-note {resize:none;field-sizing:content}
+#screenshot-note {flex:auto;resize:none;field-sizing:content}
 #screenshot-note-reader {overflow-wrap:anywhere;padding-inline-end:var(--outline-room,12px)}
 #screenshot-note-reader:focus-visible {outline:2px solid var(--blue-soft);outline-offset:-2px;border-color:var(--blue)}
 #screenshot-note-reader > :first-child {margin-top:0}
