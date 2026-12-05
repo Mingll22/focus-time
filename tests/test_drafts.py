@@ -115,6 +115,64 @@ class DraftApiTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_tag_colors_are_unique_by_default_and_follow_all_linked_records(self):
+        def post(path, data, expected=200):
+            status, body, _ = self.request("POST", "/api/draft/" + path, data)
+            self.assertEqual(status, expected, body)
+            return json.loads(body)
+
+        first = post("tags", {"name": "文档"})
+        node = self.drafts.create_note("一条备注")
+        outcome = post("timeline/tags", {"id": node["id"], "tag_ids": [first["id"]], "new_tag_name": "待处理"})
+        second, = (tag for tag in outcome["tags"] if tag["id"] != first["id"])
+        self.assertRegex(first["color"], r"^#[0-9a-f]{6}$")
+        self.assertNotEqual(first["color"], second["color"])
+        post("tags", {"id": first["id"], "color": "#12345"}, 400)
+        post("tags", {"id": first["id"], "color": None}, 400)
+
+        recolored = post("tags", {"id": first["id"], "color": "#ABCDEF"})
+        self.assertEqual(recolored, {**first, "color": "#abcdef"})
+        self.assertEqual(post("tags", {"id": first["id"], "name": "项目文档"}),
+                         {**recolored, "name": "项目文档"})
+        self.assertEqual(post("tags", {"id": second["id"], "color": "#abcdef"})["color"], "#abcdef")
+        status, body, _ = self.request("GET", f'/api/draft/timeline?tag_id={first["id"]}')
+        self.assertEqual(status, 200)
+        self.assertEqual({tag["name"]: tag["color"] for tag in json.loads(body)["items"][0]["tags"]},
+                         {"项目文档": "#abcdef", "待处理": "#abcdef"})
+
+    def test_capture_tag_creation_reuses_case_space_and_width_variants(self):
+        original = self.drafts.save_tag("Focus Time")
+        for name in ("fOCUS  tIME", "ＦｏｃｕｓＴｉｍｅ", "Focus\u3000Time"):
+            self.assertEqual(self.drafts.create_capture_tag(name), original)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = list(pool.map(self.drafts.create_capture_tag, ("新 标签", "新标签")))
+        self.assertEqual(first, second)
+        self.assertNotEqual(first["color"], original["color"])
+        captured = self.drafts.add_screenshot(png(), tag_id=first["id"])
+        self.assertEqual(captured["tags"], [first])
+        self.assertEqual(len(self.drafts.list_tags()), 2)
+
+    def test_migrates_legacy_tag_colors_and_serializes_automatic_assignment(self):
+        legacy_path = self.root / "legacy.sqlite3"
+        legacy_root = legacy_path.with_name(legacy_path.name + ".draft")
+        legacy_root.mkdir()
+        with closing(sqlite3.connect(legacy_root / "draft.sqlite3")) as db, db:
+            db.execute("CREATE TABLE tags (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE)")
+            db.executemany("INSERT INTO tags VALUES (?, ?, ?)", [
+                ("a" * 32, "工作", "工作"), ("b" * 32, "学习", "学习"),
+            ])
+
+        migrated = Drafts(legacy_path)
+        existing = {tag["id"]: tag for tag in migrated.list_tags()}
+        self.assertEqual(set(existing), {"a" * 32, "b" * 32})
+        self.assertEqual({tag["id"]: tag for tag in Drafts(legacy_path).list_tags()}, existing)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(migrated.save_tag, (f"测试标签 {index}" for index in range(20))))
+        colors = [tag["color"] for tag in migrated.list_tags()]
+        self.assertEqual(len(colors), 22)
+        self.assertEqual(len(set(colors)), 22)
+
     def import_image(self, image, mime="image/png", name="截图.png"):
         status, body, _ = self.request("POST", f"/api/draft/import?name={quote(name)}", image,
                                        {"Content-Type": mime})

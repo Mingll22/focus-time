@@ -2,11 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Text;
 using System.Windows.Forms;
 
 namespace FocusTimeDraft
 {
-    internal enum CaptureIcon { Select, Brush, Rectangle, Ellipse, Line, Arrow, Text, Swatch, StrokeWidth, Undo, Remove, Note, Pin, Cancel, Confirm }
+    internal enum CaptureIcon { Select, Brush, Rectangle, Ellipse, Line, Arrow, Text, Swatch, StrokeWidth, Undo, Remove, Note, Pin, Cancel, Confirm, Plus }
 
     internal class CapturePanel : Panel
     {
@@ -81,17 +82,22 @@ namespace FocusTimeDraft
         private readonly TextBox input;
         private readonly CapturePanel popup;
         private readonly ListBox options;
+        private readonly CaptureToolbar.IconButton add;
+        private readonly Action<string> createTag;
         private CaptureTag[] tags = new CaptureTag[0];
         private CaptureTag selected = NoTag;
-        private string status;
+        private string status, creationError;
+        private bool canCreate;
         private bool expanded;
 
         public string TagId { get { return selected.Id; } }
         public bool HasFocus { get { return ContainsFocus || options.ContainsFocus; } }
+        public bool IsCreating { get; private set; }
 
-        public CaptureTagPicker(Control overlay, Font font, Rectangle bounds)
+        public CaptureTagPicker(Control overlay, Font font, Rectangle bounds, Action<string> createTag)
         {
             this.overlay = overlay;
+            this.createTag = createTag;
             Bounds = bounds;
             BackColor = Color.FromArgb(250, 252, 250);
             DoubleBuffered = true;
@@ -106,7 +112,13 @@ namespace FocusTimeDraft
             input.Enter += delegate { if (status == null) Open(); };
             input.MouseClick += delegate { if (status == null) Open(); };
             input.Leave += CloseAfterFocusChange;
-            input.TextChanged += delegate { if (expanded) Filter(); };
+            input.TextChanged += delegate
+            {
+                if (!expanded)
+                    return;
+                creationError = null;
+                Filter();
+            };
             input.PreviewKeyDown += (sender, args) =>
             {
                 if (args.KeyCode == Keys.Up || args.KeyCode == Keys.Down)
@@ -114,6 +126,16 @@ namespace FocusTimeDraft
             };
             input.KeyDown += HandleKeys;
             Controls.Add(input);
+
+            add = new CaptureToolbar.IconButton(CaptureIcon.Plus, "新建并选中标签", Color.Empty, 0)
+            {
+                Bounds = new Rectangle(Width - 64, 2, 30, Height - 4),
+                BackColor = FieldColor, Visible = false,
+            };
+            add.SetActive(true);
+            add.Click += delegate { Create(); };
+            add.Leave += CloseAfterFocusChange;
+            Controls.Add(add);
 
             popup = new CapturePanel { AccessibleName = "可选标签", Visible = false };
             options = new ListBox
@@ -141,7 +163,7 @@ namespace FocusTimeDraft
             tags = values ?? new CaptureTag[0];
             selected = Array.Find(tags, tag => tag.Id == selected.Id) ?? NoTag;
             status = error;
-            input.ReadOnly = status != null;
+            input.ReadOnly = status != null || IsCreating;
             Close();
         }
 
@@ -162,6 +184,8 @@ namespace FocusTimeDraft
             bool wasExpanded = expanded;
             expanded = false;
             popup.Hide();
+            canCreate = add.Visible = false;
+            input.Width = Width - 44;
             input.Text = status ?? selected.Name;
             input.SelectionStart = 0;
             Invalidate();
@@ -176,20 +200,79 @@ namespace FocusTimeDraft
 
         private void Filter()
         {
-            string search = input.Text.Trim();
+            string search = SearchKey(input.Text);
             options.BeginUpdate();
             options.Items.Clear();
             if (search.Length == 0)
                 options.Items.Add(NoTag);
             foreach (CaptureTag tag in tags)
-                if (tag.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                string key = SearchKey(tag.Name);
+                if (search.Length != 0 && String.Equals(key, search, StringComparison.OrdinalIgnoreCase))
+                    options.Items.Insert(0, tag);
+                else if (key.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)
                     options.Items.Add(tag);
+            }
+            canCreate = createTag != null && search.Length != 0 && options.Items.Count == 0;
             if (options.Items.Count == 0)
-                options.Items.Add("没有匹配的标签");
+                options.Items.Add(IsCreating ? "正在新建标签…" : creationError ??
+                    (canCreate ? "没有匹配的标签，可点击 ＋ 新建" : "没有匹配的标签"));
             else
                 options.SelectedIndex = search.Length == 0 ? options.Items.IndexOf(selected) : 0;
             options.EndUpdate();
+            add.Visible = canCreate;
+            add.Enabled = !IsCreating;
+            input.Width = Width - (canCreate ? 72 : 44);
             PositionPopup();
+        }
+
+        private static string SearchKey(string text)
+        {
+            string normalized;
+            try { normalized = text.Normalize(NormalizationForm.FormKC); }
+            catch (ArgumentException) { normalized = text; }
+            var result = new StringBuilder(normalized.Length);
+            foreach (char character in normalized)
+                if (!Char.IsWhiteSpace(character))
+                    result.Append(character);
+            return result.ToString();
+        }
+
+        private void Create()
+        {
+            if (!expanded || !canCreate || IsCreating)
+                return;
+            string name = input.Text.Trim();
+            if (add.Focused)
+                input.Focus();
+            IsCreating = true;
+            input.ReadOnly = true;
+            creationError = null;
+            Filter();
+            createTag(name);
+        }
+
+        public void CompleteCreation(CaptureTag tag, string error)
+        {
+            if (!IsCreating)
+                return;
+            IsCreating = false;
+            input.ReadOnly = status != null;
+            if (tag != null)
+            {
+                if (!Array.Exists(tags, current => current.Id == tag.Id))
+                {
+                    var updated = new List<CaptureTag>(tags) { tag };
+                    tags = updated.ToArray();
+                }
+                selected = tag;
+                Close();
+            }
+            else if (expanded)
+            {
+                creationError = error;
+                Filter();
+            }
         }
 
         private void PositionPopup()
@@ -229,6 +312,8 @@ namespace FocusTimeDraft
                 case Keys.Enter:
                     if (!expanded)
                         Open();
+                    else if (canCreate)
+                        Create();
                     else if (options.SelectedIndex >= 0)
                         Choose(options.SelectedIndex);
                     break;
@@ -615,6 +700,10 @@ namespace FocusTimeDraft
                         break;
                     case CaptureIcon.Confirm:
                         DrawCheck(graphics, pen);
+                        break;
+                    case CaptureIcon.Plus:
+                        graphics.DrawLine(pen, 3, 8, 13, 8);
+                        graphics.DrawLine(pen, 8, 3, 8, 13);
                         break;
                 }
             }

@@ -75,9 +75,10 @@ try {
 
 
 class WindowsDrafts:
-    def __init__(self, add_screenshot, *, hotkey_path=None, register_hotkey=True, list_tags=None):
+    def __init__(self, add_screenshot, *, hotkey_path=None, register_hotkey=True, list_tags=None, create_tag=None):
         self.add_screenshot = add_screenshot
         self.list_tags = list_tags
+        self.create_tag = create_tag
         self.register_hotkey = register_hotkey
         self.hotkey_path = hotkey_path
         self.key_indicator_path = hotkey_path.with_name("key-indicator.json") if hotkey_path else None
@@ -289,6 +290,19 @@ class WindowsDrafts:
                     except Exception:
                         logging.exception("读取截图标签失败")
                         command["Error"] = "标签暂不可用"
+                    self._send(command)
+                elif kind == "create_capture_tag" and not self._closing:
+                    command = {"Kind": "create_capture_tag", "RequestId": event["request_id"]}
+                    try:
+                        if self.create_tag is None:
+                            raise ValueError("标签暂不可用")
+                        tag = self.create_tag(event["name"])
+                        command["Tag"] = {"Id": tag["id"], "Name": tag["name"]}
+                    except ValueError as exc:
+                        command["Error"] = str(exc)
+                    except Exception:
+                        logging.exception("创建截图标签失败")
+                        command["Error"] = "创建标签失败，请重试"
                     self._send(command)
                 elif kind == "screenshot" and not self._closing:
                     self._finish_screenshot(event)

@@ -123,7 +123,12 @@ namespace FocusTimeDraft
             tagPicker.SetTags(tags, error);
         }
 
-        public SelectionOverlay(Rectangle desktop, Bitmap snapshot, List<Rectangle> windows)
+        public void CompleteTagCreation(CaptureTag tag, string error)
+        {
+            tagPicker.CompleteCreation(tag, error);
+        }
+
+        public SelectionOverlay(Rectangle desktop, Bitmap snapshot, List<Rectangle> windows, Action<string> createTag = null)
         {
             this.desktop = desktop;
             this.snapshot = snapshot;
@@ -220,7 +225,7 @@ namespace FocusTimeDraft
             {
                 Text = "标签", Font = noteLabelFont, AutoSize = true, Location = new Point(12, 118),
             };
-            tagPicker = new CaptureTagPicker(this, noteFont, new Rectangle(62, 110, notePanel.Width - 74, 30));
+            tagPicker = new CaptureTagPicker(this, noteFont, new Rectangle(62, 110, notePanel.Width - 74, 30), createTag);
             SetTags(null, "正在读取标签…");
             notePanel.Controls.Add(noteLabel);
             notePanel.Controls.Add(tagLabel);
@@ -1176,7 +1181,7 @@ namespace FocusTimeDraft
 
         private void CompleteCapture(bool pin)
         {
-            if (!selected || gesture != Gesture.None)
+            if (!selected || gesture != Gesture.None || tagPicker.IsCreating)
                 return;
             FinishText();
             Pin = pin;

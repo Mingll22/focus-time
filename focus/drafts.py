@@ -12,6 +12,7 @@ import struct
 import subprocess
 import threading
 import time
+import unicodedata
 import uuid
 import zlib
 from contextlib import closing, contextmanager
@@ -29,6 +30,13 @@ MAX_SELECTION_NODES = 256
 MAX_EXPORT_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_NOTE_CHARS = 2000
 MAX_TAG_CHARS = 64
+TAG_COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"
+TAG_COLORS = (
+    "#db707d", "#d88053", "#d0a34a", "#a7ad52",
+    "#78aa62", "#58a77f", "#4ca4a0", "#4f9abd",
+    "#6d94d6", "#8587d3", "#a57cc9", "#c37ab5",
+    "#a8655b", "#ba8c6a", "#728fa0", "#a18496",
+)
 _TAG_CASE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 # Match the timeline editor's String.trim() when classifying saved notes.
 _NOTE_WHITESPACE = ("\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
@@ -296,6 +304,28 @@ def _tag_text(value, *, allow_empty=False):
     return text
 
 
+def _capture_tag_key(value):
+    return "".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def _tag_color(value):
+    if not isinstance(value, str) or not re.fullmatch(TAG_COLOR_PATTERN, value):
+        raise ValueError("标签颜色须为 #RRGGBB 格式")
+    return value.lower()
+
+
+def _unused_tag_color(used):
+    available = [color for color in TAG_COLORS if color not in used]
+    if available:
+        return secrets.choice(available)
+    start = secrets.randbelow(1 << 24)
+    for offset in range(min(len(used) + 1, 1 << 24)):
+        candidate = f"#{(start + offset) % (1 << 24):06x}"
+        if candidate not in used:
+            return candidate
+    raise ValueError("所有标签颜色均已使用")
+
+
 def _note(value):
     if not isinstance(value, str) or len(value) > MAX_NOTE_CHARS or "\0" in value:
         raise ValueError(f"备注最多 {MAX_NOTE_CHARS} 个字符")
@@ -406,11 +436,21 @@ class Drafts:
                 db.execute("""
                     CREATE TABLE IF NOT EXISTS tags (
                         id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
-                        created_at REAL NOT NULL
+                        created_at REAL NOT NULL, color TEXT
                     )
                 """)
-                if not any(column["name"] == "created_at" for column in db.execute("PRAGMA table_info(tags)")):
+                tag_columns = {column["name"] for column in db.execute("PRAGMA table_info(tags)")}
+                if "created_at" not in tag_columns:
                     db.execute("ALTER TABLE tags ADD COLUMN created_at REAL NOT NULL DEFAULT 0")
+                if "color" not in tag_columns:
+                    db.execute("ALTER TABLE tags ADD COLUMN color TEXT")
+                uncolored = db.execute("SELECT id FROM tags WHERE color IS NULL ORDER BY rowid").fetchall()
+                if uncolored:
+                    used = {row[0] for row in db.execute("SELECT color FROM tags WHERE color IS NOT NULL")}
+                    for tag in uncolored:
+                        color = _unused_tag_color(used)
+                        db.execute("UPDATE tags SET color = ? WHERE id = ?", (color, tag["id"]))
+                        used.add(color)
                 db.execute("""
                     CREATE TABLE IF NOT EXISTS timeline_tags (
                         node_id TEXT NOT NULL REFERENCES timeline(id) ON DELETE CASCADE,
@@ -531,24 +571,54 @@ class Drafts:
             tag_id = _node_id(tag_id)
         with closing(self._connect()) as db:
             return [dict(row) for row in db.execute("""
-                SELECT id, name FROM tags WHERE (? IS NULL OR id = ?) AND (? = '' OR instr(name_key, ?) > 0)
+                SELECT id, name, color FROM tags WHERE (? IS NULL OR id = ?) AND (? = '' OR instr(name_key, ?) > 0)
                 ORDER BY created_at DESC, rowid DESC
             """, (tag_id, tag_id, key, key))]
 
-    def save_tag(self, name, tag_id=None):
-        name = _tag_text(name)
+    @staticmethod
+    def _insert_tag(db, name, color=None):
+        if color is None:
+            used = {row[0] for row in db.execute("SELECT color FROM tags WHERE color IS NOT NULL")}
+            color = _unused_tag_color(used)
+        tag_id = uuid.uuid4().hex
+        db.execute("INSERT INTO tags (id, name, name_key, created_at, color) VALUES (?, ?, ?, ?, ?)",
+                   (tag_id, name, name.translate(_TAG_CASE), time.time(), color))
+        return {"id": tag_id, "name": name, "color": color}
+
+    def save_tag(self, name=None, tag_id=None, *, color=None):
+        if tag_id is None or name is not None:
+            name = _tag_text(name)
+        elif color is None:
+            raise ValueError("请提供标签名称或颜色")
+        if color is not None:
+            color = _tag_color(color)
         try:
             with closing(self._connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
                 if tag_id is None:
-                    tag_id = uuid.uuid4().hex
-                    db.execute("INSERT INTO tags (id, name, name_key, created_at) VALUES (?, ?, ?, ?)",
-                               (tag_id, name, name.translate(_TAG_CASE), time.time()))
-                elif not db.execute("UPDATE tags SET name = ?, name_key = ? WHERE id = ?",
-                                    (name, name.translate(_TAG_CASE), _node_id(tag_id))).rowcount:
+                    return self._insert_tag(db, name, color)
+                tag_id = _node_id(tag_id)
+                key = name.translate(_TAG_CASE) if name is not None else None
+                updated = db.execute("""
+                    UPDATE tags SET name = coalesce(?, name), name_key = coalesce(?, name_key),
+                                    color = coalesce(?, color) WHERE id = ?
+                """, (name, key, color, tag_id))
+                if not updated.rowcount:
                     raise DraftImageMissing("找不到这个标签")
+                return dict(db.execute("SELECT id, name, color FROM tags WHERE id = ?", (tag_id,)).fetchone())
         except sqlite3.IntegrityError as exc:
             raise ValueError("已有同名标签") from exc
-        return {"id": tag_id, "name": name}
+
+    def create_capture_tag(self, name):
+        name = _tag_text(name)
+        key = _capture_tag_key(name)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("SELECT id, name, color FROM tags ORDER BY created_at DESC, rowid DESC")
+            for tag in rows:
+                if _capture_tag_key(tag["name"]) == key:
+                    return dict(tag)
+            return self._insert_tag(db, name)
 
     def delete_tag(self, tag_id):
         with closing(self._connect()) as db, db:
@@ -572,13 +642,15 @@ class Drafts:
             return {}
         placeholders = ",".join("?" for _ in node_ids)
         rows = db.execute(f"""
-            SELECT link.node_id, tags.id, tags.name FROM timeline_tags AS link
+            SELECT link.node_id, tags.id, tags.name, tags.color FROM timeline_tags AS link
             JOIN tags ON tags.id = link.tag_id WHERE link.node_id IN ({placeholders})
             ORDER BY tags.created_at DESC, tags.rowid DESC
         """, node_ids)
         result = {}
         for row in rows:
-            result.setdefault(row["node_id"], []).append({"id": row["id"], "name": row["name"]})
+            result.setdefault(row["node_id"], []).append({
+                "id": row["id"], "name": row["name"], "color": row["color"],
+            })
         return result
 
     def set_node_tags(self, node_id, tag_ids, *, new_tag_name=None):
@@ -592,12 +664,9 @@ class Drafts:
                 name = _tag_text(new_tag_name)
                 if not isinstance(tag_ids, list):
                     raise ValueError("请提供标签编号列表")
-                key = name.translate(_TAG_CASE)
-                db.execute("""
-                    INSERT INTO tags (id, name, name_key, created_at) VALUES (?, ?, ?, ?)
-                    ON CONFLICT(name_key) DO NOTHING
-                """, (uuid.uuid4().hex, name, key, time.time()))
-                tag_ids = [*tag_ids, db.execute("SELECT id FROM tags WHERE name_key = ?", (key,)).fetchone()[0]]
+                existing = db.execute("SELECT id FROM tags WHERE name_key = ?", (name.translate(_TAG_CASE),)).fetchone()
+                tag = existing if existing is not None else self._insert_tag(db, name)
+                tag_ids = [*tag_ids, tag["id"]]
             self._set_tags(db, node_id, tag_ids)
             tags = self._tags_for(db, [node_id]).get(node_id, [])
         return self._metadata(node, tags)
