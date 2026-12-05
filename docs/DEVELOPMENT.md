@@ -18,6 +18,7 @@ code -C "$PWD"
 | 位置 | 职责 |
 | --- | --- |
 | `focus/server.py` | `python -m focus.server` 的入口，装配采集、存储和 Windows 桌面桥接，提供本机 HTTP 与静态资源 |
+| `focus/windows_supervisor.py` | Windows 后台启动入口，监控服务进程并在异常退出后重启 |
 | `focus/events.py`、`focus/native.py` | Windows 键鼠原始事件与会话锁定状态 |
 | `focus/tracker.py` | 主库、状态观测、时间段推导和统计 |
 | `focus/drafts.py`、`focus/mcp.py` | 截图及备注、标签、标注和搜索的持久化逻辑，以及调用这些能力的 MCP 工具 |

@@ -530,17 +530,25 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": "保存失败，请查看本机服务日志"}, 500)
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(description="工作专注时间：本机采集与网页服务")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data", type=Path, default=ROOT / "data" / "focus.sqlite3")
     parser.add_argument("--open", action="store_true")
     parser.add_argument("--no-focus-collector", action="store_true", help="为独立预览关闭专注采集")
     parser.add_argument("--no-screenshot-hotkey", action="store_true", help="禁用 Windows 全局截图快捷键，保留剪贴板")
-    args = parser.parse_args()
-    args.data.parent.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(filename=args.data.parent / "service.log", level=logging.INFO,
+    return parser.parse_args()
+
+
+def configure_logging(data):
+    data.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=data.parent / "service.log", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
+
+
+def main():
+    args = parse_args()
+    configure_logging(args.data)
     with ExitStack() as cleanup:
         tracker = cleanup.enter_context(closing(Tracker(args.data)))
         server = cleanup.enter_context(Server(("127.0.0.1", args.port), tracker))
@@ -576,4 +584,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        logging.exception("Focus Time 服务异常退出")
+        raise SystemExit(1)
