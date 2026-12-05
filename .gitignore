@@ -4,3 +4,6 @@ data/
 .runtime/
 .venv/
 
+
+/desktop/target/
+/desktop/src-tauri/gen/

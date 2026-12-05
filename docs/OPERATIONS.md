@@ -1,6 +1,33 @@
 # 正式运行与维护
 
-## 源码和数据位置
+## Windows 桌面安装和发布
+
+Windows x64 桌面安装程序从[私有 GitHub Releases](https://github.com/Mingll22/focus-time/releases)下载，当前用户安装。应用和安装程序的 Authenticode 状态以该 Release 的发布说明及 `Get-AuthenticodeSignature` 为准。WebView2 缺失时由安装程序运行 Microsoft Evergreen bootstrapper。
+
+应用默认使用 `%LOCALAPPDATA%\com.mingll.focus-time`。更新前从托盘退出并准备完整备份。卸载时保留应用数据可在重装后继续使用。同一用户下安装可以复用目录中的数据库、截图和设置。
+
+桌面版登录自启由设置开关控制，通过当前用户 Run 项以 `--background` 启动。正常退出从托盘操作。Windows 应用重启由 WER 处理，适用于至少运行 60 秒后发生的未处理异常或无响应，且可以需要用户同意。任务管理器终止、正常退出和系统更新不适用本应用的恢复注册。[Windows RegisterApplicationRestart](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-registerapplicationrestart)
+
+### 桌面版备份、导出和重算
+
+从实际安装目录在 PowerShell 执行。选择新输出位置。完整备份前从托盘退出，备份包含主库、截图子库、受管图片和应用数据设置。
+
+```powershell
+$focusData = Join-Path $env:LOCALAPPDATA 'com.mingll.focus-time'
+$focusSource = Join-Path $focusData 'focus.sqlite3'
+$focusOutput = Join-Path $env:USERPROFILE ('focus-time-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+Start-Process .\focus-time.exe -Wait -ArgumentList ('--backup --source "{0}" --output "{1}"' -f $focusSource, $focusOutput)
+Start-Process .\focus-time.exe -Wait -ArgumentList ('--export-events --source "{0}" --output "{1}.jsonl.gz"' -f $focusSource, $focusOutput)
+Start-Process .\focus-time.exe -Wait -ArgumentList ('--replay --source "{0}" --output "{1}.sqlite3" --idle-minutes 10' -f $focusSource, $focusOutput)
+```
+
+重算输出独立数据库，原始观测和键鼠事件保留。恢复完整备份前关闭桌面进程，将当前数据目录移走留作回退，再把备份中的数据库及相邻截图目录恢复到原路径。原有 Python 数据可继续由旧版和旧自启入口使用。要切换正式采集时，先停用相应旧版实例，再选用新版本和经过核对的副本。
+
+### GitHub 发布
+
+任务 PR 先合入 `dev`。核对发布范围与已验收提交，再用发布 PR 推广到 `main`。从实际合入 `main` 的提交按[开发与验收](DEVELOPMENT.md#windows-桌面开发)构建。使用对应版本标签发布 Windows x64 NSIS 安装程序，核对标签的提交、Release 状态、安装文件及下载权限。正式服务运行加载另行执行。
+
+## Python 版正式环境的源码和数据位置
 
 项目容器在本机的 WSL 入口是 `~/data/focus-time`。Windows 的实际 F 盘路径可在 WSL 用 `wslpath -w "$(realpath "$HOME/data/focus-time")"` 查询。
 

@@ -1,1 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><defs><linearGradient id="b" x2=".9" y2="1"><stop stop-color="#68ac88"/><stop offset="1" stop-color="#287153"/></linearGradient></defs><circle cx="24" cy="24" r="23" fill="url(#b)"/><circle cx="24" cy="24" r="15" fill="#fff" opacity=".28"/><path d="M24 11a13 13 0 0 0 0 26V24z" fill="#fff"/><path d="M25 13v12l8 5" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><path d="m15 11 3 4M36 27l-4 1" stroke="#bfdec9" stroke-width="2" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      <defs><clipPath id="body"><path d="M62 17Q85 17 99 28L91 33L83 32L89 39L108 43Q118 53 118 70Q118 108 66 112Q38 112 21 96Q9 84 11 62Q13 38 36 24Q48 17 62 17Z" transform="rotate(-6 64 64)"/></clipPath></defs>
+      <path d="M62 17Q85 17 99 28L91 33L83 32L89 39L108 43Q118 53 118 70Q118 108 66 112Q38 112 21 96Q9 84 11 62Q13 38 36 24Q48 17 62 17Z" transform="rotate(-6 64 64)" fill="#267157"/>
+      <g clip-path="url(#body)">
+        <path d="" fill="#559C81"/>
+        <path d="M49 81Q45 77 49 71L75 40Q79 35 84 38Q89 41 85 47L62 82Q57 89 51 84Z" fill="#F4F7F1" fill-rule="evenodd"/>
+      </g></svg>

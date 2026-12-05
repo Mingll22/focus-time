@@ -1,10 +1,10 @@
 # Focus Time
 
-项目是个人 Windows 本机专注时间记录工具。Python 标准库负责后台采集、SQLite 与 HTTP，`web/` 使用原生 HTML、CSS 和 JavaScript。
+项目是个人 Windows 本机专注时间记录工具。`desktop/` 包含 Rust 业务层和 Tauri 2 Windows 应用，`web/` 是共用的原生 HTML、CSS 和 JavaScript。Python 版保留给当前旧版运行环境和迁移对照。
 
 ## 开发约定
 
-- 从 WSL `code` Profile 进入 `~/data/focus-time/dev`，先核实分支、工作树和运行来源。独立任务检出放在同级 `tasks/`，任务 PR 通过私有 `origin` 合入 `dev`。正式 `main/` 加载和发布按对应授权执行。
+- 从 WSL `code` Profile 进入 `~/data/focus-time/dev`，先核实分支、工作树和运行来源。独立任务检出放在同级 `tasks/`，任务 PR 通过私有 `origin` 合入 `dev`。正式 Release 和旧版 `main/` 运行环境的切换按各自授权执行。
 - 开发验证使用临时库。普通预览用独立端口、独立 `--data` 与 `--no-focus-collector`。Windows 原生验证按受影响功能执行，页面联调用 Chrome DevTools MCP。按用户要求合入 `dev` 后，完成验收并关闭本次工作对应的预览，确认端口释放。
 - 先记录原始事件与状态观测，再派生专注时段。鼠标移动不采集也不计为活跃。设置变更适用于后续观测，历史重算使用独立输出。真实库、原始导出和运行产物保存在本机。
 

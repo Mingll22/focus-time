@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Focus Time 截图</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/desktop-transport.js" defer></script>
+  <script src="/screenshot_editor.js" defer></script>
+  <script src="/capture.js" defer></script>
+</head>
+<body class="capture-window">
+  <dialog class="screenshot-viewer" id="capture-viewer" aria-label="编辑截图"></dialog>
+  <dialog id="capture-confirm" aria-labelledby="capture-confirm-title">
+    <h2 id="capture-confirm-title"></h2>
+    <div class="dialog-actions">
+      <button type="button" class="button quiet" id="capture-continue">继续编辑</button>
+      <button type="button" class="button primary" id="capture-discard">放弃</button>
+    </div>
+  </dialog>
+  <p id="capture-failure" role="alert"></p>
+</body>
+</html>

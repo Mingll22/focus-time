@@ -247,7 +247,7 @@ function drawScreenshotMark(context, mark) {
   context.stroke();
 }
 
-function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
+function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnchanged=false}) {
   const icon = name => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${screenshotGlyphs[name]}"/></svg>`;
   const control = (action, title, body, attrs = '', kind = '') =>
     `<button type="button" class="icon-button ${kind}" data-viewer="${action}" aria-label="${title}" title="${title}" ${attrs}>${body}</button>`;
@@ -335,7 +335,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
     }
     get('undo').disabled = busy || Boolean(pointer) || !undoActions.length;
     get('remove').disabled = busy || Boolean(pointer) || !selectedShape;
-    get('save').disabled = busy || Boolean(pointer) || !ready || !hasChanges();
+    get('save').disabled = busy || Boolean(pointer) || !ready || (!allowUnchanged && !hasChanges());
     get('close').disabled = busy;
   }
 
@@ -661,7 +661,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
   async function save() {
     if (busy || pointer || !ready) return;
     finishText();
-    if (!undoActions.length) return;
+    if (!allowUnchanged && !undoActions.length) return;
     busy = true;
     error.textContent = '';
     paintTools();
@@ -778,7 +778,10 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction}) {
           source = record.url.split('?')[0] + '?editor=' + version;
         }
       }
-      image.src = source;
+      const imageUrl = typeof focusImageUrl === 'function' ? focusImageUrl(source) : source;
+      if (imageUrl !== source) image.crossOrigin = 'anonymous';
+      else image.removeAttribute('crossorigin');
+      image.src = imageUrl;
       await image.decode();
       if (opening !== session || !dialog.open) return;
       image.hidden = sourceMime === 'image/gif';

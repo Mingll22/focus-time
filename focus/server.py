@@ -338,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(tracker.event_page(start, end, table, after, order))
                 else:
                     raise ValueError("view 须为 raw 或 activity")
-            elif path.path in ("/", "/index.html", "/app.js", "/draft.js", "/screenshot_editor.js", "/vendor/markdown-it.js", "/styles.css", "/favicon.svg"):
+            elif path.path in ("/", "/index.html", "/app.js", "/draft.js", "/desktop-transport.js", "/screenshot_editor.js", "/vendor/markdown-it.js", "/styles.css", "/favicon.svg"):
                 file = ROOT / "web" / ("index.html" if path.path == "/" else path.path[1:])
                 if not file.exists():
                     self.json({"message": "采集与统计服务已启动", "status": "/api/status", "report": "/api/report"})

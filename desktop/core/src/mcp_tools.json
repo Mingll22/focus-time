@@ -1,0 +1,755 @@
+[
+  {
+    "name": "list_screenshot_timeline",
+    "title": "读取截图时间轴",
+    "description": "可按日期范围、编号、是否有备注、备注关键词、涂鸦文字和标签筛选，组合条件取交集。结果按时间倒序排列。用 limit 显式限制本页结果条数，普通查询最多 50 条，内联图片最多 5 条。统计用 count_only，整理备注用 notes_only。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Exact record number."
+        },
+        "start": {
+          "type": "string",
+          "description": "Inclusive Beijing date or offset-aware RFC3339 timestamp; pair with end."
+        },
+        "end": {
+          "type": "string",
+          "description": "Inclusive Beijing date or offset-aware RFC3339 timestamp; pair with start."
+        },
+        "has_note": {
+          "type": "boolean",
+          "description": "true 仅返回有非空白备注的记录，false 仅返回无备注或备注纯空白的记录。省略时不限。"
+        },
+        "unread": {
+          "type": "boolean",
+          "description": "筛选未读或已读节点。省略时不限。"
+        },
+        "keyword": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "匹配备注或任一文本涂鸦包含的文字，忽略关键词首尾空白和 ASCII 大小写。可与日期、编号及是否有备注组合。"
+        },
+        "tag": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "匹配包含该文字的任一标签名，忽略英文大小写与首尾空白。留空时查询全部标签和无标签记录。"
+        },
+        "before": {
+          "type": "string",
+          "description": "Cursor returned by a prior call with the same filters."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "本页最多返回多少条记录。默认 20 条，范围 1–50；include_images=true 时默认与上限均为 5。"
+        },
+        "include_images": {
+          "type": "boolean",
+          "default": false
+        },
+        "count_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "只返回符合筛选的总数，忽略 limit；请省略 before 且关闭 notes_only 和 include_images。"
+        },
+        "notes_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "每条仅返回 sequence、created_at 和 note，可分页；请关闭 include_images。"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "sequence": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "note": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "sequence",
+                      "created_at",
+                      "note"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "sequence": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "note": {
+                        "type": "string"
+                      },
+                      "image": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "required": [
+                          "name",
+                          "url"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "content_index": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "error": {
+                            "type": "string",
+                            "enum": [
+                              "inline_size_limit",
+                              "unavailable"
+                            ]
+                          }
+                        }
+                      },
+                      "note_revision": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "tags": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "unread": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "sequence",
+                      "created_at",
+                      "note",
+                      "image",
+                      "note_revision",
+                      "tags",
+                      "unread"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "next_before": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "items",
+            "next_before"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "count"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "update_screenshot_timeline_node",
+    "title": "更新时间轴节点",
+    "description": "新建、更新或删除记录。省略 sequence 时新建；带序号仅修改传入字段。只有同时明确传空备注、空标签和空图片才删除整个节点。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "created_at": {
+          "type": "string",
+          "description": "带明确时区偏移的 RFC3339 时间；省略时使用当前时间。"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "为一次新建生成唯一键；只在以相同内容重试该请求时复用。"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mimeType",
+                "data"
+              ],
+              "properties": {
+                "mimeType": {
+                  "type": "string",
+                  "enum": [
+                    "image/png",
+                    "image/jpeg",
+                    "image/gif",
+                    "image/bmp"
+                  ]
+                },
+                "data": {
+                  "type": "string",
+                  "description": "图片原始字节的 Base64，最多 8 MiB。"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "完整替换受管图片，传 null 移除；省略保持当前图片。"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expected_note_revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "普通列表或上次写入返回的 note_revision。版本不一致时拒绝修改。"
+        },
+        "tag_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "description": "提交完整标签编号集合。传 [] 清空标签，省略保持现有标签。"
+        },
+        "unread": {
+          "type": "boolean",
+          "description": "true 标记未读，false 标记已读。"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sequence": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "created_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "note": {
+              "type": "string"
+            },
+            "image": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "url"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "content_index": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "inline_size_limit",
+                    "unavailable"
+                  ]
+                }
+              }
+            },
+            "note_revision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "unread": {
+              "type": "boolean"
+            },
+            "tag_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              }
+            }
+          },
+          "required": [
+            "sequence",
+            "created_at",
+            "note",
+            "image",
+            "note_revision",
+            "tags",
+            "unread",
+            "tag_ids"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sequence": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "deleted": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "sequence",
+            "deleted"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "manage_screenshot_tags",
+    "title": "管理截图时间轴标签",
+    "description": "省略 name 和 color 时查询标签。提供 name 且无 id 时新建标签，带 id 时修改名称或颜色，带 id 且只提供空名称时删除标签和关联。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "keyword": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "按标签名子串查询，留空查询全部。"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "color"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "color"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "deleted": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "id",
+            "deleted"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_screenshot_timeline_node",
+    "title": "新建截图时间轴节点",
+    "description": "新建备注或图片节点，可指定带时区的创建时间。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "备注文本，最多 2000 字符。"
+        },
+        "created_at": {
+          "type": "string",
+          "description": "带明确时区偏移的 RFC3339 时间；省略时使用当前时间。"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "为一次新建生成唯一键；只在以相同内容重试该请求时复用。"
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mimeType",
+            "data"
+          ],
+          "properties": {
+            "mimeType": {
+              "type": "string",
+              "enum": [
+                "image/png",
+                "image/jpeg",
+                "image/gif",
+                "image/bmp"
+              ]
+            },
+            "data": {
+              "type": "string",
+              "description": "图片原始字节的 Base64，最多 8 MiB。"
+            }
+          }
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "note": {
+          "type": "string"
+        },
+        "image": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "url"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "content_index": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "error": {
+              "type": "string",
+              "enum": [
+                "inline_size_limit",
+                "unavailable"
+              ]
+            }
+          }
+        },
+        "note_revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "sequence",
+        "created_at",
+        "note",
+        "image",
+        "note_revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "update_screenshot_timeline_note",
+    "title": "修改时间轴备注",
+    "description": "按编号完整替换备注。可提供读取到的 expected_note_revision 以防止覆盖新修改。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sequence",
+        "note"
+      ],
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "expected_note_revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "普通列表或上次写入返回的 note_revision。版本不一致时拒绝修改。"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "note": {
+          "type": "string"
+        },
+        "image": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "url"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "content_index": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "error": {
+              "type": "string",
+              "enum": [
+                "inline_size_limit",
+                "unavailable"
+              ]
+            }
+          }
+        },
+        "note_revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "sequence",
+        "created_at",
+        "note",
+        "image",
+        "note_revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_screenshot_timeline_node",
+    "title": "删除时间轴节点",
+    "description": "按编号永久删除记录及其受管图片。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sequence"
+      ],
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "deleted": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "sequence",
+        "deleted"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]
