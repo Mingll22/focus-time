@@ -13,7 +13,36 @@ code -C "$PWD"
 
 从确认的 `dev` 基线建任务分支，完成本地验证后向私有 `origin` 提交以 `dev` 为目标的 PR。经授权合入后完成验收并关闭本任务预览。发布与正式运行加载见[正式运行与维护](OPERATIONS.md)。
 
-## 源码职责与依赖
+## Windows 桌面开发
+
+需要 Rust MSVC x64 工具链、Visual Studio C++ Build Tools、Windows SDK 和 WebView2。Tauri CLI 版本锁在 `desktop/build-windows.ps1`，Rust 依赖锁在 `desktop/Cargo.lock`。静态网页无需安装前端运行时依赖。
+
+| 位置 | 职责 |
+| --- | --- |
+| `desktop/core/` | SQLite、采集派生、报告、时间轴、数据管理及 MCP 工具 |
+| `desktop/src-tauri/src/app/` | Tauri 请求、托盘应用生命周期、可选 HTTP 和 MCP |
+| `desktop/src-tauri/src/windows/` | Windows 输入、会话状态、截图、锁定键提示、剪贴板和自启 |
+| `web/` | 共用的统计、时间轴、设置与截图编辑器 |
+
+从检出根目录验证业务层和共用页面。在 Windows PowerShell 编译 x64 候选。
+
+```powershell
+cargo test --locked --manifest-path desktop/Cargo.toml -p focus-time-core
+node --test "tests/test_web*.js"
+Set-Location desktop
+.\build-windows.ps1
+```
+
+本机 Release 构建输出到 `desktop/target/x86_64-pc-windows-msvc/release/`，安装包在其 `bundle/nsis/` 下。隔离预览为每个候选选择单独数据目录、图像目录、端口和热键。启动前用 `Get-NetTCPConnection` 检查候选端口，启动后从设置读回实际注册的快捷键。
+
+```powershell
+$focusPreview = Join-Path $env:TEMP ('focus-time-preview-' + [guid]::NewGuid())
+.\target\x86_64-pc-windows-msvc\release\focus-time.exe --data-dir $focusPreview --port 18765 --hotkey Ctrl+Alt+Shift+F8
+```
+
+可加 `--no-focus-collector` 验收已有数据，可加 `--background` 验收直接启动托盘。默认无 TCP 监听。启用浏览器或 MCP 时只检查候选端口。采样增长、锁屏和休眠、自启、剪贴板、安装升级卸载及性能须在 Windows 交互会话验收。结束时从候选托盘退出并复查候选端口。
+
+## Python 版源码与对照
 
 | 位置 | 职责 |
 | --- | --- |
