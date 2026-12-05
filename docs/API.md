@@ -28,8 +28,8 @@
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /api/draft/timeline?before=...` | 读取时间倒序截图和备注，记录含持久递增的 `sequence`，同时返回 Windows 桌面桥接状态。用 `next_before` 继续翻页，`limit` 默认 30，最多 100。可同时传 `start`、`end`（含首尾的北京时间 `YYYY-MM-DD`）筛选日期，`q` 匹配备注或任一图片文字标注的字面子串（忽略 ASCII 大小写），`has_note=true` 或 `has_note=false` 筛选有无非空白备注。可传 `unread=true` 或 `unread=false` 筛选未读或已读，省略时不限。`tag` 筛选标签名子串，`tag_id` 匹配指定标签。记录返回 `unread`、`note_revision` 和 `tags` |
-| `GET /api/draft/tags` / `POST /api/draft/tags` | 列出标签，或提交 `name` 创建、`id` 加 `name` 重命名 |
+| `GET /api/draft/timeline?before=...` | 读取时间倒序截图和备注，记录含持久递增的 `sequence`，同时返回 Windows 桌面桥接状态。用 `next_before` 继续翻页，`limit` 默认 30，最多 100。可同时传 `start`、`end`（含首尾的北京时间 `YYYY-MM-DD`）筛选日期，`q` 匹配备注或任一图片文字标注的字面子串（忽略 ASCII 大小写），`has_note=true` 或 `has_note=false` 筛选有无非空白备注。可传 `unread=true` 或 `unread=false` 筛选未读或已读，省略时不限。`tag` 筛选标签名子串，`tag_id` 匹配指定标签。记录返回 `unread`、`note_revision` 和 `tags`，标签对象含 `id`、`name` 和 `color` |
+| `GET /api/draft/tags` / `POST /api/draft/tags` | 列出标签，或提交 `name` 创建、带 `id` 更新名称或颜色。`color` 使用 `#RRGGBB`。新建时省略颜色会优先分配未使用的颜色，修改时省略会保留已存颜色 |
 | `POST /api/draft/tags/delete` / `POST /api/draft/timeline/tags` | 按 `id` 删除标签，或用记录 `id` 和 `tag_ids` 保存记录的完整标签集合。传空列表清除关联，可同时提供 `new_tag_name` 创建并关联标签 |
 | `POST /api/draft/timeline/create` | 接收 `{"note":"…"}`，新建可稍后附图的文字记录，备注须有非空白内容 |
 | `POST /api/draft/import` | 接收 `{"path":"…"}` 或原始图片字节，可在查询中提供 `name`。指定 `id` 时添加到已有文字记录。JSON 可包含 `note`，图片字节上传可用 `X-Focus-Note` 传递百分号编码的备注，随图片一并保存。新建图片记录可明确传空备注 |
@@ -71,7 +71,7 @@ MCP 初始化会说明当前启用工具能处理的时间轴任务。普通列�
 | 工具 | 参数与行为 |
 | --- | --- |
 | `update_screenshot_timeline_node` | 省略 `sequence` 新建，带编号时更新提供的字段。支持 `note`、`tag_ids`、`unread`、`image`。图片可为包含 `mimeType`、`data` 的 PNG、JPEG、GIF、BMP 内联 Base64 或 `null`（移除），解码后最多 8 MiB |
-| `manage_screenshot_tags` | 省略 `name` 列出标签，可组合 `id` 与 `keyword` 筛选。有名称无编号时新建，带编号时重命名。明确传入空名称与编号时删除标签及关联 |
+| `manage_screenshot_tags` | 省略 `name` 和 `color` 时列出标签，可组合 `id` 与 `keyword` 筛选。提供名称且无编号时新建，带编号时可修改名称或 `#RRGGBB` 格式的 `color`。只传空名称与编号时删除标签及关联 |
 
 节点新建时可提供带时区的 RFC 3339 `created_at` 和最长 128 字符的 `idempotency_key`，至少提供图片或非空备注。同一逻辑请求重试时使用相同键与内容。更新时可提供 `expected_note_revision` 检查备注版本。只有带编号并同时提交 `note=""`、`tag_ids=[]` 和 `image=null` 才删除整个节点。单项清空会保留节点。新建和更新返回记录编号、时间、版本、备注、标签、图片信息及未读状态，删除返回编号和 `deleted`。
 

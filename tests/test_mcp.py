@@ -554,6 +554,9 @@ class McpHttpTests(unittest.TestCase):
             return {"mimeType": mime, "data": base64.b64encode(data).decode()}
 
         tag = tags(name="复盘")
+        self.assertRegex(tag["color"], r"^#[0-9a-f]{6}$")
+        tag = tags(id=tag["id"], color="#9368C1")
+        self.assertEqual(tag["color"], "#9368c1")
         self.assertEqual(tags(keyword="复")["items"], [tag])
         first = node(note="新建的备注", image=image("image/png", png()), idempotency_key="aggregate-first",
                      tag_ids=[tag["id"]], unread=False)["structuredContent"]

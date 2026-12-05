@@ -235,6 +235,41 @@ function mountScreenshotDivider(get) {
   };
 }
 
+function screenshotTagColor(value) {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : '';
+}
+
+function screenshotTagChip(tag, escapeHTML) {
+  const label = escapeHTML(tag.name);
+  return `<span class="screenshot-tag-chip" data-tag-color="${screenshotTagColor(tag.color)}" data-tip="${label}">${label}</span>`;
+}
+
+function paintScreenshotTagColors(root) {
+  for (const chip of root.querySelectorAll('[data-tag-color]')) {
+    const color = screenshotTagColor(chip.dataset.tagColor);
+    if (!color) continue;
+    const [red, green, blue] = [1, 3, 5].map(offset => {
+      const channel = parseInt(color.slice(offset, offset + 2), 16) / 255;
+      return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+    });
+    const luminance = .2126 * red + .7152 * green + .0722 * blue;
+    chip.style.setProperty('--tag-background', color);
+    chip.style.setProperty('--tag-ink', luminance >= .179 ? '#000' : '#fff');
+  }
+}
+
+function screenshotRecordTagLine(tags, escapeHTML) {
+  if (!tags.length) return '<span class="screenshot-record-tag-line" aria-hidden="true"></span>';
+  const all = escapeHTML(tags.map(tag => tag.name).join('、'));
+  function group(limit, widthClass) {
+    const remaining = tags.length - limit;
+    const chips = tags.slice(0, limit).map(tag => screenshotTagChip(tag, escapeHTML)).join('');
+    const more = remaining > 0 ? `<span class="screenshot-record-tag-more" data-tip="${all}">+${remaining}</span>` : '';
+    return `<span class="screenshot-record-tags ${widthClass}">${chips}${more}</span>`;
+  }
+  return `<span class="screenshot-record-tag-line">${group(2, 'screenshot-record-tags-wide')}${group(1, 'screenshot-record-tags-narrow')}</span>`;
+}
+
 function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, record, refresh, save}) {
   const dialog = get('tag-dialog');
   const list = get('tag-list');
@@ -264,12 +299,15 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
       return item
         ? `<label class="screenshot-tag-row screenshot-tag-option">
           <input class="sr-only" type="checkbox" value="${tag.id}" ${selected.has(tag.id) ? 'checked' : ''}>
-          <span class="screenshot-tag-mark" aria-hidden="true">${icon('check')}</span><span>${label}</span>
+          <span class="screenshot-tag-mark" aria-hidden="true">${icon('check')}</span>${screenshotTagChip(tag, escapeHTML)}
         </label>`
         : `<div class="screenshot-tag-row"><span>${label}</span>
+          <input type="color" class="screenshot-tag-color" data-color-id="${tag.id}" value="${screenshotTagColor(tag.color)}"
+            aria-label="修改 ${label} 的颜色" data-tip="修改标签颜色">
           <button class="icon-button" type="button" data-rename="${tag.id}" aria-label="重命名 ${label}">${icon('pencil')}</button>
           <button class="icon-button" type="button" data-remove="${tag.id}" aria-label="删除 ${label}">${icon('trash')}</button></div>`;
     }).join('') || `<p class="subtle tag-empty">${!loaded ? '正在读取标签…' : query ? '没有匹配的标签' : '暂无标签'}</p>`;
+    paintScreenshotTagColors(existing);
   }
 
   function editTag(tag) {
@@ -335,7 +373,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
       else tags = [result, ...tags];
       loaded = true;
       paintList();
-      refresh(tags);
+      refresh(tags, result.deleted || Object.hasOwn(body, 'name'));
       return true;
     } catch (error) {
       message(error.message, true);
@@ -366,8 +404,17 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     if (loaded) paintList();
   });
   cancelEdit.addEventListener('click', () => { editTag(); name.focus(); });
-  existing.addEventListener('change', event => {
-    if (event.target.matches('input[type=checkbox]')) {
+  existing.addEventListener('change', async event => {
+    const input = event.target;
+    if (input.matches('input[type=color][data-color-id]')) {
+      const tag = tags.find(candidate => candidate.id === input.dataset.colorId);
+      if (!tag || tag.color === input.value) return;
+      if (await mutate('/api/draft/tags', {id:tag.id, color:input.value})) {
+        existing.querySelector(`[data-color-id="${tag.id}"]`)?.focus({preventScroll:true});
+      } else {
+        input.value = tag.color;
+      }
+    } else if (input.matches('input[type=checkbox]')) {
       const {value, checked} = event.target;
       if (checked) selected.add(value);
       else selected.delete(value);
@@ -478,7 +525,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let selectionBusy = false;
   let deleting = null;
   let native = {};
-  let renderedList;
+  let renderedList, renderedTags;
   let draftReady = false;
   let draftRevision;
   let draftWrite;
@@ -766,6 +813,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
               ${item.unread ? '<span class="screenshot-unread">未读</span>' : ''}
             </span>
             <span class="screenshot-summary" title="${escapeHTML(summary)}">${escapeHTML(summary)}</span>
+            ${screenshotRecordTagLine(item.tags ?? [], escapeHTML)}
           </span>
         </button>
       </li>`;
@@ -778,6 +826,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     renderedList = markup;
     const scrollTop = scroll.scrollTop;
     list.innerHTML = markup;
+    paintScreenshotTagColors(list);
     scroll.scrollTop = scrollTop;
     if (focused) [...list.querySelectorAll('[data-focus]')].find(element => element.dataset.focus === focused)?.focus({preventScroll:true});
   }
@@ -793,8 +842,12 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const chips = get('tag-chips');
     const labels = item?.tags ?? [];
     chips.hidden = !labels.length;
-    const tagMarkup = labels.map(tag => `<span title="${escapeHTML(tag.name)}">${escapeHTML(tag.name)}</span>`).join('');
-    if (chips.innerHTML !== tagMarkup) chips.innerHTML = tagMarkup;
+    const tagMarkup = labels.map(tag => screenshotTagChip(tag, escapeHTML)).join('');
+    if (renderedTags !== tagMarkup) {
+      renderedTags = tagMarkup;
+      chips.innerHTML = tagMarkup;
+      paintScreenshotTagColors(chips);
+    }
 
     const edit = edits.get(active);
     const attachment = edit?.attachment;
@@ -1496,25 +1549,25 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   });
   mountTimelineTags(get, {request, escapeHTML, icon, confirmAction,
     record: () => recordFor(active),
-    refresh: tags => {
+    refresh: (tags, tagNamesChanged) => {
       mutation++;
       if (tags) {
         tagLoad = tagError = undefined;
         tagChoices = tags;
-        const names = new Map(tags.map(tag => [tag.id, tag]));
-        if (tagId && !names.has(tagId)) {
+        const tagsById = new Map(tags.map(tag => [tag.id, tag]));
+        if (tagId && !tagsById.has(tagId)) {
           tagFilterInput.value = '';
           applyTagSearch('', '');
-        } else if (tagId && tagFilterInput.value === tagFilter) {
-          tagFilterInput.value = tagFilter = names.get(tagId);
+        } else if (tagId && tagNamesChanged && tagFilterInput.value === tagFilter) {
+          tagFilterInput.value = tagFilter = tagsById.get(tagId).name;
         }
         for (const item of [...records.values(), ...(excludedActive ? [excludedActive] : [])]) {
-          if (item.tags?.length) storeSavedRecord({...item, tags:item.tags.map(tag => names.get(tag.id)).filter(Boolean)});
+          if (item.tags?.length) storeSavedRecord({...item, tags:item.tags.map(tag => tagsById.get(tag.id)).filter(Boolean)});
         }
       }
       paint();
-      // A rename may also make previously excluded records match.
-      if (tagFilter) {
+      // A name change may affect records beyond the loaded page.
+      if (tagFilter && tagNamesChanged) {
         pageController?.abort();
         pendingPage = null;
         records.clear();

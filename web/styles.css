@@ -465,7 +465,7 @@
 .screenshot-tag-search input:focus-visible {outline:none}
 .screenshot-tag-list {min-height:56px;max-height:40dvh;overflow:auto;overscroll-behavior:contain}
 .screenshot-tag-row {display:flex;align-items:center;gap:6px;min-height:42px;padding:4px;border-bottom:1px solid var(--line)}
-.screenshot-tag-option > span:last-child,.screenshot-tag-row:not(.screenshot-tag-option) > span {
+.screenshot-tag-row:not(.screenshot-tag-option) > span {
   flex:1;min-width:0;overflow-wrap:anywhere
 }
 .screenshot-tag-option {position:relative;border:1px solid transparent;border-radius:8px;cursor:pointer;padding-inline:8px;gap:9px}
@@ -488,6 +488,14 @@
 .screenshot-tag-mark .icon {width:12px;height:12px;visibility:hidden}
 .screenshot-tag-option:has(:checked) .screenshot-tag-mark {background:var(--blue);color:var(--on-accent,#fff);border-color:var(--blue)}
 .screenshot-tag-option:has(:checked) .screenshot-tag-mark .icon {visibility:visible}
+.screenshot-tag-color {
+  flex:none;width:34px;height:34px;border:1px solid var(--line);border-radius:8px;
+  background:var(--muted-bg);padding:5px;cursor:pointer
+}
+.screenshot-tag-color:hover {border-color:var(--blue)}
+.screenshot-tag-color::-webkit-color-swatch-wrapper {padding:0}
+.screenshot-tag-color::-webkit-color-swatch {border:0;border-radius:4px}
+.screenshot-tag-color::-moz-color-swatch {border:0;border-radius:4px}
 .screenshot-tag-row button {flex:none}
 .screenshot-tag-row button[data-remove] {color:var(--red)}
 .screenshot-tag-list .tag-empty {margin:10px 0}
@@ -501,8 +509,13 @@
 .screenshot-tag-add .icon {width:16px;height:16px}
 .screenshot-tag-add:hover:not(:disabled) {background:var(--blue-soft)}
 .screenshot-tag-add:disabled {opacity:.45}
-.screenshot-tag-chips span {flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  background:var(--blue-soft);color:var(--blue);border-radius:6px;padding:2px 8px;font-size:12px}
+.screenshot-tag-chip {
+  display:inline-block;min-inline-size:0;max-inline-size:100%;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;background:var(--tag-background,var(--blue-soft));color:var(--tag-ink,var(--blue));
+  border-radius:6px;padding:2px 8px;font-size:12px;font-weight:550
+}
+.screenshot-tag-chips .screenshot-tag-chip,.screenshot-tag-option > .screenshot-tag-chip {flex:none}
+.screenshot-tag-option > .screenshot-tag-chip {max-inline-size:calc(100% - 26px);white-space:normal}
 .screenshot-bar:has(.screenshot-search-slot[data-open]) :is(#screenshot-picked,#screenshot-copy-batch,#screenshot-export) {
   visibility:hidden
 }
@@ -616,6 +629,17 @@
 .screenshot-row.is-new .screenshot-record {color:var(--blue);font-size:13px}
 .screenshot-row.is-new .screenshot-text-thumb {color:var(--blue);background:var(--blue-soft);border-color:transparent}
 .screenshot-row-text {min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:1px}
+.screenshot-row:not(.is-new) .screenshot-row-text {container:screenshot-record-text / inline-size}
+.screenshot-record-tag-line {display:flex;align-items:center;min-block-size:17px;min-inline-size:0}
+.screenshot-record-tags {display:flex;align-items:center;gap:4px;min-inline-size:0;max-inline-size:100%}
+.screenshot-record-tags .screenshot-tag-chip {padding:0 5px;font-size:11px;line-height:17px}
+.screenshot-record-tags-wide .screenshot-tag-chip:nth-child(2) {flex:none;max-inline-size:66px}
+.screenshot-record-tag-more {flex:none;padding-inline:2px;color:var(--muted);font-size:11px;line-height:17px}
+.screenshot-record-tags-narrow {display:none}
+@container screenshot-record-text (max-width:116px) {
+  .screenshot-record-tags-wide {display:none}
+  .screenshot-record-tags-narrow {display:flex}
+}
 .screenshot-record-heading {
   display:flex;align-items:baseline;gap:6px;white-space:nowrap;
   font-size:12px;font-weight:650;font-variant-numeric:tabular-nums

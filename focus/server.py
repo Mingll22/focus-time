@@ -427,12 +427,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/draft/timeline/create":
             self.json(drafts.create_note(body.get("note", "")))
         elif path == "/api/draft/tags":
-            if set(body) == {"name"}:
-                self.json(drafts.save_tag(body["name"]))
-            elif set(body) == {"id", "name"} and isinstance(body["id"], str):
-                self.json(drafts.save_tag(body["name"], body["id"]))
-            else:
-                raise ValueError("请提供标签名称和可选编号")
+            if (set(body) - {"id", "name", "color"} or
+                    any(not isinstance(body[key], str) for key in body)):
+                raise ValueError("请提供有效的标签名称、颜色或编号")
+            self.json(drafts.save_tag(body.get("name"), body.get("id"), color=body.get("color")))
         elif path == "/api/draft/tags/delete":
             drafts.delete_tag(body.get("id"))
             self.json({"deleted": True})
