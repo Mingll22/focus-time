@@ -219,6 +219,7 @@ struct State {
     network: Mutex<network::Network>,
     capture: Mutex<Option<Vec<u8>>>,
     capture_encoding: std::sync::atomic::AtomicBool,
+    main_opening: std::sync::atomic::AtomicBool,
     indicator: Mutex<windows::indicator::Indicator>,
     _lock: File,
 }
@@ -234,27 +235,104 @@ fn log(root: &Path, message: &str) {
 }
 
 fn show_main(app: &AppHandle) -> Result<()> {
+    use std::sync::atomic::Ordering;
     if let Some(window) = app.get_webview_window(MAIN) {
-        window.show()?;
-        window.unminimize()?;
-        window.set_focus()?;
+        if window.is_minimized()? {
+            window.unminimize()?;
+        }
+        if window.is_visible()? {
+            window.set_focus()?;
+        }
         return Ok(());
     }
+    if app
+        .state::<State>()
+        .main_opening
+        .swap(true, Ordering::AcqRel)
+    {
+        return Ok(());
+    }
+    let app = app.clone();
+    // WebView2 creates its controller asynchronously through the Windows
+    // message pump. A tray callback must return before the builder can wait.
+    tauri::async_runtime::spawn_blocking(move || {
+        let outcome = build_main(&app);
+        app.state::<State>()
+            .main_opening
+            .store(false, Ordering::Release);
+        if let Err(error) = outcome {
+            windows::show_error(&format!("{error:#}"));
+        }
+    });
+    Ok(())
+}
+
+fn build_main(app: &AppHandle) -> Result<()> {
     let state = app.state::<State>();
-    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+    let dark = state.timeline.option("dark_frame")?.unwrap_or(false);
+    WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Focus Time")
         .inner_size(1200.0, 820.0)
         .min_inner_size(860.0, 640.0)
         .data_directory(state.root.join("webview"))
+        .visible(false)
+        .background_color(window_background(dark))
+        .browser_accelerator_keys(false)
         .on_navigation(|url| {
             matches!(url.scheme(), "tauri") || url.host_str() == Some("tauri.localhost")
         })
+        .on_page_load(move |window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                show_loaded(window, dark);
+            }
+        })
         .build()?;
-    windows::frame::style(
-        window.hwnd()?.0 as _,
-        state.timeline.option("dark_frame")?.unwrap_or(false),
-    );
     Ok(())
+}
+
+fn show_loaded(window: tauri::WebviewWindow, dark: bool) {
+    let result = (|| -> Result<()> {
+        if !window.is_visible()? {
+            let owner = window.clone();
+            window.with_webview(move |webview| {
+                let configured = unsafe {
+                    webview
+                        .controller()
+                        .CoreWebView2()
+                        .and_then(|core| core.Settings())
+                        .and_then(|settings| settings.SetAreDefaultContextMenusEnabled(false))
+                };
+                if let Err(error) = configured {
+                    log(
+                        &owner.app_handle().state::<State>().root,
+                        &format!("无法关闭 WebView2 默认菜单：{error}"),
+                    );
+                }
+            })?;
+            let state = window.app_handle().state::<State>();
+            windows::frame::style(
+                window.hwnd()?.0 as _,
+                state.timeline.option("dark_frame")?.unwrap_or(dark),
+            );
+            window.show()?;
+            window.set_focus()?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        log(
+            &window.app_handle().state::<State>().root,
+            &format!("显示 Focus Time 窗口失败：{error}"),
+        );
+    }
+}
+
+fn window_background(dark: bool) -> tauri::webview::Color {
+    if dark {
+        tauri::webview::Color(25, 33, 30, 255)
+    } else {
+        tauri::webview::Color(245, 246, 244, 255)
+    }
 }
 
 fn normalize_shortcut(value: &str) -> Result<String> {
@@ -361,21 +439,13 @@ fn start_capture(app: &AppHandle, pin: bool) -> Result<()> {
             .capture_encoding
             .store(true, Ordering::Relaxed);
         tauri::async_runtime::spawn_blocking(move || {
-            let encoded = capture::encode(&image);
-            let handle = app.clone();
-            if let Err(error) = app.run_on_main_thread(move || {
-                let outcome = encoded.and_then(|bytes| capture_editor::show(&handle, bytes));
-                handle
-                    .state::<State>()
-                    .capture_encoding
-                    .store(false, Ordering::Relaxed);
-                if let Err(error) = outcome {
-                    windows::show_error(&format!("{error:#}"));
-                }
-            }) {
-                let state = app.state::<State>();
-                state.capture_encoding.store(false, Ordering::Relaxed);
-                log(&state.root, &format!("无法打开截图标注窗口：{error}"));
+            let outcome =
+                capture::encode(&image).and_then(|bytes| capture_editor::show(&app, bytes));
+            app.state::<State>()
+                .capture_encoding
+                .store(false, Ordering::Relaxed);
+            if let Err(error) = outcome {
+                windows::show_error(&format!("{error:#}"));
             }
         });
     })
@@ -484,6 +554,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         network: Mutex::new(network),
         capture: Mutex::new(None),
         capture_encoding: false.into(),
+        main_opening: false.into(),
         indicator: Mutex::new(indicator),
         _lock: lock,
     });
