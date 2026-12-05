@@ -8,13 +8,18 @@ from pathlib import Path
 from .tracker import INPUT_IDLE_ALGORITHM, Tracker
 
 
-def backup(source, destination):
+def _prepare_output(source, destination):
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if not source.is_file():
         raise ValueError("源数据库不存在")
     if destination.exists():
         raise ValueError("输出文件已存在，请使用新文件名")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    return source, destination
+
+
+def backup(source, destination):
+    source, destination = _prepare_output(source, destination)
     reader = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
     writer = sqlite3.connect(destination)
     try:
@@ -25,15 +30,13 @@ def backup(source, destination):
 
 
 def export(source, destination):
-    source, destination = Path(source).resolve(), Path(destination).resolve()
-    if destination.exists():
-        raise ValueError("输出文件已存在，请使用新文件名")
+    source, destination = _prepare_output(source, destination)
     connection = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
     counts = {}
     try:
         connection.execute("BEGIN")  # One consistent snapshot across all exported tables.
-        with gzip.open(destination, "wt", encoding="utf-8") as output:
+        with gzip.open(destination, "xt", encoding="utf-8") as output:
             columns = [row[1] for row in connection.execute("PRAGMA table_info(input_events)")]
             output.write(json.dumps({"type": "manifest", "format": "focus-events-v2", "timezone": "Asia/Shanghai",
                                      "legacy_mouse_move_window_ms": 250, "input_event_columns": columns,

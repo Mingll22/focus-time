@@ -344,7 +344,7 @@ class TrackingTests(unittest.TestCase):
     def test_export_and_replay_preserve_key_identifiers(self):
         self.tick(0)
         self.tracker.add_events([InputEvent(self.base, self.base, "key_down", 1, 0, 65, 30, "A", flags=0)])
-        out = Path(self.tmp.name) / "events.jsonl.gz"
+        out = Path(self.tmp.name) / "exports" / "events.jsonl.gz"
         counts = export(self.path, out)
         with gzip.open(out, "rt", encoding="utf-8") as stream:
             rows = [json.loads(line) for line in stream]
