@@ -2,8 +2,14 @@
 
 项目是个人 Windows 本机专注时间记录工具。Python 标准库负责后台采集、SQLite 与 HTTP，`web/` 使用原生 HTML、CSS 和 JavaScript。
 
-- 从 WSL `code` Profile 进入 `~/data/focus-time/dev` 日常开发，独立任务检出放在项目容器的 `tasks/`。通过私有 `origin` 的 PR 合入 `dev`，按验收范围将发布提交合入 `main`。Windows 正式服务 `8765` 从 `main/` 检出加载，经 `--data` 使用同级 `data/` 中的正式库。合入与正式服务加载分别按对应授权执行。
-- 启动、数据口径、接口和验收命令见 [README.md](README.md)。改产品范围前读 [PRODUCT.md](PRODUCT.md)，改界面前读 [DESIGN.md](DESIGN.md)，需要回顾原始设计需求时读 [DESIGN_BRIEF.md](DESIGN_BRIEF.md)。
-- 采集原始事件与状态观测，再派生专注时段。鼠标移动不采集、也不计为活跃。设置变更适用于后续观测，重算历史使用独立输出。真实数据库、原始导出和运行产物保存在本机。
-- 开发验证用临时数据库。改动采集逻辑时补做相关的 Windows 原生检查，页面联调用 Chrome DevTools MCP。仅在验证目标需要时启用真实采集，普通预览使用 `--no-focus-collector`。
-- 按用户要求合入 `dev` 后，完成验收并关闭本次工作对应的预览服务。收尾方法见 [README 的 Windows 验收说明](README.md#wsl-开发与-windows-验收)。
+## 开发约定
+
+- 从 WSL `code` Profile 进入 `~/data/focus-time/dev`，先核实分支、工作树和运行来源。独立任务检出放在同级 `tasks/`，任务 PR 通过私有 `origin` 合入 `dev`。正式 `main/` 加载和发布按对应授权执行。
+- 开发验证使用临时库。普通预览用独立端口、独立 `--data` 与 `--no-focus-collector`。Windows 原生验证按受影响功能执行，页面联调用 Chrome DevTools MCP。按用户要求合入 `dev` 后，完成验收并关闭本次工作对应的预览，确认端口释放。
+- 先记录原始事件与状态观测，再派生专注时段。鼠标移动不采集也不计为活跃。设置变更适用于后续观测，历史重算使用独立输出。真实库、原始导出和运行产物保存在本机。
+
+## 按任务阅读
+
+- 启动、源码职责和常用测试见[开发与验收](docs/DEVELOPMENT.md)。正式 `8765` 服务、发布或数据维护见[正式运行与维护](docs/OPERATIONS.md)。
+- 改采集、时段或报表前读[计时与数据](docs/DATA.md)。改接口、MCP 或其调用方前读 [HTTP 与 MCP](docs/API.md)。
+- 改产品范围前读[产品范围](PRODUCT.md)。改界面前读[当前设计](DESIGN.md)和受影响的[使用流程](docs/USAGE.md)。回顾原始设计需求时读[设计交接](DESIGN_BRIEF.md)。

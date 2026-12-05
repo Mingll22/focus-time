@@ -1,0 +1,75 @@
+# 正式运行与维护
+
+## 源码和数据位置
+
+项目容器在本机的 WSL 入口是 `~/data/focus-time`。Windows 的实际 F 盘路径可在 WSL 用 `wslpath -w "$(realpath "$HOME/data/focus-time")"` 查询。
+
+| 位置 | 用途 |
+| --- | --- |
+| `main/` | Windows 正式服务加载的源码检出。服务使用 `127.0.0.1:8765` |
+| `dev/` | 日常开发检出及 `dev` 的集成入口 |
+| `tasks/` | 需要独立工作时使用的任务检出 |
+| `data/` | 正式主库 `focus.sqlite3`、截图目录 `focus.sqlite3.draft/` 与 `service.log` |
+
+正式 Windows 采集进程是正式数据的写入者。开发验证使用[隔离预览](DEVELOPMENT.md#隔离预览)。主库与截图数据的详细内容见[计时与数据](DATA.md#数据与隐私)。
+
+## 手动启动与停止
+
+在 Windows PowerShell 进入项目容器下的 `main/`，按需运行：
+
+```powershell
+.\Start.ps1 -DataPath ..\data\focus.sqlite3
+.\Stop.ps1
+```
+
+`Start.ps1` 从其所在检出运行 `pythonw.exe`，使用传入的正式数据库，关闭终端后仍可采集。重复启动会检查 `8765` 的现有服务。端口被其他应用占用时，先识别实际监听者。`Stop.ps1` 向该端口请求正常退出。通过 [服务状态](http://127.0.0.1:8765/api/status) 查看采样与错误。
+
+当本机执行策略限制脚本时，可从同一个 `main/` 前台启动，按 Ctrl+C 停止：
+
+```powershell
+python -m focus.server --data ..\data\focus.sqlite3
+```
+
+在 WSL 手动调用 Windows 启动脚本时：
+
+```bash
+cd -- "$HOME/data/focus-time/main"
+focus_checkout=$(pwd -P)
+powershell.exe -NoProfile -NonInteractive -File "$(wslpath -w "$focus_checkout/Start.ps1")" \
+  -DataPath "$(wslpath -w "$focus_checkout/../data/focus.sqlite3")"
+```
+
+## 登录自启
+
+Windows 用户启动目录（`Win+R` → `shell:startup`）的 `Focus Time.lnk` 使用已安装的 `pythonw.exe`，工作目录设为 `main/` 的 Windows 绝对路径，参数为 `-m focus.server --data "<正式数据库绝对路径>"`。
+
+登录后后台运行，无终端或自动打开的网页。采集属于当前交互式登录会话，未登录时不采集。不同用户、电脑或远程桌面会话各自独立。采集程序在自己的交互式登录会话中运行。
+
+快捷方式保存在 Windows 用户配置内。项目或 Python 移动后要更新快捷方式。需要取消自启时，从用户启动目录移除该快捷方式。
+
+## 发布与加载
+
+1. 确认入选改动已在 `dev` 验收并获得发布授权，通过 PR 将已验收范围合入 `main`。核对待加载提交及其数据兼容性，按改动范围准备有效备份。
+2. 经正式加载授权后，核对 `8765` 的进程、工作目录与 `--data`，正常停止旧进程并确认退出。将正式 `main/` 检出更新到已批准的提交，使用上面的正式启动方式恢复。
+3. 核对监听进程、启动参数、网页资源和 [服务状态](http://127.0.0.1:8765/api/status)。在当前登录会话中确认 `last_sample` 持续前进、`error` 为空，并按发布范围验收热键、时间轴或其他受影响功能。
+4. 若候选版本无法正常加载，记录错误，从已确认的数据兼容版本恢复。源码回退与数据恢复分别核对影响和授权。
+
+## 导出、备份和重算
+
+以下命令在 Windows PowerShell 的 `main/` 根目录运行。示例使用新目录保存输出：
+
+```powershell
+$focusDataPath = '..\data\focus.sqlite3'
+$focusOutput = Join-Path '..\data\backups' (Get-Date -Format 'yyyyMMdd-HHmmss')
+python -m focus.manage export --source $focusDataPath --output (Join-Path $focusOutput 'events.jsonl.gz')
+python -m focus.manage backup --source $focusDataPath --output (Join-Path $focusOutput 'focus.sqlite3')
+python -m focus.manage replay --source $focusDataPath --output (Join-Path $focusOutput 'replayed-original.sqlite3')
+python -m focus.manage replay --source $focusDataPath --idle-minutes 10 --output (Join-Path $focusOutput 'replayed-10min.sqlite3')
+```
+
+- `export` 流式导出同一数据库快照。首行为 `focus-events-v2` 格式清单，包含实际列名和按键标识信息。末行为 `complete` 和各表条数。
+- `backup` 使用 SQLite 一致性备份。若需要以同一份输入对比多个阈值，先备份一次，两条 `replay` 都用这份备份作为 `--source`。
+- `replay` 从 `--source` 生成一致性副本，按已保存的状态观测重算区间，保留事件表。有 `--idle-minutes` 时覆盖离开阈值。用独立端口打开结果库，传入 `--no-focus-collector --no-screenshot-hotkey`，并将 `--data` 指向重算输出。
+- 三条命令会创建不存在的输出目录，目标文件应使用新路径。导出和主库备份都只覆盖主库里的数据。
+
+截图、备注、标签、标注、偏好与 MCP 设置保存在相邻的 `focus.sqlite3.draft/`。需要完整备份时，在已授权的停机窗口先正常停止正式服务，确认进程退出，再备份主库并将整份截图目录复制到同一备份位置。备份应保留原有数据库文件名与相邻目录关系。核对备份后按原配置恢复服务。数据库和原始导出含本机敏感数据，按[数据与隐私](DATA.md#数据与隐私)保管。
