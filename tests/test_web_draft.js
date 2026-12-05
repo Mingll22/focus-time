@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {draftPath, mergeScreenshotPage, mountHotkeySettings} = require('../web/draft.js');
-const {snapScreenshotLine, screenshotShapeGrips, adjustScreenshotShape} = require('../web/screenshot_editor.js');
+const {snapScreenshotLine, screenshotShapeGrips, adjustScreenshotShape, layoutScreenshotText} = require('../web/screenshot_editor.js');
 
 test('recognizes whole local image paths with spaces and URI encoding', () => {
   const paths = [
@@ -90,6 +90,24 @@ test('moves annotations clipped by a Windows crop without snapping hidden portio
   const bottomRight = screenshotShapeGrips('rectangle', partlyClipped).at(3);
   assert.deepEqual(adjustScreenshotShape('rectangle', partlyClipped, bottomRight, 10, 12, 120, 90),
     [{x:-16, y:10}, {x:70, y:82}]);
+});
+
+test('appending text lines grows downward and fits at the bottom without moving the start', () => {
+  const context = {font:'', measureText(text) { return {width:text.length * parseFloat(this.font) / 2}; }};
+  const anchor = {x:80,y:60};
+  const first = layoutScreenshotText(context, 'first', anchor, 18, 400, 166, 3);
+  const multiline = layoutScreenshotText(context, 'first\nsecond\n', anchor, 18, 400, 166, 3);
+  assert.equal(multiline.y, first.y);
+  assert.equal(multiline.size, 18);
+  assert.ok(multiline.height > first.height);
+  assert.deepEqual(multiline.lines, ['first','second','']);
+
+  const nearBottom = {x:80,y:137};
+  const edge = layoutScreenshotText(context, 'first\nsecond', nearBottom, 18, 400, 166, 3);
+  assert.equal(edge.y, nearBottom.y);
+  assert.ok(edge.y + edge.height <= 166);
+  assert.ok(edge.size < 18);
+  assert.deepEqual(edge.lines, ['first','second']);
 });
 
 test('moves text and proportionally resizes it from all four corners', () => {

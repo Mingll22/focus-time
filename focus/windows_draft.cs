@@ -210,6 +210,8 @@ namespace FocusTimeDraft
             }
             else if (command.Kind == "capture_tags" && overlay != null && command.RequestId == captureNumber)
                 overlay.SetTags(command.Tags, command.Error);
+            else if (command.Kind == "create_capture_tag" && overlay != null && command.RequestId == captureNumber)
+                overlay.CompleteTagCreation(command.Tag, command.Error);
             else if (command.Kind == "key_indicator" || command.Kind == "preview_key_indicator")
             {
                 string error = null;
@@ -277,11 +279,13 @@ namespace FocusTimeDraft
                     clipboardConfirmation.Close();
                 Rectangle desktop = SystemInformation.VirtualScreen;
                 List<Rectangle> windows = DesktopImage.CaptureWindowBounds();
+                int requestId = ++captureNumber;
                 using (Bitmap snapshot = DesktopImage.Capture(desktop))
-                using (var selection = new SelectionOverlay(desktop, snapshot, windows))
+                using (var selection = new SelectionOverlay(desktop, snapshot, windows,
+                    name => CreateSelectionTag(requestId, name)))
                 {
                     overlay = selection;
-                    Send(new { type = "capture_tags", request_id = ++captureNumber });
+                    Send(new { type = "capture_tags", request_id = requestId });
                     try
                     {
                         if (selection.ShowDialog() != DialogResult.OK)
@@ -306,6 +310,19 @@ namespace FocusTimeDraft
                 string error = "截图失败。" + failure.Message;
                 Send(new { type = "capture_result", error = error });
                 ShowWarning(error);
+            }
+        }
+
+        private void CreateSelectionTag(int requestId, string name)
+        {
+            try
+            {
+                Send(new { type = "create_capture_tag", request_id = requestId, name = name });
+            }
+            catch (IOException)
+            {
+                if (overlay != null && requestId == captureNumber)
+                    overlay.CompleteTagCreation(null, "标签服务连接已中断");
             }
         }
 
@@ -413,6 +430,7 @@ namespace FocusTimeDraft
         public uint VirtualKey { get; set; }
         public DraftBlock[] Blocks { get; set; }
         public CaptureTag[] Tags { get; set; }
+        public CaptureTag Tag { get; set; }
         public KeyIndicatorSettings Indicator { get; set; }
         public string Error { get; set; }
     }

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 
 from .drafts import (
-    IMAGE_TYPES, MAX_NOTE_CHARS, MAX_TAG_CHARS,
+    IMAGE_TYPES, MAX_NOTE_CHARS, MAX_TAG_CHARS, TAG_COLOR_PATTERN,
     DraftDeleteError, DraftImageConflict, DraftImageMissing, DraftNoteConflict,
 )
 from .tracker import TZ
@@ -40,7 +40,8 @@ _MUTATION_FIELDS = {**_NOTE_FIELDS, "image": _IMAGE_FIELD, "note_revision": {"ty
 _FULL_FIELDS = {**_MUTATION_FIELDS, "tags": {"type": "array", "items": {"type": "string"}},
                 "unread": {"type": "boolean"}}
 _TAG_ID = {"type": "string", "pattern": "^[0-9a-f]{32}$"}
-_TAG_FIELDS = {"id": _TAG_ID, "name": {"type": "string", "maxLength": MAX_TAG_CHARS}}
+_TAG_COLOR = {"type": "string", "pattern": TAG_COLOR_PATTERN}
+_TAG_FIELDS = {"id": _TAG_ID, "name": {"type": "string", "maxLength": MAX_TAG_CHARS}, "color": _TAG_COLOR}
 _TAG_IDS = {"type": "array", "items": _TAG_ID}
 _DELETED = {"type": "boolean", "const": True}
 
@@ -137,9 +138,9 @@ NODE = {
 }
 TAGS = {
     "name": "manage_screenshot_tags", "title": "管理截图时间轴标签",
-    "description": "省略 name 时查询标签，可按名称和编号筛选。提供 name 且无 id 时新建标签，带 id 时重命名，带 id 且名称为空时删除标签和关联。",
+    "description": "省略 name 和 color 时查询标签。提供 name 且无 id 时新建标签，带 id 时修改名称或颜色，带 id 且只提供空名称时删除标签和关联。",
     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-        "id": _TAG_ID, "name": _TAG_FIELDS["name"],
+        "id": _TAG_ID, "name": _TAG_FIELDS["name"], "color": _TAG_COLOR,
         "keyword": {"type": "string", "maxLength": MAX_TAG_CHARS, "description": "按标签名子串查询，留空查询全部。"},
     }},
     "outputSchema": {"type": "object", "oneOf": [
@@ -414,17 +415,19 @@ def manage_tags(drafts, arguments, url):
     tag_id = arguments.get("id")
     if "id" in arguments and (not isinstance(tag_id, str) or not re.fullmatch(_TAG_ID["pattern"], tag_id)):
         raise ValueError("标签编号无效")
-    if "name" not in arguments:
+    if "name" not in arguments and "color" not in arguments:
         return _tool_result({"items": drafts.list_tags(keyword=arguments.get("keyword", ""), tag_id=tag_id)})
     if "keyword" in arguments:
         raise ValueError("keyword 仅用于查询标签")
-    name = arguments["name"]
-    if not isinstance(name, str) or len(name) > MAX_TAG_CHARS:
+    name, color = arguments.get("name"), arguments.get("color")
+    if "name" in arguments and (not isinstance(name, str) or len(name) > MAX_TAG_CHARS):
         raise ValueError(f"标签名称须为不超过 {MAX_TAG_CHARS} 个字符的文本")
-    if tag_id is not None and not name.strip():
+    if "color" in arguments and not isinstance(color, str):
+        raise ValueError("标签颜色须为 #RRGGBB 格式")
+    if tag_id is not None and name is not None and not name.strip() and "color" not in arguments:
         drafts.delete_tag(tag_id)
         return _tool_result({"id": tag_id, "deleted": True})
-    return _tool_result(drafts.save_tag(name, tag_id))
+    return _tool_result(drafts.save_tag(name, tag_id, color=color))
 
 
 def update_timeline_note(drafts, arguments, url):
