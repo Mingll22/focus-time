@@ -175,12 +175,13 @@ function mountScreenshotDivider(get) {
   const panes = get('detail-panes');
   const media = get('detail-media');
   const divider = get('detail-divider');
-  let drag;
+  const noteField = get('note').closest('.screenshot-note-field');
+  let currentRecord, drag;
 
   function limits() {
     const styles = getComputedStyle(panes);
     const minimum = parseFloat(styles.getPropertyValue('--split-min-image'));
-    const remaining = parseFloat(styles.getPropertyValue('--split-min-note'));
+    const remaining = parseFloat(getComputedStyle(noteField).minBlockSize);
     const maximum = Math.max(minimum, panes.clientHeight - remaining);
     return {minimum, maximum};
   }
@@ -196,7 +197,6 @@ function mountScreenshotDivider(get) {
     const {minimum, maximum} = limits();
     const clamped = Math.min(maximum, Math.max(minimum, height));
     panes.style.setProperty('--split-size', (clamped * 100 / panes.clientHeight) + '%');
-    panes.classList.add('has-custom-split');
   }
 
   divider.addEventListener('pointerdown', event => {
@@ -225,6 +225,14 @@ function mountScreenshotDivider(get) {
     resize(media.offsetHeight + offset);
   });
   new ResizeObserver(reportPosition).observe(media);
+
+  return {
+    select(record) {
+      if (record === currentRecord) return;
+      currentRecord = record;
+      panes.style.removeProperty('--split-size');
+    },
+  };
 }
 
 function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, record, refresh, save}) {
@@ -436,7 +444,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const scroll = get('scroll');
   const note = get('note');
   const noteView = mountScreenshotNote(get, escapeHTML);
-  mountScreenshotDivider(get);
+  const dividerView = mountScreenshotDivider(get);
   const edits = new Map();
   const picked = new Set();
   const newNode = 'new';
@@ -775,6 +783,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function paintDetail() {
+    dividerView.select(active);
     const item = recordFor(active);
     const isNew = active === newNode;
     const visible = Boolean(item || isNew);
