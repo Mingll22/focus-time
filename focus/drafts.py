@@ -351,10 +351,24 @@ _ANNOTATION_KEYWORD_MATCH = """
 _LEGACY_TEXT_FILTER = "text <> '' AND NOT EXISTS (SELECT 1 FROM blocks WHERE image_id IS NOT NULL)"
 
 
+def _draft_root(focus_db):
+    focus_db = focus_db.resolve()
+    legacy = focus_db.with_name(focus_db.name + ".draft")
+    # Reserve hyphens for dots and escape underscores so distinct database names stay distinct.
+    name = focus_db.name.translate(str.maketrans({".": "-", "-": "_h", "_": "__"}))
+    root = focus_db.with_name(name + "-draft")
+    if os.path.lexists(legacy):
+        if os.path.lexists(root):
+            raise FileExistsError(f"旧截图目录和新截图目录同时存在：{legacy}、{root}")
+        if not legacy.is_dir() or legacy.resolve() != legacy:
+            raise OSError(f"旧截图目录无法验证：{legacy}")
+        legacy.rename(root)
+    return root
+
+
 class Drafts:
     def __init__(self, focus_db):
-        focus_db = focus_db.resolve()
-        root = focus_db.with_name(focus_db.name + ".draft")
+        root = _draft_root(focus_db)
         self.images = root / "images"
         self.images.mkdir(parents=True, exist_ok=True)
         if self.images.resolve() != self.images:

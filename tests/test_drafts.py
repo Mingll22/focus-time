@@ -199,6 +199,50 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(other.timeline(), {"items": [], "next_before": None})
         self.assertNotEqual(other.images, self.drafts.images)
 
+    def test_migrates_screenshot_storage_as_one_directory(self):
+        tag = self.drafts.save_tag("工作")
+        mark = {"tool": "text", "text": "第一行\n第二行", "lines": ["第一行", "第二行"],
+                "color": "#ff0000", "points": [{"x": 0, "y": 0}, {"x": 1, "y": 1}]}
+        base = png(pixel=b"\0\xff\0")
+        captured = self.drafts.add_screenshot(png(), note="截图备注", tag_id=tag["id"], base_png=base, marks=[mark])
+        version = parse_qs(urlsplit(captured["url"]).query)["v"][0]
+        settings = self.drafts.database.parent / "screenshot-hotkey.txt"
+        settings.write_text("Ctrl+Alt+F10", encoding="utf-8")
+        storage = settings.parent
+        legacy = self.root / "focus.sqlite3.draft"
+        self.stop_server()
+        storage.rename(legacy)
+        self.start_server()
+
+        self.assertFalse(legacy.exists())
+        saved = self.timeline()["items"][0]
+        self.assertEqual({key: value for key, value in saved.items() if key not in ("path", "windows_path")},
+                         {key: value for key, value in captured.items() if key not in ("path", "windows_path")})
+        self.assertEqual(self.drafts.images, self.root / "focus-sqlite3-draft" / "images")
+        self.assertEqual((self.drafts.database.parent / settings.name).read_text(encoding="utf-8"), "Ctrl+Alt+F10")
+        self.assertEqual(self.request("GET", saved["url"])[:2], (200, png()))
+        editor = self.drafts.editor_state(saved["id"], version)
+        self.assertEqual(editor["marks"], [mark])
+        base_url = urlsplit(saved["url"]).path + "?" + urlencode({"editor": version})
+        self.assertEqual(self.request("GET", base_url)[:2], (200, base))
+        self.assertEqual(self.import_path(saved["path"]), saved)
+        self.assertEqual(Drafts(self.focus_db).timeline()["items"], [saved])
+
+    def test_refuses_to_merge_two_screenshot_directories(self):
+        legacy = self.root / "focus.sqlite3.draft"
+        legacy.mkdir()
+        with self.assertRaisesRegex(FileExistsError, "同时存在"):
+            Drafts(self.focus_db)
+        self.assertTrue(legacy.is_dir())
+        self.assertTrue(self.drafts.database.is_file())
+
+    def test_keeps_database_names_that_differ_by_punctuation_separate(self):
+        names = ("focus.sqlite3", "focus-sqlite3", "focus_hsqlite3")
+        locations = [Drafts(self.root / name).images for name in names]
+        self.assertEqual(len(set(locations)), len(names))
+        for location in locations:
+            self.assertNotIn(".", location.parent.name)
+
     def test_timeline_keyset_handles_equal_times_and_a_new_capture(self):
         timestamp = 1700000000.125
         with patch("focus.drafts.time.time", return_value=timestamp):
