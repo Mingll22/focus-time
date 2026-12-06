@@ -1,25 +1,10 @@
 mod api;
 mod capture_editor;
-mod manage_data;
-mod network;
 
-use std::{
-    env,
-    fs::{self, File, OpenOptions},
-    io::Write,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
-    thread::{self, JoinHandle},
-    time::Duration,
-};
+use std::{env, fs, ops::Deref, path::PathBuf, sync::Mutex};
 
 use anyhow::{Context, Result, ensure};
-use focus_time_core::{
-    data::{self, FOCUS_DB, TIMELINE},
-    now,
-    timeline::Timeline,
-    tracker::{Changes, InputEvent, Sample, Tracker},
-};
+use focus_time_host::{Service, log, manage_data};
 use serde::Serialize;
 use tauri::{
     AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
@@ -27,13 +12,8 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-use uuid::Uuid;
 
-use crate::windows::{
-    self, capture, clipboard,
-    input::{self, Input},
-    startup,
-};
+use crate::windows::{self, capture, clipboard, startup};
 
 const MAIN: &str = "main";
 const DEFAULT_HOTKEY: &str = "Ctrl+Alt+Shift+S";
@@ -92,112 +72,6 @@ impl Options {
     }
 }
 
-struct Collector {
-    tracker: Tracker,
-    input: Option<Input>,
-    pending: Vec<InputEvent>,
-    run: String,
-}
-
-impl Collector {
-    fn sample(&mut self) -> Result<()> {
-        let Some(input) = &self.input else {
-            return Ok(());
-        };
-        let session = input::locked();
-        let (idle, mut events, mut error) = input.take();
-        if let Err(ref locked_error) = session {
-            error = Some(format!("读取 Windows 会话状态：{locked_error:#}"));
-        }
-        self.pending.append(&mut events);
-        if self.pending.len() > 32_768 {
-            self.pending.truncate(32_768);
-            error = Some("键鼠事件缓冲已满，部分事件未记录".into());
-        }
-        self.tracker.sample(
-            &Sample {
-                at: now(),
-                mono: input::monotonic(),
-                idle: idle.unwrap_or(f64::from(self.tracker.settings().idle_minutes) * 60.0),
-                locked: session.unwrap_or(false),
-                error: error.as_deref(),
-                run: &self.run,
-            },
-            &self.pending,
-        )?;
-        self.pending.clear();
-        Ok(())
-    }
-
-    fn pause(&mut self, pause: bool) -> Result<serde_json::Value> {
-        if pause && let Some(input) = &self.input {
-            input.set_recording(false);
-        }
-        let outcome = (|| {
-            self.sample()?;
-            if self.tracker.settings().paused != pause {
-                self.tracker.pause(pause)?;
-                self.sample()?;
-            }
-            Ok(self.tracker.status(now()))
-        })();
-        if let Some(input) = &self.input {
-            input.set_recording(!self.tracker.settings().paused);
-        }
-        outcome
-    }
-
-    fn configure(&mut self, changes: Changes) -> Result<focus_time_core::tracker::Settings> {
-        self.sample()?;
-        let settings = self.tracker.configure(changes)?;
-        self.sample()?;
-        Ok(settings)
-    }
-}
-
-struct Worker {
-    stop: mpsc::Sender<()>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Worker {
-    fn start(collector: Arc<Mutex<Collector>>, root: PathBuf) -> Result<Self> {
-        let (stop, wait) = mpsc::channel();
-        let thread = thread::Builder::new()
-            .name("focus-collector".into())
-            .spawn(move || {
-                while let Err(mpsc::RecvTimeoutError::Timeout) =
-                    wait.recv_timeout(Duration::from_secs(2))
-                {
-                    if let Err(error) = collector.lock().unwrap().sample() {
-                        log(&root, &format!("采集写入失败：{error:#}"));
-                    }
-                }
-                let mut collector = collector.lock().unwrap();
-                if let Some(input) = &collector.input {
-                    input.set_recording(false);
-                }
-                if let Err(error) = collector.sample() {
-                    log(&root, &format!("退出时保存采集失败：{error:#}"));
-                }
-                collector.input.take();
-            })?;
-        Ok(Self {
-            stop,
-            thread: Some(thread),
-        })
-    }
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        let _ = self.stop.send(());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
 #[derive(Clone, Serialize)]
 struct Hotkey {
     available: bool,
@@ -208,29 +82,19 @@ struct Hotkey {
 }
 
 struct State {
-    root: PathBuf,
-    database: PathBuf,
-    collector: Arc<Mutex<Collector>>,
-    timeline: Arc<Timeline>,
+    service: Service,
     hotkey: Mutex<Hotkey>,
-    worker: Mutex<Option<Worker>>,
-    isolated: bool,
-    port: u16,
-    network: Mutex<network::Network>,
     capture: Mutex<Option<Vec<u8>>>,
     capture_encoding: std::sync::atomic::AtomicBool,
     main_opening: std::sync::atomic::AtomicBool,
     indicator: Mutex<windows::indicator::Indicator>,
-    _lock: File,
 }
 
-fn log(root: &Path, message: &str) {
-    if let Ok(mut file) = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(root.join("desktop.log"))
-    {
-        let _ = writeln!(file, "{:.3} {message}", now());
+impl Deref for State {
+    type Target = Service;
+
+    fn deref(&self) -> &Service {
+        &self.service
     }
 }
 
@@ -451,12 +315,6 @@ fn start_capture(app: &AppHandle, pin: bool) -> Result<()> {
     })
 }
 
-fn wsl_path(path: &Path) -> Option<String> {
-    let windows = path.to_str()?;
-    let mapped = windows::wsl_path("-u", windows).ok()?;
-    mapped.starts_with('/').then_some(mapped)
-}
-
 fn key_toggle(app: &AppHandle, key: u32) {
     let Some(state) = app.try_state::<State>() else {
         return;
@@ -483,23 +341,17 @@ fn key_toggle(app: &AppHandle, key: u32) {
 fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     let isolated = options.root.is_some();
     let root = options.root.unwrap_or(app.path().app_local_data_dir()?);
-    if let Some(source) = options.import {
-        data::import_legacy(&source, &root)?;
-    }
-    fs::create_dir_all(&root)?;
-    let root = fs::canonicalize(root)?;
-    let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(root.join("desktop.lock"))?;
-    lock.try_lock().context("此数据目录已有 Focus Time 实例")?;
-    let database = root.join(FOCUS_DB);
-    let tracker = Tracker::open(&database)?;
-    let mut timeline = Timeline::open(&root.join(TIMELINE))?;
-    timeline.set_wsl_images(wsl_path(&timeline.root().join("images")));
+    let handle = app.handle().clone();
+    let service = Service::open(
+        root,
+        options.import.as_deref(),
+        options.port,
+        isolated,
+        options.no_collection,
+        move |key| key_toggle(&handle, key),
+    )?;
+    let timeline = &service.timeline;
+    let root = service.root.clone();
     let hotkey = options
         .hotkey
         .or(timeline.option::<String>("screenshot_hotkey")?)
@@ -515,33 +367,8 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
             windows::indicator::Indicator::read_legacy(&timeline.root().join("key-indicator.json"))?
         }
     };
-    let input = if options.no_collection {
-        None
-    } else {
-        let handle = app.handle().clone();
-        Some(Input::start(!tracker.settings().paused, move |key| {
-            key_toggle(&handle, key)
-        })?)
-    };
-    let collector = Arc::new(Mutex::new(Collector {
-        tracker,
-        input,
-        pending: Vec::new(),
-        run: Uuid::new_v4().simple().to_string(),
-    }));
-    collector.lock().unwrap().sample()?;
-    let worker = if options.no_collection {
-        None
-    } else {
-        Some(Worker::start(collector.clone(), root.clone())?)
-    };
-    let network = network::Network::new(&timeline)?;
     app.manage(State {
-        root: root.clone(),
-        database,
-        collector,
-        timeline: Arc::new(timeline),
-        worker: Mutex::new(worker),
+        service,
         hotkey: Mutex::new(Hotkey {
             hotkey: hotkey.clone(),
             available: true,
@@ -549,21 +376,14 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
             hotkey_configurable: true,
             error: None,
         }),
-        isolated,
-        port: options.port,
-        network: Mutex::new(network),
         capture: Mutex::new(None),
         capture_encoding: false.into(),
         main_opening: false.into(),
         indicator: Mutex::new(indicator),
-        _lock: lock,
     });
     if let Err(error) = app
         .state::<State>()
-        .network
-        .lock()
-        .unwrap()
-        .start(app.handle(), options.port)
+        .start(&api::TauriDesktop(app.handle().clone()))
     {
         log(&root, &format!("{error:#}"));
         windows::show_error(&format!("{error:#}"));
@@ -657,8 +477,7 @@ pub fn run() -> Result<()> {
             } => api.prevent_exit(),
             RunEvent::Exit => {
                 if let Some(state) = app.try_state::<State>() {
-                    state.network.lock().unwrap().stop();
-                    state.worker.lock().unwrap().take();
+                    state.stop();
                 }
             }
             _ => (),

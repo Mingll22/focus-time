@@ -27,6 +27,14 @@ Start-Process .\focus-time.exe -Wait -ArgumentList ('--replay --source "{0}" --o
 
 任务 PR 先合入 `dev`。核对发布范围与已验收提交，再用发布 PR 推广到 `main`。从实际合入 `main` 的提交按[开发与验收](DEVELOPMENT.md#windows-桌面开发)构建。使用对应版本标签发布 Windows x64 NSIS 安装程序，核对标签的提交、Release 状态、安装文件及下载权限。正式服务运行加载另行执行。
 
+## WinUI 3 对照安装与回退
+
+候选的安装名称为 `Focus Time WinUI 3`。当前用户安装路径为 `%LOCALAPPDATA%\Programs\Focus Time WinUI 3`，应用数据目录为 `%LOCALAPPDATA%\com.mingll.focus-time.winui`。从开始菜单、桌面快捷方式或托盘打开。运行时随安装器分发，使用前可用 `Get-AuthenticodeSignature` 核对实际签名状态。
+
+覆盖安装和卸载前从候选托盘退出。卸载移除候选的程序文件、快捷方式和候选自启项，保留 SQLite 和受管图片。回退时可继续启动原来的客户端及其数据。需要迁移时使用离线完整备份，选择新的数据目录，核对编号、报表和图片版本后再保留副本。自启开关仅写入候选应用的当前用户 Run 项。
+
+候选使用与桌面版相同的 Windows 应用异常恢复注册及 Rust 数据管理命令。将命令中的可执行文件改为 `FocusTime.WinUI.exe`，并指向候选数据路径。应用关闭主窗后仍在托盘采集。托盘退出会收尾采集和本机服务，再释放写入锁。
+
 ## Python 版正式环境的源码和数据位置
 
 项目容器在本机的 WSL 入口是 `~/data/focus-time`。Windows 的实际 F 盘路径可在 WSL 用 `wslpath -w "$(realpath "$HOME/data/focus-time")"` 查询。

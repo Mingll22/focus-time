@@ -9,11 +9,14 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+#if !FOCUS_TIME_WINUI
 using System.Web.Script.Serialization;
+#endif
 using System.Windows.Forms;
 
 namespace FocusTimeDraft
 {
+#if !FOCUS_TIME_WINUI
     public sealed class DesktopHost : Form
     {
         private const int WmHotkey = 0x0312;
@@ -434,6 +437,8 @@ namespace FocusTimeDraft
         public KeyIndicatorSettings Indicator { get; set; }
         public string Error { get; set; }
     }
+
+#endif
 
     internal sealed class CaptureTag
     {

@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace FocusTimeDraft
 {
-    internal sealed class SelectionOverlay : Form, IMessageFilter
+    internal sealed partial class SelectionOverlay : Form, IMessageFilter
     {
         private const int FramePadding = 10;
         private const int HandleSize = 9;
@@ -182,6 +182,9 @@ namespace FocusTimeDraft
             removeButton = toolbar.AddButton(CaptureIcon.Remove, "删除当前标注（Delete）", RemoveSelectedAnnotation);
             removeButton.Enabled = false;
             noteButton = toolbar.AddButton(CaptureIcon.Note, "截图备注和标签", ToggleNote);
+#if FOCUS_TIME_WINUI
+            editorPinButton =
+#endif
             toolbar.AddButton(CaptureIcon.Pin, "置顶截图", () => CompleteCapture(pin: true));
             toolbar.AddSeparator();
             toolbar.AddButton(CaptureIcon.Cancel, "取消（Esc）", CancelCapture);
@@ -312,7 +315,11 @@ namespace FocusTimeDraft
                     Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.PreserveGraphicsTranslateTransform);
             }
-            if (selected && !moved)
+            if (selected && !moved
+#if FOCUS_TIME_WINUI
+                && !editingExisting
+#endif
+                )
             {
                 foreach (Point anchor in HandleAnchors(Selection))
                 {
@@ -408,6 +415,13 @@ namespace FocusTimeDraft
             FinishText();
             ActiveControl = null;
             start = args.Location;
+#if FOCUS_TIME_WINUI
+            if (editingExisting && !Selection.Contains(start))
+            {
+                SelectShape(null);
+                return;
+            }
+#endif
             if (!selected)
                 SetSelection(PreviewAt(PointToScreen(start)));
             gestureOrigin = Selection;
@@ -446,7 +460,13 @@ namespace FocusTimeDraft
                 return;
             }
             else if (tool == Tool.Selection)
+            {
+#if FOCUS_TIME_WINUI
+                if (editingExisting)
+                    return;
+#endif
                 gesture = Gesture.Move;
+            }
             else
             {
                 gesture = Gesture.Annotate;
@@ -591,6 +611,10 @@ namespace FocusTimeDraft
 
         private Grip HitEdges(Point point)
         {
+#if FOCUS_TIME_WINUI
+            if (editingExisting)
+                return Grip.None;
+#endif
             if (!Rectangle.Inflate(Selection, FramePadding, FramePadding).Contains(point))
                 return Grip.None;
             int left = Math.Abs(point.X - Selection.Left);
@@ -1318,7 +1342,7 @@ namespace FocusTimeDraft
             private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
         }
 
-        private sealed class Annotation : IDisposable
+        private sealed partial class Annotation : IDisposable
         {
             private readonly Tool tool;
             private readonly Color color;
@@ -1558,6 +1582,9 @@ namespace FocusTimeDraft
                     return new
                     {
                         tool = kind, color = cssColor,
+#if FOCUS_TIME_WINUI
+                        font_pt = EffectiveTextSize,
+#endif
                         text = text.Replace("\r\n", "\n"),
                         lines = displayText.Replace("\r\n", "\n").Split('\n'),
                         points = new[] { ImagePoint(area.Location, imageOrigin),

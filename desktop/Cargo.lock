@@ -942,23 +942,16 @@ name = "focus-time"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "axum",
  "base64 0.22.1",
  "focus-time-core",
- "form_urlencoded",
+ "focus-time-host",
  "image",
- "percent-encoding",
- "rmcp",
  "serde",
  "serde_json",
- "subtle",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-global-shortcut",
- "tokio",
- "tokio-util",
- "uuid",
  "windows-sys 0.61.2",
 ]
 
@@ -979,7 +972,42 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "unicode-normalization",
  "uuid",
+]
+
+[[package]]
+name = "focus-time-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "focus-time-core",
+ "form_urlencoded",
+ "image",
+ "percent-encoding",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
+ "tokio-util",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "focus-time-winui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "focus-time-core",
+ "focus-time-host",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

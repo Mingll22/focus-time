@@ -42,6 +42,20 @@ $focusPreview = Join-Path $env:TEMP ('focus-time-preview-' + [guid]::NewGuid())
 
 可加 `--no-focus-collector` 验收已有数据，可加 `--background` 验收直接启动托盘。默认无 TCP 监听。启用浏览器或 MCP 时只检查候选端口。采样增长、锁屏和休眠、自启、剪贴板、安装升级卸载及性能须在 Windows 交互会话验收。结束时从候选托盘退出并复查候选端口。
 
+## WinUI 3 对照客户端
+
+`desktop/host/` 提供两款 Windows 桌面客户端共用的采集线程、请求入口和回环 HTTP/MCP 服务。`desktop/winui/bridge/` 将其编译为进程内 Rust DLL。`desktop/winui/App/` 提供 XAML 主窗口、统计绘制、时间轴和设置。截图、置顶和剪贴板复用 `focus/windows_*.cs` 中的旧版原生控件，由专用 STA 线程负责。截图确认后释放桌面快照，后台工作负责 PNG 编码、时间轴提交和剪贴板格式组装。主窗口关闭时释放各页面和定时器，托盘仍可重新打开窗口。
+
+构建需要 Rust MSVC x64、Windows SDK、.NET 10 SDK 及 Unicode NSIS。Windows App SDK 与 NuGet 依赖见 `desktop/winui/App/FocusTime.WinUI.csproj` 和 `packages.lock.json`。从仓库根目录用 Windows PowerShell 运行：
+
+```powershell
+.\desktop\winui\build-windows.ps1 -MakeNsis 'C:\path\to\makensis.exe'
+```
+
+构建输出位于 `.runtime/winui-package/`。安装器为当前用户安装并携带 app-local .NET Desktop、Windows App SDK 和 Rust DLL。候选端口默认为 `18766`，截图快捷键为 `Ctrl+Alt+Shift+F9`。隔离验收可传 `--data-dir <空目录>`、`--port <空闲端口>`、`--hotkey <未占用组合键>`、`--no-focus-collector` 和 `--background`。对照同一份离线副本时，首次启动使用 `--import-legacy <备份中的 focus.sqlite3>`。
+
+截图逐状态比较使用 `0c37615dfb232887d054fa65159c016775c05b12` 的 Windows 原生实现。桌面和性能比较使用 v0.1.0 的 Release 安装程序。在同一显示器和缩放下用合成数据记录实际截图、热键、时间轴和资源读数。候选运行、签名及升级卸载见[正式运行与维护](OPERATIONS.md#winui-3-对照安装与回退)。
+
 ## Python 版源码与对照
 
 | 位置 | 职责 |

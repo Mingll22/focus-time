@@ -1,5 +1,6 @@
 use std::{
     env,
+    ffi::OsString,
     fs::OpenOptions,
     path::{Path, PathBuf},
 };
@@ -8,7 +9,10 @@ use anyhow::{Context, Result, ensure};
 use focus_time_core::data;
 
 pub fn run() -> Result<bool> {
-    let mut args = env::args_os().skip(1);
+    run_args(env::args_os().skip(1))
+}
+
+pub fn run_args(mut args: impl Iterator<Item = OsString>) -> Result<bool> {
     let Some(action) = args.next() else {
         return Ok(false);
     };

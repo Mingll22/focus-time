@@ -1,0 +1,344 @@
+<Window
+    x:Class="FocusTime.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:FocusTime.WinUI">
+    <Grid x:Name="Root" Background="{ThemeResource CanvasBrush}">
+        <Grid x:Name="Frame" MaxWidth="1296" Margin="24,18,24,22" RowSpacing="14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border CornerRadius="20" Padding="16,8" Background="{ThemeResource PanelBrush}"
+                    BorderThickness="1" BorderBrush="{ThemeResource LineBrush}">
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                        <Image Source="ms-appx:///Assets/FocusTime.png" Width="27" Height="27" />
+                        <TextBlock Text="Focus Time" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                        <RadioButton x:Name="TodayTab" Content="今天" Tag="today" GroupName="pages" Style="{StaticResource NavigationButton}" Checked="Navigate" IsChecked="True" />
+                        <RadioButton Content="分析" Tag="analysis" GroupName="pages" Style="{StaticResource NavigationButton}" Checked="Navigate" />
+                        <RadioButton Content="活动" Tag="activity" GroupName="pages" Style="{StaticResource NavigationButton}" Checked="Navigate" />
+                        <RadioButton Content="截图" Tag="timeline" GroupName="pages" Style="{StaticResource NavigationButton}" Checked="Navigate" />
+                        <RadioButton Content="设置" Tag="settings" GroupName="pages" Style="{StaticResource NavigationButton}" Checked="Navigate" />
+                    </StackPanel>
+                    <Button Grid.Column="2" x:Name="TrackingButton" HorizontalAlignment="Right" VerticalAlignment="Center"
+                            Click="ToggleTracking" MinWidth="112" AutomationProperties.Name="暂停或继续采集">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Ellipse x:Name="TrackingDot" Width="7" Height="7" VerticalAlignment="Center" Fill="{ThemeResource AccentBrush}" />
+                            <TextBlock x:Name="TrackingText" Text="读取状态…" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Row="1" MinHeight="42" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="PageTitle" Text="今天" Style="{StaticResource PageHeading}" AutomationProperties.HeadingLevel="Level1" />
+                <StackPanel Grid.Column="1" x:Name="DateTools" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <StackPanel x:Name="SingleDayTools" Orientation="Horizontal" Spacing="4">
+                        <Button Content="‹" Click="PreviousDay" AutomationProperties.Name="前一天" />
+                        <CalendarDatePicker x:Name="DayDate" DateFormat="{}{year.full}-{month.integer(2)}-{day.integer(2)}"
+                                            DateChanged="DayChanged" AutomationProperties.Name="选择日期" />
+                        <Button x:Name="NextDayButton" Content="›" Click="NextDay" AutomationProperties.Name="后一天" />
+                    </StackPanel>
+                    <StackPanel x:Name="RangeTools" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
+                        <Button Content="今天" Tag="1" Click="SetRange" />
+                        <Button Content="近 7 天" Tag="7" Click="SetRange" />
+                        <Button Content="近 30 天" Tag="30" Click="SetRange" />
+                        <CalendarDatePicker x:Name="StartDate" DateFormat="{}{year.full}-{month.integer(2)}-{day.integer(2)}"
+                                            DateChanged="RangeChanged" AutomationProperties.Name="起始日期" />
+                        <TextBlock Text="–" VerticalAlignment="Center" />
+                        <CalendarDatePicker x:Name="EndDate" DateFormat="{}{year.full}-{month.integer(2)}-{day.integer(2)}"
+                                            DateChanged="RangeChanged" AutomationProperties.Name="结束日期" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+
+            <Grid Grid.Row="2" RowSpacing="8">
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                <InfoBar x:Name="Feedback" IsOpen="False" IsClosable="True" />
+                <ScrollViewer Grid.Row="1" x:Name="TodayPage" HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="16">
+                        <Grid x:Name="TodayCards" ColumnSpacing="16" RowSpacing="16">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <Border x:Name="ProgressCard" Style="{StaticResource PanelFrame}" MinHeight="275">
+                                <Grid RowSpacing="16">
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <TextBlock Text="今日专注" Style="{StaticResource PanelHeading}" />
+                                    <Grid Grid.Row="1" ColumnSpacing="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Grid Width="194" Height="194">
+                                            <Ellipse Stroke="{ThemeResource TrackBrush}" StrokeThickness="12" Margin="6"/>
+                                            <Path x:Name="ProgressArc" Stroke="{ThemeResource AccentBrush}" StrokeThickness="12"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
+                                                <TextBlock x:Name="TodayTotal" Text="…" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                <TextBlock x:Name="TodayGoal" Foreground="{ThemeResource MutedBrush}" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
+                                            <TextBlock Text="本次专注" Foreground="{ThemeResource MutedBrush}" />
+                                            <TextBlock x:Name="SessionTime" Text="–" FontSize="42" />
+                                            <TextBlock x:Name="SessionStart" Foreground="{ThemeResource MutedBrush}" TextWrapping="Wrap" MaxWidth="200" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                            <Border Grid.Column="1" x:Name="RhythmCard" Style="{StaticResource PanelFrame}" MinHeight="275">
+                                <StackPanel Spacing="14">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="RhythmTitle" Text="当天的节奏" Style="{StaticResource PanelHeading}" VerticalAlignment="Center"/>
+                                        <ComboBox Grid.Column="1" x:Name="RhythmRange" SelectionChanged="RefreshReport" AutomationProperties.Name="节奏范围">
+                                            <ComboBoxItem Content="当天" Tag="1" IsSelected="True" />
+                                            <ComboBoxItem Content="最近 7 天" Tag="7" />
+                                            <ComboBoxItem Content="最近 30 天" Tag="30" />
+                                        </ComboBox>
+                                    </Grid>
+                                    <local:Chart x:Name="RhythmChart" Height="177"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <Border Style="{StaticResource PanelFrame}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="今天的时间轴" Style="{StaticResource PanelHeading}" VerticalAlignment="Center"/>
+                                    <ComboBox Grid.Column="1" x:Name="SessionFilter" SelectionChanged="FilterSessions" AutomationProperties.Name="时段状态">
+                                        <ComboBoxItem Content="全部状态" Tag="" IsSelected="True"/>
+                                        <ComboBoxItem Content="专注" Tag="active"/><ComboBoxItem Content="离开" Tag="away"/>
+                                        <ComboBoxItem Content="暂停" Tag="paused"/><ComboBoxItem Content="锁屏" Tag="locked"/>
+                                        <ComboBoxItem Content="未记录" Tag="offline"/><ComboBoxItem Content="未知" Tag="unknown"/>
+                                    </ComboBox>
+                                </Grid>
+                                <Grid x:Name="DayStrip" Height="12" ColumnSpacing="1" />
+                                <Expander Header="查看时间片段" HorizontalAlignment="Stretch">
+                                    <StackPanel x:Name="SessionRows" Spacing="2" />
+                                </Expander>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <ScrollViewer Grid.Row="1" x:Name="AnalysisPage" Visibility="Collapsed" HorizontalContentAlignment="Stretch">
+                    <StackPanel Spacing="16">
+                        <Border Style="{StaticResource PanelFrame}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="专注概览" Style="{StaticResource PanelHeading}" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                        <Button Content="‹" Click="PreviousHalf" AutomationProperties.Name="上半年" />
+                                        <TextBlock x:Name="HalfLabel" VerticalAlignment="Center" />
+                                        <Button x:Name="NextHalfButton" Content="›" Click="NextHalf" AutomationProperties.Name="下半年" />
+                                        <Button x:Name="ClearDayButton" Content="返回范围" Click="ClearHeatDay" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock x:Name="ReportSummary" FontSize="18" TextWrapping="Wrap"/>
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled"
+                                              VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                                    <Grid x:Name="HeatMap" ColumnSpacing="3" RowSpacing="3" HorizontalAlignment="Left" />
+                                </ScrollViewer>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource PanelFrame}">
+                            <StackPanel Spacing="8">
+                                <Grid>
+                                    <TextBlock Text="专注时长趋势" Style="{StaticResource PanelHeading}" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="TrendLine" Content="曲线" HorizontalAlignment="Right" Click="ChartMode" />
+                                </Grid>
+                                <local:Chart x:Name="TrendChart" Height="200"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource PanelFrame}">
+                            <StackPanel Spacing="8">
+                                <Grid>
+                                    <TextBlock Text="一天中的专注分布" Style="{StaticResource PanelHeading}" VerticalAlignment="Center" />
+                                    <ToggleButton x:Name="HoursLine" Content="曲线" HorizontalAlignment="Right" Click="ChartMode" />
+                                </Grid>
+                                <local:Chart x:Name="HourChart" Height="210"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <Border Grid.Row="1" x:Name="ActivityPage" Visibility="Collapsed" Style="{StaticResource PanelFrame}">
+                    <Grid RowSpacing="14">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel x:Name="InputStats" Orientation="Horizontal" Spacing="34"/>
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+                            <ComboBox x:Name="EventKind" SelectionChanged="RefreshReport" AutomationProperties.Name="事件类型">
+                                <ComboBoxItem IsSelected="True" Tag="all" Content="全部类型"/>
+                                <ComboBoxItem Tag="keyboard" Content="键盘"/>
+                                <ComboBoxItem Tag="mouse" Content="鼠标"/>
+                            </ComboBox>
+                            <TextBox x:Name="EventSearch" Width="240" PlaceholderText="搜索已加载的事件" TextChanged="FilterEvents" AutomationProperties.Name="搜索事件"/>
+                        </StackPanel>
+                        <ListView Grid.Row="2" x:Name="EventList" SelectionMode="None">
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnSpacing="24" Padding="4,6" MinHeight="36">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="155"/><ColumnDefinition Width="160"/>
+                                            <ColumnDefinition Width="*"/><ColumnDefinition Width="90"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding When}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Kind}" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Details}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding Origin}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+                </Border>
+
+                <Border Grid.Row="1" x:Name="TimelinePage" Visibility="Collapsed" Style="{StaticResource PanelFrame}" Padding="0">
+                    <Grid x:Name="TimelineSplit">
+                        <Grid.ColumnDefinitions><ColumnDefinition x:Name="TimelineListColumn" Width="1*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+                        <Grid x:Name="TimelineLeft" RowSpacing="0">
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <Grid Padding="12,8" ColumnSpacing="8" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource LineBrush}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="时间轴" Style="{StaticResource PanelHeading}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3">
+                                    <Button Content="筛选" Click="TimelineFilter" />
+                                    <Button Content="↻" AutomationProperties.Name="刷新时间轴" Click="TimelineRefresh"/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid Grid.Row="1" Padding="10,8" ColumnSpacing="6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBox x:Name="TimelineSearch" PlaceholderText="搜索备注和涂鸦" TextChanged="TimelineSearchChanged" AutomationProperties.Name="搜索时间轴" />
+                                <ToggleButton Grid.Column="1" x:Name="BatchMode" Content="批量" Click="ChangeBatchMode" />
+                            </Grid>
+                            <ListView Grid.Row="2" x:Name="TimelineList" SelectionChanged="SelectTimelineItem"
+                                      ItemClick="ClickTimelineItem" IsItemClickEnabled="True" SelectionMode="Single">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Padding" Value="8,1" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid MinHeight="{Binding RowHeight}" Padding="4,5" ColumnSpacing="7">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="14"/><ColumnDefinition Width="54"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Marker}" Foreground="{ThemeResource AccentBrush}" VerticalAlignment="Center" />
+                                            <Image Grid.Column="1" x:Name="Thumbnail" Loaded="ThumbnailLoaded" Unloaded="ThumbnailUnloaded"
+                                                   DataContextChanged="ThumbnailContextChanged" Height="48" Stretch="Uniform" Visibility="{Binding ImageVisibility}" />
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock Text="{Binding Heading}" FontSize="12" Foreground="{ThemeResource MutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                                                <ItemsControl ItemsSource="{Binding TagLabels}" Visibility="{Binding TagVisibility}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4"/></ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Background="{Binding Background}" Padding="5,1" CornerRadius="4">
+                                                                <TextBlock Text="{Binding Name}" Foreground="{Binding Foreground}" FontSize="10" MaxWidth="50" TextTrimming="CharacterEllipsis" />
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <Button Grid.Row="3" x:Name="MoreTimeline" Content="加载更早记录" Click="LoadMoreTimeline"
+                                    Visibility="Collapsed" HorizontalAlignment="Stretch" Margin="8" />
+                        </Grid>
+                        <Grid x:Name="TimelineRight" Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource LineBrush}">
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                            <Grid Padding="14,8" ColumnSpacing="8" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource LineBrush}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock x:Name="DetailTitle" Text="新建记录" Style="{StaticResource PanelHeading}" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                    <Button Content="标签" Click="ManageTags"/>
+                                    <Button Content="截图" Click="NewCapture"/>
+                                    <Button x:Name="SaveNodeButton" Content="保存" Style="{StaticResource PrimaryButton}" Click="SaveTimelineNode" />
+                                    <Button x:Name="CopyNodeButton" Content="复制" Click="CopyNodes" Visibility="Collapsed"/>
+                                    <Button x:Name="ExportNodeButton" Content="导出 HTML" Click="ExportNodes" Visibility="Collapsed"/>
+                                    <Button x:Name="DeleteNodeButton" Content="删除" Click="DeleteNode" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid Grid.Row="1" x:Name="DetailContent" Padding="16,12" RowSpacing="7" AllowDrop="True"
+                                  DragOver="TimelineDragOver" Drop="TimelineDrop" KeyDown="TimelineKeyDown">
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel x:Name="DetailTags" Orientation="Horizontal" Spacing="4"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+                                        <Button x:Name="SetNodeTagsButton" Content="＋ 标签" Click="EditNodeTags" Visibility="Collapsed"/>
+                                        <Button x:Name="ChooseNodeImageButton" Content="添加图片" Click="ChooseNodeImage"/>
+                                        <Button x:Name="ZoomNodeButton" Content="放大" Click="ZoomImage" Visibility="Collapsed"/>
+                                        <Button x:Name="EditImageButton" Content="涂鸦" Click="EditNodeImage" Visibility="Collapsed"/>
+                                        <Button x:Name="RemoveDraftImageButton" Content="移除图片" Click="RemoveDraftImage" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Border Grid.Row="1" x:Name="ImagePanel" Visibility="Collapsed" CornerRadius="8" Background="{ThemeResource CanvasBrush}">
+                                    <Image x:Name="DetailImage" Height="270" Stretch="Uniform" Tapped="ZoomImage"
+                                           AutomationProperties.Name="截图预览"/>
+                                </Border>
+                                <Thumb Grid.Row="2" x:Name="ImageDivider" Visibility="Collapsed" Height="6" HorizontalAlignment="Stretch"
+                                       Background="{ThemeResource LineBrush}" DragDelta="ResizeImage" KeyDown="ResizeImageByKey"
+                                       AutomationProperties.Name="调整截图预览高度"/>
+                                <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="5">
+                                    <RadioButton x:Name="ReadNoteButton" Content="阅读" GroupName="note" Checked="NoteMode"/>
+                                    <RadioButton x:Name="EditNoteButton" Content="编辑" GroupName="note" IsChecked="True" Checked="NoteMode"/>
+                                </StackPanel>
+                                <Grid Grid.Row="4">
+                                    <TextBox x:Name="NoteInput" PlaceholderText="输入备注" AcceptsReturn="True" TextWrapping="Wrap"
+                                             MaxLength="2000" TextChanged="NoteChanged" LostFocus="NoteLostFocus" VerticalAlignment="Stretch" />
+                                    <Grid x:Name="MarkdownPane" Visibility="Collapsed" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <ScrollViewer x:Name="NoteReader" VerticalScrollBarVisibility="Auto">
+                                            <StackPanel x:Name="MarkdownBlocks" Spacing="10" Padding="2,5,8,16"/>
+                                        </ScrollViewer>
+                                        <StackPanel Grid.Column="1" x:Name="OutlinePane" Visibility="Collapsed" MaxWidth="175" Spacing="3">
+                                            <ToggleButton x:Name="ShowOutline" IsChecked="True" Content="大纲" Click="ToggleOutline"/>
+                                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="330">
+                                                <StackPanel x:Name="OutlineItems" Spacing="2" />
+                                            </ScrollViewer>
+                                        </StackPanel>
+                                    </Grid>
+                                </Grid>
+                            </Grid>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <Border Grid.Row="1" x:Name="SettingsPage" Visibility="Collapsed" Style="{StaticResource PanelFrame}" Padding="0">
+                    <Grid ColumnSpacing="0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="176"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <ListView x:Name="SettingsNav" Padding="14,12" SelectionMode="Single" SelectionChanged="SettingsSelection">
+                            <ListViewItem Content="专注" Tag="focus"/>
+                            <ListViewItem Content="显示" Tag="appearance"/>
+                            <ListViewItem Content="键盘" Tag="keyboard"/>
+                            <ListViewItem Content="桌面" Tag="desktop"/>
+                            <ListViewItem Content="MCP" Tag="mcp"/>
+                            <ListViewItem Content="导出与备份" Tag="data"/>
+                        </ListView>
+                        <Border Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource LineBrush}">
+                            <ScrollViewer Padding="24,18" VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="SettingsRows" Spacing="12"/>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

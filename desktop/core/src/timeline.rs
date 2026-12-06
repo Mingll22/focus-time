@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::{
@@ -809,6 +810,35 @@ impl Timeline {
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let tag = save_tag(&tx, id, name, color)?;
+        tx.commit()?;
+        Ok(tag)
+    }
+
+    pub fn create_capture_tag(&self, name: &str) -> Result<Tag> {
+        fn key(text: &str) -> String {
+            text.nfkc()
+                .filter(|character| !character.is_whitespace())
+                .flat_map(char::to_lowercase)
+                .collect()
+        }
+
+        let name = tag_text(name)?;
+        let normalized = key(name);
+        ensure!(!normalized.is_empty(), "标签名称不能为空");
+
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut statement =
+                tx.prepare("SELECT id,name,color FROM tags ORDER BY created_at DESC,rowid DESC")?;
+            let mut tags = statement.query_map([], read_tag)?;
+            while let Some(tag) = tags.next().transpose()? {
+                if key(&tag.name) == normalized {
+                    return Ok(tag);
+                }
+            }
+        }
+        let tag = save_tag(&tx, None, Some(name), None)?;
         tx.commit()?;
         Ok(tag)
     }

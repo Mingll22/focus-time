@@ -7,3 +7,5 @@ data/
 
 /desktop/target/
 /desktop/src-tauri/gen/
+/desktop/winui/App/bin/
+/desktop/winui/App/obj/

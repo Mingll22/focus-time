@@ -22,11 +22,13 @@ use rmcp::transport::streamable_http_server::{
 };
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
-use tauri::{AppHandle, Manager};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::{State, api, log};
+use super::{
+    api::{self, Desktop},
+    log,
+};
 
 pub struct Network {
     pub browser: bool,
@@ -53,7 +55,7 @@ impl Network {
         Ok(Some(listener))
     }
 
-    pub fn start(&mut self, app: &AppHandle, port: u16) -> Result<()> {
+    pub fn start(&mut self, app: &impl Desktop, port: u16) -> Result<()> {
         if self.browser || self.token.is_some() {
             let listener = self.prepare_listener(port)?;
             self.apply_listener(app, listener, port)?;
@@ -61,8 +63,8 @@ impl Network {
         Ok(())
     }
 
-    pub fn browser(&mut self, app: &AppHandle, enabled: bool) -> Result<Value> {
-        let state = app.state::<State>();
+    pub fn browser(&mut self, app: &impl Desktop, enabled: bool) -> Result<Value> {
+        let state = app.service();
         let listener = if enabled {
             self.prepare_listener(state.port)?
         } else {
@@ -86,8 +88,8 @@ impl Network {
         json!({"enabled":self.browser,"url":format!("http://127.0.0.1:{port}/")})
     }
 
-    pub fn mcp(&mut self, app: &AppHandle, enabled: bool) -> Result<Value> {
-        let state = app.state::<State>();
+    pub fn mcp(&mut self, app: &impl Desktop, enabled: bool) -> Result<Value> {
+        let state = app.service();
         let listener = if enabled {
             self.prepare_listener(state.port)?
         } else {
@@ -120,29 +122,28 @@ impl Network {
 
     fn apply_listener(
         &mut self,
-        app: &AppHandle,
+        app: &impl Desktop,
         listener: Option<TcpListener>,
         port: u16,
     ) -> Result<()> {
         let Some(listener) = listener else {
             return Ok(());
         };
+        let runtime = runtime()?;
         let listener = {
-            let handle = tauri::async_runtime::handle();
-            let _guard = handle.inner().enter();
+            let _guard = runtime.enter();
             tokio::net::TcpListener::from_std(listener)?
         };
         let app = app.clone();
         let shutdown = CancellationToken::new();
         let router = router(app.clone(), port, shutdown.clone());
         let end = shutdown.clone();
-        tauri::async_runtime::spawn(async move {
+        runtime.spawn(async move {
             if let Err(error) = axum::serve(listener, router)
                 .with_graceful_shutdown(end.cancelled_owned())
                 .await
-                && let Some(state) = app.try_state::<State>()
             {
-                log(&state.root, &format!("本机访问服务已停止：{error}"));
+                log(&app.service().root, &format!("本机访问服务已停止：{error}"));
             }
         });
         self.shutdown = Some(shutdown);
@@ -150,12 +151,28 @@ impl Network {
     }
 }
 
+fn runtime() -> Result<&'static tokio::runtime::Runtime> {
+    use std::sync::OnceLock;
+    static RUNTIME: OnceLock<std::io::Result<tokio::runtime::Runtime>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("focus-local-http")
+                .enable_io()
+                .enable_time()
+                .build()
+        })
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("启动本机访问服务失败：{error}"))
+}
+
 pub fn origin(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-fn router(app: AppHandle, port: u16, shutdown: CancellationToken) -> Router {
-    let state = app.state::<State>();
+fn router<D: Desktop>(app: D, port: u16, shutdown: CancellationToken) -> Router {
+    let state = app.service();
     let timeline = state.timeline.clone();
     let authority = format!("127.0.0.1:{port}");
     let host = origin(port);
@@ -177,9 +194,9 @@ fn router(app: AppHandle, port: u16, shutdown: CancellationToken) -> Router {
     );
     Router::new()
         .route_service("/mcp", server)
-        .fallback(browser_request)
+        .fallback(browser_request::<D>)
         .with_state(app.clone())
-        .layer(middleware::from_fn_with_state(app, validate))
+        .layer(middleware::from_fn_with_state(app, validate::<D>))
 }
 
 fn exact_or_absent(
@@ -204,8 +221,12 @@ fn authenticated(headers: &HeaderMap, token: &str) -> bool {
         && supplied.is_some_and(|supplied| bool::from(supplied.ct_eq(token.as_bytes())))
 }
 
-async fn validate(AxumState(app): AxumState<AppHandle>, request: Request, next: Next) -> Response {
-    let state = app.state::<State>();
+async fn validate<D: Desktop>(
+    AxumState(app): AxumState<D>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let state = app.service();
     let port = state.port;
     let path = request.uri().path();
     let headers = request.headers();
@@ -260,7 +281,7 @@ async fn validate(AxumState(app): AxumState<AppHandle>, request: Request, next: 
     response
 }
 
-async fn browser_request(AxumState(app): AxumState<AppHandle>, request: Request) -> Response {
+async fn browser_request<D: Desktop>(AxumState(app): AxumState<D>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let path = parts.uri.path();
     if path.starts_with("/api/desktop/") {
@@ -278,7 +299,7 @@ async fn browser_request(AxumState(app): AxumState<AppHandle>, request: Request)
             .1;
             let name = name.to_owned();
             return match tokio::task::spawn_blocking(move || {
-                app.state::<State>()
+                app.service()
                     .timeline
                     .image(&name, query.get("editor").map(String::as_str))
             })
@@ -363,36 +384,33 @@ fn asset(path: &str) -> Response {
     let (mime, bytes): (&str, &'static [u8]) = match path {
         "/" | "/index.html" => (
             "text/html; charset=utf-8",
-            include_bytes!("../../../../web/index.html"),
+            include_bytes!("../../../web/index.html"),
         ),
         "/desktop-transport.js" => (
             "text/javascript; charset=utf-8",
-            include_bytes!("../../../../web/desktop-transport.js"),
+            include_bytes!("../../../web/desktop-transport.js"),
         ),
         "/app.js" => (
             "text/javascript; charset=utf-8",
-            include_bytes!("../../../../web/app.js"),
+            include_bytes!("../../../web/app.js"),
         ),
         "/draft.js" => (
             "text/javascript; charset=utf-8",
-            include_bytes!("../../../../web/draft.js"),
+            include_bytes!("../../../web/draft.js"),
         ),
         "/screenshot_editor.js" => (
             "text/javascript; charset=utf-8",
-            include_bytes!("../../../../web/screenshot_editor.js"),
+            include_bytes!("../../../web/screenshot_editor.js"),
         ),
         "/vendor/markdown-it.js" => (
             "text/javascript; charset=utf-8",
-            include_bytes!("../../../../web/vendor/markdown-it.js"),
+            include_bytes!("../../../web/vendor/markdown-it.js"),
         ),
         "/styles.css" => (
             "text/css; charset=utf-8",
-            include_bytes!("../../../../web/styles.css"),
+            include_bytes!("../../../web/styles.css"),
         ),
-        "/favicon.svg" => (
-            "image/svg+xml",
-            include_bytes!("../../../../web/favicon.svg"),
-        ),
+        "/favicon.svg" => ("image/svg+xml", include_bytes!("../../../web/favicon.svg")),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     ([
