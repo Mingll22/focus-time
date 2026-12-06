@@ -766,6 +766,54 @@ function screenshotLayout(){return `
   </dialog>
   <dialog class="screenshot-viewer" id="screenshot-viewer" aria-label="查看截图"></dialog>`;}
 
+const screenshotScripts = new Map();
+function loadScreenshotScript(path, isAvailable) {
+  if (!screenshotScripts.has(path)) {
+    const script = document.createElement('script');
+    script.src = path;
+    const loaded = new Promise((resolve, reject) => {
+      const failed = () => {
+        script.remove();
+        screenshotScripts.delete(path);
+        reject(new Error(`无法加载 ${path}`));
+      };
+      script.onerror = failed;
+      script.onload = () => isAvailable() ? resolve() : failed();
+    });
+    screenshotScripts.set(path, loaded);
+    document.head.append(script);
+  }
+  return screenshotScripts.get(path);
+}
+
+async function loadScreenshotView(main) {
+  const showState = (title, message = '', retry = false) => {
+    main.innerHTML = pageHeading('截图') + `<section class="panel workspace-fill">${emptyState(title,message,'camera')}${retry?button('retry-screenshots','重试','refresh'):''}</section>`;
+    if (retry) $('[data-action="retry-screenshots"]',main).onclick = () => void loadScreenshotView(main);
+  };
+  showState('正在加载截图时间轴');
+  try {
+    await Promise.all([
+      loadScreenshotScript('/screenshot_editor.js', () => typeof mountScreenshotViewer === 'function'),
+      loadScreenshotScript('/vendor/markdown-it.js', () => typeof window.markdownit === 'function'),
+      loadScreenshotScript('/draft.js', () => typeof mountScreenshotTimeline === 'function'),
+    ]);
+    if (model.view !== 'draft' || screenshotNodes) return;
+    main.innerHTML = screenshotLayout();
+    screenshotTimeline = mountScreenshotTimeline(main,{
+      request,notify,escapeHTML,emptyState,timeText,icon,confirmAction,
+      openDateRange:(selected,onApply)=>openRange({
+        initial:selected??{start:model.today,end:model.today}, showPresets:false, maxDays:Infinity,
+        apply:(_range,start,end)=>onApply({start,end}),
+      }),
+    });
+    screenshotNodes = [...main.childNodes];
+  } catch (error) {
+    console.error('截图时间轴加载失败', error);
+    if (model.view === 'draft') showState('截图时间轴加载失败',error.message,true);
+  }
+}
+
 function renderShell(){
   hideTip();
   const main=$('#main');
@@ -773,15 +821,7 @@ function renderShell(){
   const rangeValue=document.activeElement.closest('[data-action=range]')?.dataset.value;
   if(model.view==='draft'){
     if(!screenshotNodes){
-      main.innerHTML=screenshotLayout();
-      screenshotNodes=[...main.childNodes];
-      screenshotTimeline=mountScreenshotTimeline(main,{
-        request,notify,escapeHTML,emptyState,timeText,icon,confirmAction,
-        openDateRange:(selected,onApply)=>openRange({
-          initial:selected??{start:model.today,end:model.today}, showPresets:false, maxDays:Infinity,
-          apply:(_range,start,end)=>onApply({start,end}),
-        }),
-      });
+      if(main.dataset.view!=='draft') void loadScreenshotView(main);
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...screenshotNodes);
       void screenshotTimeline.refresh();
@@ -801,7 +841,7 @@ function renderShell(){
     if(selected)el.setAttribute('aria-current','page');
     else el.removeAttribute('aria-current');
   });
-  applyPrefs();paint();
+  paint();
   if(dateAction){
     const button=$(`.records-picker [data-action="${dateAction}"]:enabled`)||$('.records-picker .date-button');
     button?.focus({preventScroll:true});
@@ -1552,3 +1592,5 @@ async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;
 document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clearTimeout(reportTimer);if(document.hidden){cancelDataRequests();}else{void statusLoop();void reportLoop();}});
 addEventListener('hashchange',()=>void route());
 void route();void statusLoop();reportTimer=setTimeout(reportLoop,15000);
+window.focusWindowMounted = true;
+document.addEventListener('DOMContentLoaded', focusWindowReady, {once:true});
