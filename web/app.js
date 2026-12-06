@@ -1591,6 +1591,11 @@ async function statusLoop(){clearTimeout(statusTimer);if(document.hidden)return;
 async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();if(model.view==='behavior'&&model.range!=='custom')void loadEvents(true);}if(model.view==='draft')await screenshotTimeline?.refreshVisible();else if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
 document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clearTimeout(reportTimer);if(document.hidden){cancelDataRequests();}else{void statusLoop();void reportLoop();}});
 addEventListener('hashchange',()=>void route());
-void route();void statusLoop();reportTimer=setTimeout(reportLoop,15000);
-window.focusWindowMounted = true;
-document.addEventListener('DOMContentLoaded', focusWindowReady, {once:true});
+void route().catch(error => {
+  window.focusStartupError = error.message;
+  console.error('Focus Time 页面初始化失败', error);
+});
+void statusLoop();
+reportTimer=setTimeout(reportLoop,15000);
+window.focusWindowMounted = Boolean($('#main').dataset.view);
+if (window.focusWindowMounted) focusWindowReady();

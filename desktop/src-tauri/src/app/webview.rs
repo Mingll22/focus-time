@@ -32,12 +32,13 @@ const STARTUP_GUARD: &str = r#"
         } else if (event.message) {
             failure ??= event.message;
         }
+        if (failure) window.focusStartupFailed = true;
     }, true);
     document.addEventListener('DOMContentLoaded', () => {
         if (failure || !window.focusWindowMounted) {
             window.focusStartupFailed = true;
             void window.__TAURI__.core.invoke('desktop_startup_failed', {
-                cause: failure || '应用页面未能初始化',
+                cause: failure || window.focusStartupError || '应用页面未能初始化',
             });
         }
     }, {once:true});
