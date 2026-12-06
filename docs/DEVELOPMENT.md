@@ -40,7 +40,7 @@ $focusPreview = Join-Path $env:TEMP ('focus-time-preview-' + [guid]::NewGuid())
 .\target\x86_64-pc-windows-msvc\release\focus-time.exe --data-dir $focusPreview --port 18765 --hotkey Ctrl+Alt+Shift+F8
 ```
 
-可加 `--no-focus-collector` 验收已有数据，可加 `--background` 验收直接启动托盘。默认无 TCP 监听。启用浏览器或 MCP 时只检查候选端口。采样增长、锁屏和休眠、自启、剪贴板、安装升级卸载及性能须在 Windows 交互会话验收。结束时从候选托盘退出并复查候选端口。
+可加 `--no-focus-collector` 验收已有数据，可加 `--background` 验收直接启动托盘。默认无 TCP 监听。启用浏览器或 MCP 时只检查候选端口。采样增长、锁屏和休眠、自启、剪贴板、安装升级卸载及性能须在 Windows 交互会话验收。点击主窗「×」会最小化到任务栏，保留 WebView2 和当前页面。恢复验收分别使用任务栏和托盘。结束时从候选托盘退出并复查候选端口。
 
 ## Python 版源码与对照
 

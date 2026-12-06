@@ -23,7 +23,7 @@ use focus_time_core::{
 };
 use serde::Serialize;
 use tauri::{
-    AppHandle, Manager, RunEvent,
+    AppHandle, Manager, RunEvent, WindowEvent,
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -588,6 +588,19 @@ pub fn run() -> Result<()> {
             webview::desktop_startup_failed
         ])
         .register_asynchronous_uri_scheme_protocol("focus-image", api::image_protocol)
+        .on_window_event(|window, event| {
+            if window.label() == MAIN
+                && let WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                if let Err(error) = window.minimize() {
+                    log(
+                        &window.app_handle().state::<State>().root,
+                        &format!("无法将主窗口最小化到任务栏：{error}"),
+                    );
+                }
+            }
+        })
         .setup(move |app| setup(app, options).map_err(Into::into))
         .build(tauri::generate_context!())?
         .run(|app, event| match event {
