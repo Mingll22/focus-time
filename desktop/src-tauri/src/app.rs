@@ -1,6 +1,7 @@
 mod api;
-mod native_capture;
+mod language;
 mod manage_data;
+mod native_capture;
 mod network;
 mod webview;
 
@@ -24,16 +25,15 @@ use focus_time_core::{
 use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Manager, RunEvent, WindowEvent,
-    menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use uuid::Uuid;
 
 use crate::windows::{
-    self, clipboard, lock_toast,
+    self, clipboard,
     input::{self, Input},
-    startup,
+    lock_toast, startup,
 };
 
 const MAIN: &str = "main";
@@ -227,6 +227,7 @@ struct State {
     port: u16,
     network: Mutex<network::Network>,
     capture_worker: Mutex<Option<native_capture::Worker>>,
+    ui_language: Mutex<language::Language>,
     main_opening: std::sync::atomic::AtomicBool,
     close_behavior: Mutex<CloseBehavior>,
     indicator: Mutex<windows::indicator::Indicator>,
@@ -364,13 +365,12 @@ fn key_toggle(app: &AppHandle, key: u32) {
         let _ = app.run_on_main_thread(move || {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
             let on = unsafe { GetKeyState(key as i32) } & 1 != 0;
-            let name = match key {
-                0x14 => "Caps Lock",
-                0x90 => "Num Lock",
-                _ => "Scroll Lock",
+            let key = match key {
+                0x14 => lock_toast::LockKey::Caps,
+                0x90 => lock_toast::LockKey::Num,
+                _ => lock_toast::LockKey::Scroll,
             };
-            let text = format!("{name} · {}", if on { "开启" } else { "关闭" });
-            if let Err(error) = lock_toast::show(text, settings) {
+            if let Err(error) = lock_toast::show(key, on, settings) {
                 log(&app_for_log.state::<State>().root, &format!("{error:#}"));
             }
         });
@@ -434,6 +434,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     };
     let network = network::Network::new(&timeline)?;
     let close_behavior = timeline.option("close_behavior")?.unwrap_or_default();
+    let ui_language = language::Language::load(&timeline)?;
     app.manage(State {
         root: root.clone(),
         database,
@@ -451,6 +452,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         port: options.port,
         network: Mutex::new(network),
         capture_worker: Mutex::new(None),
+        ui_language: Mutex::new(ui_language),
         main_opening: false.into(),
         close_behavior: Mutex::new(close_behavior),
         indicator: Mutex::new(indicator),
@@ -473,15 +475,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     if !isolated && let Err(error) = startup::register_recovery() {
         log(&root, &error.to_string());
     }
-    let open = MenuItemBuilder::with_id("open", "打开 Focus Time").build(app)?;
-    let screenshot = MenuItemBuilder::with_id("capture", "截图").build(app)?;
-    let pin = MenuItemBuilder::with_id("pin", "截图并置顶").build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "退出 Focus Time").build(app)?;
-    let menu = MenuBuilder::new(app)
-        .items(&[&open, &screenshot, &pin])
-        .separator()
-        .item(&quit)
-        .build()?;
+    let menu = ui_language.tray_menu(app.handle())?;
     let mut tray = TrayIconBuilder::with_id("focus-time")
         .tooltip("Focus Time")
         .menu(&menu)

@@ -523,9 +523,9 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
                     let settings = *state.indicator.lock().unwrap();
                     let handle = app.clone();
                     app.run_on_main_thread(move || {
-                        if let Err(error) =
-                            crate::windows::lock_toast::show("Caps Lock · 开启".into(), settings)
-                        {
+                        use crate::windows::lock_toast::{self, LockKey};
+
+                        if let Err(error) = lock_toast::show(LockKey::Caps, true, settings) {
                             super::log(&handle.state::<State>().root, &format!("{error:#}"));
                         }
                     })?;
@@ -543,10 +543,14 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
             Response::json(json!({"opened":true}))
         }
         ("POST", "/api/desktop/data/backup") => {
+            let language = *state.ui_language.lock().unwrap();
             let Some(folder) = app
                 .dialog()
                 .file()
-                .set_title("选择 Focus Time 备份目录")
+                .set_title(language.text(
+                    "选择 Focus Time 备份目录",
+                    "Choose a Focus Time backup folder",
+                ))
                 .blocking_pick_folder()
             else {
                 return Response::json(json!({"cancelled":true}));
@@ -556,6 +560,16 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
             let output = folder.join(format!("Focus Time Backup {stamp}"));
             store.backup_dataset(&state.database, &output)?;
             Response::json(json!({"path":output}))
+        }
+        ("POST", "/api/desktop/language") => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Change {
+                language: super::language::Language,
+            }
+            let body: Change = request.body()?;
+            body.language.save(store, app)?;
+            Response::json(json!({"language":body.language}))
         }
         ("POST", "/api/desktop/frame") => {
             #[derive(Deserialize)]
