@@ -395,8 +395,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     lock.try_lock().context("此数据目录已有 Focus Time 实例")?;
     let database = root.join(FOCUS_DB);
     let tracker = Tracker::open(&database)?;
-    let mut timeline = Timeline::open(&root.join(TIMELINE))?;
-    timeline.set_wsl_images(wsl_path(&timeline.root().join("images")));
+    let timeline = Timeline::open(&root.join(TIMELINE))?.with_wsl_path_resolver(wsl_path);
     let hotkey = options
         .hotkey
         .or(timeline.option::<String>("screenshot_hotkey")?)
@@ -516,6 +515,12 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     if !options.background {
         show_main(app.handle())?;
     }
+    // WSL can take seconds to start. Register the tray and hotkey before resolving the
+    // clipboard path, and have the first image request share the same resolution.
+    let timeline = app.state::<State>().timeline.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        timeline.resolve_wsl_images();
+    });
     Ok(())
 }
 

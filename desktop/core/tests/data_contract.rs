@@ -109,6 +109,59 @@ fn png(color: [u8; 3]) -> anyhow::Result<Vec<u8>> {
 }
 
 #[test]
+fn resolves_the_first_clipboard_image_once_with_background_prewarm() -> anyhow::Result<()> {
+    use std::{
+        path::Path,
+        sync::atomic::{AtomicUsize, Ordering},
+        thread,
+    };
+
+    static RESOLUTIONS: AtomicUsize = AtomicUsize::new(0);
+
+    fn resolve(images: &Path) -> Option<String> {
+        assert!(images.ends_with("images"));
+        RESOLUTIONS.fetch_add(1, Ordering::SeqCst);
+        Some("/mnt/custom/focus-time/images".into())
+    }
+
+    let root = tempfile::tempdir()?;
+    let timeline = Timeline::open(root.path())?.with_wsl_path_resolver(resolve);
+    assert_eq!(RESOLUTIONS.load(Ordering::SeqCst), 0);
+    let bytes = png([32, 40, 56])?;
+    let node = thread::scope(|scope| {
+        scope.spawn(|| {
+            assert_eq!(
+                timeline.resolve_wsl_images(),
+                Some("/mnt/custom/focus-time/images")
+            );
+        });
+        timeline.create(Creation {
+            fields: Fields::default(),
+            image: Some(ImageData {
+                bytes: &bytes,
+                mime: "image/png",
+                name: "fixture.png",
+            }),
+            editor: None,
+            new_tag: None,
+            at: None,
+            retry: None,
+            screenshot: true,
+        })
+    })?;
+    assert_eq!(
+        node.path,
+        Some(format!("/mnt/custom/focus-time/images/{}.png", node.id))
+    );
+    assert_eq!(
+        timeline.select(std::slice::from_ref(&node.id))?[0].path,
+        node.path
+    );
+    assert_eq!(RESOLUTIONS.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
 fn imports_legacy_directory_with_ids_revisions_preferences_and_editor_base() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let source = root.path().join(FOCUS_DB);
