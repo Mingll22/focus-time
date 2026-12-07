@@ -20,15 +20,17 @@ const recentDays=[0,0,60,3600,5340,21600,86400].map((active_seconds,i)=>({
   date:`2026-11-1${i}`,active_seconds,observed_seconds:i===0?0:86400,
 }));
 const barLabels=html=>Array.from(html.matchAll(/class="chart-value-label"[^>]*>([^<]+)/g),match=>match[1]);
-const wideChart={clientWidth:1024,clientHeight:205};
+const wideChart={getBoundingClientRect:()=>({width:1024}),clientHeight:205};
 const dailyLabels=['0.0h','0.0h','0.0h','1.0h','1.5h','6.0h','24.0h'];
 const recentChart=context.barChart(recentDays,'daily',wideChart);
 assert.deepEqual(barLabels(recentChart),dailyLabels);
 assert.match(recentChart,/data-chart-value="5340秒"/);
-const narrowChart=context.barChart(recentDays,'daily',{clientWidth:254,clientHeight:190});
+const narrowChart=context.barChart(recentDays,'daily',{getBoundingClientRect:()=>({width:254}),clientHeight:190});
 assert.deepEqual(barLabels(narrowChart),dailyLabels);
 assert.match(narrowChart,/class="bar-chart" width="274"/);
 assert.deepEqual(barLabels(context.barChart(groups,'periods',wideChart)),['0.3h','0.8h','1.4h','2.0h']);
+const fractionalChart=context.barChart(groups,'periods',{getBoundingClientRect:()=>({width:501.6}),clientHeight:190});
+assert.match(fractionalChart,/class="bar-chart" width="461" height="190"/,'Round down to avoid a fractional-pixel scrollbar');
 Object.assign(context,{model:{today:'2026-10-23'},prefs:{hour12:false},formatCount:String});
 vm.runInContext(`const dayDate=value=>new Date(value+'T00:00:00+08:00');
 `+

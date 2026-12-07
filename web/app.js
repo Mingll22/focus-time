@@ -1032,7 +1032,7 @@ function shortDateLabel(date){
 function barChart(days,mode,holder){
   if(!days)return emptyState(model.reportError?focusText("图表未能加载"):focusText("正在读取数据"),model.reportError?focusText("请重试连接或稍后刷新。"):focusText("稍后将显示统计结果"),'chart');
   const axisWidth=40,right=8,top=26,bottom=45;
-  const availableWidth=holder.clientWidth-axisWidth;
+  const availableWidth=Math.floor(holder.getBoundingClientRect().width)-axisWidth;
   const width=Math.max(availableWidth,days.length*38+right);
   const height=holder.clientHeight-(width>availableWidth?12:0);
   const seconds=days.map(d=>d.active_seconds),maxHours=Math.max(3,Math.ceil(Math.max(...seconds)/3600/3)*3);
