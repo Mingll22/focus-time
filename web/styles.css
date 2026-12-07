@@ -1070,11 +1070,9 @@
 :root[data-desktop] .heatmap-months {height:19px}
 :root[data-desktop] .heatmap-legend {margin-block-start:4px}
 :root[data-desktop] .activity-panel {margin-block:12px}
-:root[data-desktop] .analysis-chart-panel.workspace-fill {flex:0 0 auto}
 :root[data-desktop] :is(#activity-chart,#hour-chart) {height:190px}
 
 :root[data-desktop] .behavior-summary + .behavior-summary {margin-block-start:12px}
-:root[data-desktop] .events-panel {flex:0 0 auto}
 :root[data-desktop] .events-panel .collection-toolbar {
   padding:4px;margin-block-end:6px;border:1px solid var(--line);border-radius:8px;
   background:var(--panel);box-shadow:none;backdrop-filter:none
@@ -1092,7 +1090,6 @@
 :root[data-desktop] .session-clock {font-size:clamp(28px,4.5vw,38px)}
 :root[data-desktop] .goal-foot {margin-block-start:4px}
 :root[data-desktop] .settings-grid {padding:16px}
-:root[data-desktop] .settings-layout {flex:0 0 auto}
 :root[data-desktop] .settings-link {min-block-size:36px}
 :root[data-desktop] .setting-row {padding-block:5px}
 :root[data-desktop] .settings-group + .settings-group {margin-block-start:14px;padding-block-start:12px}
