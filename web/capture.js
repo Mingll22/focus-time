@@ -3,9 +3,11 @@
 const captureDialog = document.querySelector('#capture-viewer');
 const confirmation = document.querySelector('#capture-confirm');
 const closeCapture = () => window.__TAURI__.core.invoke('close_capture');
-const appearance = localStorage.getItem('focus-appearance');
-if (appearance) {
-  const settings = JSON.parse(appearance);
+const failure = document.querySelector('#capture-failure');
+const retry = document.querySelector('#capture-retry');
+let settings;
+try { settings = JSON.parse(localStorage.getItem('focus-appearance')); } catch {}
+if (settings) {
   document.documentElement.dataset.theme = settings.theme === 'system'
     ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : settings.theme;
   document.documentElement.dataset.palette = settings.palette;
@@ -49,12 +51,9 @@ const captureViewer = mountScreenshotViewer(captureDialog, {
     const outcome = await reply.json();
     if (outcome.warning) {
       captureDialog.addEventListener('close', event => event.stopImmediatePropagation(), {once:true, capture:true});
-      document.querySelector('#capture-failure').textContent = `已保存 #${outcome.sequence}，复制失败。${outcome.warning}`;
-      const close = document.createElement('button');
-      close.textContent = '关闭';
-      close.className = 'button primary';
-      close.addEventListener('click', closeCapture);
-      document.body.append(close);
+      failure.querySelector('p').textContent = `已保存 #${outcome.sequence}，复制失败。${outcome.warning}`;
+      failure.hidden = false;
+      retry.hidden = true;
     }
   },
 });
@@ -94,6 +93,21 @@ async function openCapture() {
     captureDialog.querySelector('.screenshot-editor-error').textContent = error.message;
   }
 }
-void openCapture().catch(error => {
-  document.querySelector('#capture-failure').textContent = error.message;
-});
+async function loadCapture() {
+  retry.disabled = true;
+  try {
+    await openCapture();
+    failure.hidden = true;
+  } catch (error) {
+    failure.querySelector('p').textContent = `读取截图失败。${error.message}`;
+    failure.hidden = false;
+  } finally {
+    retry.disabled = false;
+    focusWindowReady();
+  }
+}
+
+retry.addEventListener('click', loadCapture);
+document.querySelector('#capture-failure-close').addEventListener('click', closeCapture);
+window.focusWindowMounted = true;
+void loadCapture();

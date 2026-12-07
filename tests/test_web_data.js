@@ -7,6 +7,7 @@ const model={view:'analysis',range:'7',start:'2026-10-17',end:'2026-10-23',today
 const requests=[],painted=[];
 const context=vm.createContext({model,AbortController,Date,Map,Set,Promise,
   paint:()=>painted.push(model.summary?.tag),
+  requestAnimationFrame:setImmediate,cancelAnimationFrame:clearImmediate,
   paintEvents:()=>{},paintStatus:()=>{},notify:()=>{},$:()=>null,
   request:(url,options,signal)=>new Promise((resolve,reject)=>requests.push({url,signal,resolve,reject})),
 });
@@ -20,7 +21,10 @@ vm.runInContext(source.slice(source.indexOf('const eventLimit='),source.indexOf(
 vm.runInContext(source.slice(source.indexOf('async function refreshStatus('),source.indexOf('async function route('))+
   source.slice(source.indexOf('async function toggle('),source.indexOf('async function exportCSV(')),context);
 
-async function flush(){await new Promise(resolve=>setImmediate(resolve));}
+async function flush(){
+  await new Promise(resolve=>setImmediate(resolve));
+  await new Promise(resolve=>setImmediate(resolve));
+}
 async function run(){
   const first=context.loadData();
   assert.equal(requests.length,3);
@@ -29,7 +33,9 @@ async function run(){
   requests[0].resolve({tag:'week'});await flush();
   assert.equal(model.summary.tag,'week','Primary data must render before the heatmap finishes');
   assert(painted.includes('week'));
-  requests[1].resolve({tag:'prior'});requests[2].resolve({tag:'half'});await first;
+  const beforeSiblingResults=painted.length;
+  requests[1].resolve({tag:'prior'});requests[2].resolve({tag:'half'});await first;await flush();
+  assert.equal(painted.length,beforeSiblingResults+1,'Results in the same frame share one paint');
   await context.loadData();assert.equal(requests.length,3,'Unchanged selection should not refetch');
 
   model.start=model.end='2026-10-18';model.range='custom';

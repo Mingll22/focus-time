@@ -40,7 +40,7 @@ $focusPreview = Join-Path $env:TEMP ('focus-time-preview-' + [guid]::NewGuid())
 .\target\x86_64-pc-windows-msvc\release\focus-time.exe --data-dir $focusPreview --port 18765 --hotkey Ctrl+Alt+Shift+F8
 ```
 
-可加 `--no-focus-collector` 验收已有数据，可加 `--background` 验收直接启动托盘。默认无 TCP 监听。启用浏览器或 MCP 时只检查候选端口。采样增长、锁屏和休眠、自启、剪贴板、安装升级卸载及性能须在 Windows 交互会话验收。结束时从候选托盘退出并复查候选端口。
+可加 `--no-focus-collector` 验收已有数据，可加 `--background` 验收直接启动托盘。默认无 TCP 监听。启用浏览器或 MCP 时只检查候选端口。采样增长、锁屏和休眠、自启、剪贴板、安装升级卸载及性能须在 Windows 交互会话验收。点击主窗「×」会最小化到任务栏，保留 WebView2 和当前页面。恢复验收分别使用任务栏和托盘。结束时从候选托盘退出并复查候选端口。
 
 ## Python 版源码与对照
 
@@ -105,6 +105,8 @@ curl --fail --request POST --header 'Content-Type: application/json' --data '{}'
 Windows PowerShell 可用 `Invoke-RestMethod http://127.0.0.1:8766/api/stop -Method Post -ContentType application/json -Body '{}'`。确认进程退出、端口释放后，删除本次验收创建且无后续用途的数据目录。
 
 ## 页面读取与响应
+
+Windows 主窗和截图编辑窗在首次应用导航前配置 WebView2 菜单和错误处理。主窗在主题、首屏和操作监听器就绪后显示，统计数据随后独立更新。打开「截图」导航后才加载时间轴、Markdown 和截图编辑脚本。截图快捷键打开的编辑窗独立加载编辑脚本。Windows 窗口加载与 WebView2 进程错误记录在实例数据目录的 `desktop.log`。
 
 活动页分别读取所选范围的三个键鼠计数和最新 100 条事件。事件类型在 SQL 中筛选，按时间倒序读取，表内搜索在当前结果中进行。时长报表默认只计算时间段。分析页选日只读取所选范围和上期范围，半年热力图按当前半年单独加载。各区块独立显示结果，相同 URL 的在途报表请求共享。换范围取消过期前端请求并丢弃旧结果，已经开始的 SQLite 查询可能继续执行。
 

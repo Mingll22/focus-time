@@ -2,6 +2,23 @@
 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#adbeb2 transparent}body{display:flex;flex-direction:column;margin:0;font-size:14px;line-height:1.6;min-height:100vh;min-height:100dvh}button,input{font:inherit;color:inherit}button,a,summary{-webkit-tap-highlight-color:transparent;touch-action:manipulation}button,summary{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.45}button{border:0}a{color:inherit;text-decoration:none;text-underline-offset:4px}h1,h2,h3,p{margin:0}h1{font-size:30px;font-weight:650;letter-spacing:-.03em;line-height:1.25}h2{font-size:17px;font-weight:650;letter-spacing:-.02em}h3{font-size:14px;font-weight:600}strong{font-weight:650}small{font-size:12px}::selection{background:#bad9c8;color:#173d2b}input{caret-color:var(--blue)}input::placeholder{color:var(--muted);opacity:1}:is(button,a,input,summary,[tabindex]):focus-visible{outline:3px solid var(--blue);outline-offset:4px}[hidden]{display:none!important}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.icon{width:20px;height:20px;flex:none;display:inline-block;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.skip-link{position:fixed;top:-80px;left:20px;z-index:110;background:var(--panel);padding:12px;border-radius:8px}.skip-link:focus{top:12px}
 /* Shared shell and floating material */
 .app-header{flex:none;position:sticky;top:12px;z-index:40;max-width:var(--content-width);width:calc(100% - 2 * var(--workspace-gutter));margin:12px auto 0;padding:10px 18px;display:grid;grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr);align-items:center;gap:16px;background:var(--glass);border:1px solid var(--glass-edge);border-radius:20px;box-shadow:var(--elevation);backdrop-filter:blur(24px) saturate(1.5);-webkit-backdrop-filter:blur(24px) saturate(1.5)}.brand{display:inline-flex;align-items:center;gap:11px;font-size:16px;font-weight:650;white-space:nowrap}.brand img{width:31px;height:31px}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green);flex:none}.dot.away,.dot.locked{background:#729bb9}.dot.paused{background:#c28c52}.dot.offline{background:#b5beb7}.dot.error,.dot.unknown{background:var(--red)}kbd{font-family:inherit;font-size:10px;color:var(--muted);padding:1px 5px;border:1px solid var(--line);border-radius:4px}.workspace{display:flex;flex-direction:column;flex:1;width:100%;max-width:calc(var(--content-width) + 2 * var(--workspace-gutter));margin:0 auto;padding:20px var(--workspace-gutter) 28px}.floating-nav{display:flex;align-items:center;justify-content:center;gap:4px;min-width:0}.nav-link{display:flex;align-items:center;justify-content:center;gap:7px;padding:9px 12px;border-radius:11px;color:var(--muted);font-size:13px;white-space:nowrap;transition:color .18s,background .18s}.nav-link:hover{background:var(--muted-bg);color:var(--ink)}.nav-link.active{color:var(--blue);background:var(--blue-soft);font-weight:650}.nav-link .icon{width:17px;height:17px}
+/* The desktop navigation stays above an opaque band, including its outer gutter. */
+.header-region {display:contents}
+:root[data-desktop] {background:var(--bg);scrollbar-width:auto;scrollbar-color:auto}
+:root[data-desktop] .header-region {
+  display:flow-root;position:sticky;inset-block-start:0;z-index:40;background:var(--bg)
+}
+:root[data-desktop] .app-header {
+  position:relative;inset-block-start:auto;z-index:auto;
+  grid-template-columns:minmax(0,1fr) auto;
+  padding-block:6px;
+  background:color-mix(in srgb,var(--panel) 90%,var(--bg));
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+}
+:root[data-desktop] .app-header .brand {display:none}
+:root[data-desktop] .floating-nav {justify-content:start}
+
 #main {display:flex;flex-direction:column;flex:1;min-width:0}
 .workspace-fill {flex:1 0 auto}
 .events-panel {display:flex;flex-direction:column}
@@ -1008,4 +1025,74 @@
 .capture-fields textarea {resize:vertical;max-height:90px}
 .capture-fields [hidden] {display:none}
 
-.desktop-data-path {overflow-wrap:anywhere;margin:4px 0 12px}
+[data-settings-panel=desktop] .setting-row > :is(.switch,.segmented,.button) {justify-self:end}
+[data-settings-panel=desktop] .setting-row > .button {inline-size:auto}
+[data-settings-panel=desktop] .desktop-close-row {grid-template-columns:minmax(0,1fr) minmax(0,252px)}
+.desktop-close-row > .segmented {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  inline-size:100%;
+}
+.desktop-close-row .segmented button {padding-inline:8px;white-space:nowrap}
+[data-settings-panel=desktop] .desktop-value-row {
+  grid-template-columns:max-content minmax(0,1fr) auto;
+}
+.desktop-field-value {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.desktop-service-row .desktop-field-value {text-align:end}
+@container settings-body (max-width:480px) {
+  [data-settings-panel=desktop] .desktop-close-row {grid-template-columns:minmax(0,1fr)}
+  [data-settings-panel=desktop] .desktop-close-row > .segmented {justify-self:start;inline-size:min(100%,252px)}
+  [data-settings-panel=desktop] .desktop-value-row {gap:6px 10px}
+}
+
+/* Desktop workspace density leaves the navigation and screenshot tools at their own scale. */
+:root[data-desktop] .workspace {padding-block:12px 20px}
+:root[data-desktop] .page-heading {min-block-size:34px;margin-block-end:12px}
+:root[data-desktop] .page-heading h1 {font-size:22px}
+:root[data-desktop] .panel {border-radius:12px}
+:root[data-desktop] .panel:not(.settings-layout,.screenshot-workspace) {padding:14px 16px}
+:root[data-desktop] .panel-head {min-block-size:28px;margin-block-end:8px}
+:root[data-desktop] :is(.panel-head,.settings-group-heading) h2 {font-size:15px}
+:root[data-desktop] :is(.date-toolbar,.analysis-chart-panel,.overview-grid) .segmented {padding:3px;border-radius:9px}
+:root[data-desktop] :is(.date-toolbar,.analysis-chart-panel,.overview-grid) .segmented button {
+  min-block-size:28px;padding-block:4px;border-radius:6px
+}
+:root[data-desktop] .date-toolbar .date-button {min-block-size:34px;padding-block:5px}
+:root[data-desktop] :is(.date-toolbar,.year-control) .icon-button {inline-size:32px;block-size:32px}
+:root[data-desktop] .stat {padding-block:2px}
+:root[data-desktop] .stat-name {margin-block-end:4px}
+:root[data-desktop] .stat-bottom {margin-block-start:3px}
+:root[data-desktop] :is(.stat-value,.metrics-four) .duration {font-size:22px}
+:root[data-desktop] .input-box {padding-block:2px}
+:root[data-desktop] .input-number {font-size:22px;margin-block-start:2px}
+:root[data-desktop] .summary-heatmap {margin-block-start:10px;padding-block-start:8px}
+:root[data-desktop] .heatmap-inner {min-inline-size:620px;--heat-row:18px;--heat-gap:3px}
+:root[data-desktop] .heatmap-months {height:19px}
+:root[data-desktop] .heatmap-legend {margin-block-start:4px}
+:root[data-desktop] .activity-panel {margin-block:12px}
+:root[data-desktop] :is(#activity-chart,#hour-chart) {height:190px}
+
+:root[data-desktop] .behavior-summary + .behavior-summary {margin-block-start:12px}
+:root[data-desktop] .events-panel .collection-toolbar {
+  padding:4px;margin-block-end:6px;border:1px solid var(--line);border-radius:8px;
+  background:var(--panel);box-shadow:none;backdrop-filter:none
+}
+:root[data-desktop] .events-panel .search-field {min-height:32px}
+:root[data-desktop] .events-panel .filter-menu > summary {padding-block:6px}
+:root[data-desktop] .events-panel :is(th,td) {padding-block:6px}
+:root[data-desktop] .events-panel .empty-state {min-block-size:92px;padding:12px;gap:4px}
+:root[data-desktop] .events-panel .empty-state > .icon {inline-size:20px;block-size:20px}
+:root[data-desktop] .events-panel > footer {padding-block-start:8px}
+
+:root[data-desktop] .overview-grid {gap:12px}
+:root[data-desktop] .ring {width:clamp(144px,22dvh,188px)}
+:root[data-desktop] .ring-content .duration {font-size:34px}
+:root[data-desktop] .session-clock {font-size:clamp(28px,4.5vw,38px)}
+:root[data-desktop] .goal-foot {margin-block-start:4px}
+:root[data-desktop] .settings-grid {padding:16px}
+:root[data-desktop] .settings-link {min-block-size:36px}
+:root[data-desktop] .setting-row {padding-block:5px}
+:root[data-desktop] .settings-group + .settings-group {margin-block-start:14px;padding-block-start:12px}
+@media(min-width:701px) {
+  :root[data-desktop] .settings-layout {grid-template-columns:168px minmax(0,1fr)}
+}

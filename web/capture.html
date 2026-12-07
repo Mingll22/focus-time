@@ -18,6 +18,12 @@
       <button type="button" class="button primary" id="capture-discard">放弃</button>
     </div>
   </dialog>
-  <p id="capture-failure" role="alert"></p>
+  <section id="capture-failure" class="panel" hidden>
+    <p role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="button quiet" id="capture-failure-close">关闭</button>
+      <button type="button" class="button primary" id="capture-retry">重试</button>
+    </div>
+  </section>
 </body>
 </html>

@@ -11,13 +11,18 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, CreateCompatibleDC,
-        CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint,
-        FillRect, FrameRect, GetDC, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject,
-        SetBkMode, SetTextColor, StretchDIBits, TRANSPARENT, TextOutW,
+        CreateDIBSection, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DEFAULT_CHARSET,
+        DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
+        DrawTextW, EndPaint, FW_SEMIBOLD, FillRect, FrameRect, GetDC, InvalidateRect, PAINTSTRUCT,
+        ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, StretchDIBits,
+        TRANSPARENT, TextOutW,
     },
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+        HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+            SetThreadDpiAwarenessContext,
+        },
         Input::KeyboardAndMouse::{
             GetKeyState, ReleaseCapture, SetCapture, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN,
             VK_RIGHT, VK_SHIFT, VK_UP,
@@ -35,8 +40,14 @@ use windows_sys::Win32::{
 };
 
 use windows_sys::Win32::{
-    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
-    UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, SetTimer, WM_TIMER, WS_EX_NOACTIVATE},
+    Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    },
+    UI::WindowsAndMessaging::{
+        GetForegroundWindow, LWA_ALPHA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER,
+        SetLayeredWindowAttributes, SetTimer, SetWindowPos, WM_TIMER, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    },
 };
 
 use super::{indicator::Indicator, wide};
@@ -259,9 +270,16 @@ pub fn pin(image: RgbImage) -> Result<()> {
 
 pub fn indicator(text: String, settings: Indicator) -> Result<()> {
     let _dpi = Dpi::physical();
-    let mut point = POINT::default();
-    unsafe { GetCursorPos(&mut point) };
-    let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
+    let foreground = unsafe { GetForegroundWindow() };
+    let monitor = if foreground.is_null() {
+        let mut point = POINT::default();
+        unsafe {
+            GetCursorPos(&mut point);
+            MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST)
+        }
+    } else {
+        unsafe { MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) }
+    };
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -273,8 +291,8 @@ pub fn indicator(text: String, settings: Indicator) -> Result<()> {
     if !previous.is_null() {
         unsafe { DestroyWindow(previous) };
     }
-    let (x, y) = settings.position(info.rcWork);
-    let (w, h) = settings.dimensions();
+    let (width, height) = settings.dimensions();
+    let area = info.rcWork;
     let window = create(
         "Focus Time 锁定键",
         Window {
@@ -282,17 +300,45 @@ pub fn indicator(text: String, settings: Indicator) -> Result<()> {
             content: Content::Indicator(text, settings),
         },
         WS_POPUP,
-        x,
-        y,
-        w,
-        h,
+        area.left,
+        area.top,
+        width,
+        height,
     )?;
-    TOAST.set(window);
-    if unsafe { SetTimer(window, 1, 1250, None) } == 0 {
-        unsafe { DestroyWindow(window) };
-        return Err(io::Error::last_os_error().into());
+    unsafe {
+        let dpi = GetDpiForWindow(window);
+        let width = scale_indicator(width, dpi);
+        let height = scale_indicator(height, dpi);
+        let (x, y) = settings.position(area, width, height, scale_indicator(18, dpi));
+        let rounding = scale_indicator(18, dpi);
+        let region = CreateRoundRectRgn(0, 0, width, height, rounding, rounding);
+        if !region.is_null() && SetWindowRgn(window, region, 0) == 0 {
+            DeleteObject(region);
+        }
+        if SetWindowPos(
+            window,
+            null_mut(),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        ) == 0
+            || SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA) == 0
+            || SetTimer(window, 1, 1250, None) == 0
+        {
+            let error = io::Error::last_os_error();
+            DestroyWindow(window);
+            return Err(error.into());
+        }
+        TOAST.set(window);
+        ShowWindow(window, SW_SHOWNOACTIVATE);
     }
     Ok(())
+}
+
+fn scale_indicator(value: i32, dpi: u32) -> i32 {
+    (value * if dpi == 0 { 96 } else { dpi as i32 } + 48) / 96
 }
 
 pub fn encode(image: &RgbImage) -> Result<Vec<u8>> {
@@ -326,7 +372,13 @@ fn create(title: &str, window: Window, style: u32, x: i32, y: i32, w: i32, h: i3
     let mut state = Some(Box::new(window));
     let handle = unsafe {
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | if toast { WS_EX_NOACTIVATE } else { 0 },
+            WS_EX_TOOLWINDOW
+                | WS_EX_TOPMOST
+                | if toast {
+                    WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT
+                } else {
+                    0
+                },
             class.as_ptr(),
             wide(title).as_ptr(),
             style,
@@ -343,7 +395,9 @@ fn create(title: &str, window: Window, style: u32, x: i32, y: i32, w: i32, h: i3
     if handle.is_null() {
         return Err(io::Error::last_os_error().into());
     }
-    unsafe { ShowWindow(handle, if toast { SW_SHOWNOACTIVATE } else { SW_SHOW }) };
+    if !toast {
+        unsafe { ShowWindow(handle, SW_SHOW) };
+    }
     Ok(handle)
 }
 
@@ -593,14 +647,39 @@ fn paint(window: HWND, state: &Window) {
             DeleteObject(brush);
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(dc, ink);
+            let font = CreateFontW(
+                -scale_indicator(settings.font_size(), GetDpiForWindow(window)),
+                0,
+                0,
+                0,
+                FW_SEMIBOLD as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                0,
+                0,
+                wide("Segoe UI").as_ptr(),
+            );
+            let previous = if font.is_null() {
+                null_mut()
+            } else {
+                SelectObject(dc, font)
+            };
             let text = wide(text);
-            TextOutW(
+            DrawTextW(
                 dc,
-                12,
-                (client.bottom - 16) / 2,
                 text.as_ptr(),
                 (text.len() - 1) as i32,
+                &mut client,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
+            if !previous.is_null() {
+                SelectObject(dc, previous);
+                DeleteObject(font);
+            }
         }
         EndPaint(window, &painting);
     }

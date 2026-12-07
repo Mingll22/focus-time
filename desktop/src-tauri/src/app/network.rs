@@ -373,6 +373,10 @@ fn asset(path: &str) -> Response {
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/app.js"),
         ),
+        "/hotkey-settings.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/hotkey-settings.js"),
+        ),
         "/draft.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/draft.js"),

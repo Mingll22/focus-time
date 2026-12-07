@@ -8,21 +8,21 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script src="/desktop-transport.js" defer></script>
-  <script src="/screenshot_editor.js" defer></script>
-  <script src="/vendor/markdown-it.js" defer></script>
-  <script src="/draft.js" defer></script>
+  <script src="/hotkey-settings.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到内容</a>
-  <header class="app-header">
-    <a href="#overview" class="brand" aria-label="Focus Time 首页"><img src="/favicon.svg" alt=""><span lang="en">Focus Time</span></a>
-    <nav class="floating-nav" id="navigation" aria-label="主导航"></nav>
-    <div class="recording-tools">
-      <button type="button" id="global-action" class="icon-button recording-control" aria-label="正在连接采集服务" disabled></button>
-      <span id="recording-state" class="recording-state" aria-hidden="true">正在连接</span>
-    </div>
-  </header>
+  <div class="header-region">
+    <header class="app-header">
+      <a href="#overview" class="brand" aria-label="Focus Time 首页"><img src="/favicon.svg" alt=""><span lang="en">Focus Time</span></a>
+      <nav class="floating-nav" id="navigation" aria-label="主导航"></nav>
+      <div class="recording-tools">
+        <button type="button" id="global-action" class="icon-button recording-control" aria-label="正在连接采集服务" disabled></button>
+        <span id="recording-state" class="recording-state" aria-hidden="true">正在连接</span>
+      </div>
+    </header>
+  </div>
   <div class="workspace">
     <main id="main" tabindex="-1"></main>
   </div>
