@@ -1,6 +1,7 @@
 'use strict';
 
 const focusDesktop = typeof window !== 'undefined' && Boolean(window.__TAURI__?.core);
+if (focusDesktop) document.documentElement.dataset.desktop = '';
 function focusWindowReady() {
   if (!focusDesktop || window.focusStartupFailed) return;
   const dark = document.documentElement.dataset.theme === 'dark';

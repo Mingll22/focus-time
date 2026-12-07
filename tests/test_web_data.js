@@ -3,6 +3,20 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync('web/app.js','utf8');
+const page=fs.readFileSync('web/index.html','utf8');
+const desktopScript=page.match(/<script\b[^>]*\bsrc="\/desktop-transport\.js"[^>]*>/);
+assert(desktopScript && !/\b(async|defer)\b/.test(desktopScript[0]) &&
+  desktopScript.index<page.indexOf('rel="stylesheet"'),
+  'Identify the desktop shell before styling and first paint');
+const transport=fs.readFileSync('web/desktop-transport.js','utf8');
+for(const isDesktop of [true,false]){
+  const dataset={};
+  vm.runInNewContext(transport,{
+    window:isDesktop?{__TAURI__:{core:{}}}:{},
+    document:{documentElement:{dataset}},
+  });
+  assert.equal(Object.hasOwn(dataset,'desktop'),isDesktop);
+}
 const model={view:'analysis',range:'7',start:'2026-10-17',end:'2026-10-23',today:'2026-10-23',year:2026,half:2};
 const requests=[],painted=[];
 const {focusText, focusLanguage}=require("../web/locale.js");

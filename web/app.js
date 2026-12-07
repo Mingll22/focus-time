@@ -9,7 +9,7 @@ const paths = {
   chart:'M5 20V12M12 20V4M19 20V8', mouse:'M12 3v7M7 7h10M7 11a5 5 0 0 1 10 0v5a5 5 0 0 1-10 0z',
   settings:'m10 3-1 3-3 1-2-1-2 4 2 2v3l-2 2 2 4 3-1 3 1 1 2h4l1-3 3-1 2 1 2-4-2-2v-3l2-2-2-4-3 1-3-1-1-2zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   pause:'M8 5v14M16 5v14', play:'m8 4 12 8-12 8z', chevron:'m9 5 7 7-7 7', left:'m15 5-7 7 7 7',
-  computer:'M3 4h18v13H3zM8 21h8M12 17v4', info:'M12 11v6M12 7v.1M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  computer:'M3 4h18v13H3zM8 21h8M12 17v4', info:'M12 11v6M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
   palette:'M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 1.4-3.4 1.5 1.5 0 0 1 1-2.6H19c2 0 2-2 2-3a9 9 0 0 0-9-9zM7.5 11h.1M10 7h.1M15 7.5h.1M17.5 11h.1',
   window:'M3 5h18v14H3zM3 9h18M6 7h.1M9 7h.1',
   calendar:'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 18h2',
@@ -29,7 +29,10 @@ const paths = {
   tag:'M3 3h8l10 10-8 8L3 11zM7.5 7.5h.01',
   link:'m8 16 8-8M9 6l2-2a5 5 0 0 1 7 7l-2 2M15 18l-2 2a5 5 0 0 1-7-7l2-2',
 };
-const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name] || paths.info}"/></svg>`;
+function icon(name) {
+  const isInfo = name === 'info' || !paths[name];
+  return `<svg class="icon${isInfo?' icon-info':''}" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name] || paths.info}"/>${isInfo?'<circle cx="12" cy="7" r="1.3" fill="currentColor" stroke="none"/>':''}</svg>`;
+}
 const dot = kind => `<span class="dot ${kind}" aria-hidden="true"></span>`;
 const labels = {active:focusText("专注工作"),away:focusText("离开"),locked:focusText("锁屏"),paused:focusText("手动暂停"),offline:focusText("未记录"),unknown:focusText("采集异常")};
 const descriptions = {active:focusText("检测到电脑输入活动，短暂的阅读、思考或停顿可能包含在这段时间中。"),away:focusText("连续无输入达到离开阈值，这段时间未计入专注时长。"),locked:focusText("Windows 会话已锁定或断开，这段时间未计入专注时长。"),paused:focusText("你手动暂停了记录。这段时间不计入专注时长，也不保存键鼠事件。"),offline:focusText("这段时间没有连续有效的采集记录，无法判断电脑使用情况。"),unknown:focusText("采集器未能读取有效状态，这段时间不计入专注时长。")};
@@ -52,7 +55,6 @@ prefs={
   trendStyle:prefs?.trendStyle==='bar'?'bar':'line',
   hourStyle:prefs?.hourStyle==='line'?'line':'bar',
 };
-if(typeof focusDesktop!=='undefined' && focusDesktop) document.documentElement.dataset.desktop='';
 const media=matchMedia('(prefers-color-scheme: dark)');
 function applyPrefs(){
   const root=document.documentElement;
@@ -165,7 +167,7 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
 function timelineLegend(){return `<div class="timeline-legend">${[['active',focusText("专注工作")],['away',focusText("离开/锁屏")],['paused',focusText("手动暂停")],['offline',focusText("未记录")]].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
 function settingsRow(label,control,{labelId='',className='',value=''}={}){
   return `<div class="setting-row${className?' '+className:''}">
-    <h3${labelId?' id="'+labelId+'"':''}>${label}</h3>
+    <div class="setting-label"${labelId?' id="'+labelId+'"':''}>${label}</div>
     ${value}
     ${control}
   </div>`;
@@ -1250,7 +1252,7 @@ function paintHeatmap(){
 }
 function paintTimeline(){if(!$('#timeline'))return;if(!model.day){markup('#timeline',emptyState(model.reportError?focusText("时间轴未能加载"):focusText("正在读取时间轴"),model.reportError?focusText("请使用顶部重试或稍后刷新。"):''));return;}const start=dayDate(model.selectedDay).getTime()/1000;const intervals=model.day.intervals;const w=1000;const segments=intervals.map((r,i)=>{const x=(r.start-start)/86400*w,width=(r.end-r.start)/86400*w;return `<rect class="timeline-segment fill-${r.kind}" x="${x}" y="12" width="${Math.max(.35,width)}" height="27" rx="3" tabindex="0" role="button" aria-label="${focusText("{0} {1}至{2} {3}", (labels[r.kind]), (timeText(r.start)), (intervalEndText(r.end)), (fmt(r.end-r.start)))}" data-action="segment" data-index="${i}" data-focus="segment-${i}" ${tip(`${timeText(r.start)} – ${intervalEndText(r.end)}\n${labels[r.kind]}\n${fmt(r.end-r.start)}`)}/>`;}).join('');const ticks=[0,4,8,12,16,20,24].map(h=>`<span>${prefs.hour12?(h===24?focusText("午夜"):h===0?focusText("凌晨12"):h<12?focusText("上午")+h:h===12?focusText("中午12"):focusText("下午")+(h-12)):`${String(h).padStart(2,'0')}:00`}</span>`).join('');markup('#timeline',`<svg class="timeline-svg" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-label="${focusText("全天时间轴")}"><rect class="fill-offline" opacity=".35" x="0" y="12" width="1000" height="27" rx="3"/>${segments}</svg><div class="timeline-ticks">${ticks}</div>`);
   const tracked=intervals.filter(r=>r.kind!=='offline');if($('#compact-intervals')){markup('#compact-intervals',!tracked.length?emptyState(focusText("这一天还没有记录"),focusText("检测到活动后，将自动显示专注时间轴。")):intervals.slice(-6).map(r=>`<button class="interval-row" data-action="open-segment" data-index="${intervals.indexOf(r)}"><span class="dot ${r.kind}"></span><span>${labels[r.kind]}</span><span>${timeText(r.start)} – ${intervalEndText(r.end)}</span><span>${fmt(r.end-r.start)}</span></button>`).join(''));$('#timeline-title').textContent=focusText("{0}的时间轴", (dateLabel(model.selectedDay)));}
-  markup('#detail-notice',`<strong>${focusText("{0}计时说明", (icon('info')))}</strong>${focusText("连续无输入不足 {0} 分钟时仍暂计为专注，达到阈值后会扣除这段时间。手动暂停时停止计时。", (model.status?.settings.idle_minutes||5))}`);
+  markup('#detail-notice',`<strong>${focusText("{0}计时说明", (icon('info')))}</strong><span class="notice-detail">${focusText("连续无输入不足 {0} 分钟时仍暂计为专注，达到阈值后会扣除这段时间。手动暂停时停止计时。", (model.status?.settings.idle_minutes||5))}</span>`);
   if($('#interval-table')){paintRecordTable();}
 }
 function paintSegment(){if(!$('#segment-detail')||!model.day)return;const rows=model.day?.intervals||[];if(model.selectedSegment==null||!rows[model.selectedSegment])model.selectedSegment=Math.max(0,rows.findIndex(r=>r.kind==='active'));const r=rows[model.selectedSegment];markup('#segment-detail',r?`<div class="segment-detail"><div class="segment-summary">${dot(r.kind)}${labels[r.kind]}<span class="subtle">${timeText(r.start)} – ${intervalEndText(r.end)}</span></div><div class="segment-duration">${duration(r.end-r.start)}</div><div class="segment-description">${icon('computer')}<div><strong>${focusText("状态说明")}</strong>${descriptions[r.kind]}</div></div></div>`:emptyState(focusText("尚无片段"),focusText("请选择一个有记录的日期。")));$('[data-action="segment-prev"]').disabled=!r||model.selectedSegment===0;$('[data-action="segment-next"]').disabled=!r||model.selectedSegment>=rows.length-1;$$('#interval-table tr[data-index]').forEach(el=>el.classList.toggle('selected',Number(el.dataset.index)===model.selectedSegment));}
