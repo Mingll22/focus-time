@@ -59,9 +59,8 @@ namespace FocusTimeDraft
 
         private readonly Rectangle desktop;
         private readonly List<Rectangle> windows;
-        private readonly Bitmap snapshot;
         private readonly PreviewSurface clearSurface;
-        private readonly PreviewSurface shadedSurface;
+        private readonly SolidBrush shade = new SolidBrush(Color.FromArgb(138, 18, 30, 25));
         private readonly Font badgeFont = new Font("Segoe UI", 9);
         private readonly Pen framePen = new Pen(Accent, 2);
         private readonly SolidBrush handleBrush = new SolidBrush(PanelColor);
@@ -128,28 +127,12 @@ namespace FocusTimeDraft
             tagPicker.CompleteCreation(tag, error);
         }
 
-        public SelectionOverlay(Rectangle desktop, Bitmap snapshot, List<Rectangle> windows, Action<string> createTag = null)
+        public SelectionOverlay(Rectangle desktop, PreviewSurface snapshot, List<Rectangle> windows, Action<string> createTag = null)
         {
             this.desktop = desktop;
-            this.snapshot = snapshot;
             this.windows = windows;
             Selection = PreviewAt(Cursor.Position);
-            clearSurface = new PreviewSurface(snapshot);
-            try
-            {
-                using (var shaded = snapshot.Clone(new Rectangle(Point.Empty, snapshot.Size), PixelFormat.Format24bppRgb))
-                {
-                    using (Graphics graphics = Graphics.FromImage(shaded))
-                    using (var shade = new SolidBrush(Color.FromArgb(138, 18, 30, 25)))
-                        graphics.FillRectangle(shade, new Rectangle(Point.Empty, shaded.Size));
-                    shadedSurface = new PreviewSurface(shaded);
-                }
-            }
-            catch
-            {
-                clearSurface.Dispose();
-                throw;
-            }
+            clearSurface = snapshot;
 
             Text = "Focus Time 截图";
             AccessibleName = "截图选区";
@@ -158,7 +141,7 @@ namespace FocusTimeDraft
             AutoScaleMode = AutoScaleMode.None;
             ShowInTaskbar = false;
             TopMost = true;
-            Cursor = Cursors.Cross;
+            Cursor = Cursors.Default;
             Bounds = desktop;
             SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer |
                 ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, true);
@@ -246,6 +229,13 @@ namespace FocusTimeDraft
             Activate();
         }
 
+        protected override void OnActivated(EventArgs args)
+        {
+            base.OnActivated(args);
+            if (ClientRectangle.Contains(PointToClient(Cursor.Position)))
+                Cursor.Current = Cursors.Default;
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs args)
         {
             Application.RemoveMessageFilter(this);
@@ -272,20 +262,11 @@ namespace FocusTimeDraft
             clip.Offset(origin);
             clip.Intersect(ClientRectangle);
             Rectangle clear = Rectangle.Intersect(clip, Selection);
-            // Copy cached pixels at native resolution before GDI+ draws the frame and annotations.
+            // Paint the mask only in the invalidated area of the window.
             IntPtr target = graphics.GetHdc();
             try
             {
-                if (clear.Width == 0 || clear.Height == 0)
-                    shadedSurface.Copy(target, clip, origin);
-                else
-                {
-                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clip.Top, clip.Right, clear.Top), origin);
-                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clear.Bottom, clip.Right, clip.Bottom), origin);
-                    shadedSurface.Copy(target, Rectangle.FromLTRB(clip.Left, clear.Top, clear.Left, clear.Bottom), origin);
-                    shadedSurface.Copy(target, Rectangle.FromLTRB(clear.Right, clear.Top, clip.Right, clear.Bottom), origin);
-                    clearSurface.Copy(target, clear, origin);
-                }
+                clearSurface.Copy(target, clip, origin);
             }
             finally
             {
@@ -294,6 +275,12 @@ namespace FocusTimeDraft
 
             GraphicsState geometry = graphics.Save();
             graphics.TranslateTransform(-origin.X, -origin.Y);
+            if (clear != clip)
+                using (var outside = new Region(clip))
+                {
+                    outside.Exclude(clear);
+                    graphics.FillRegion(shade, outside);
+                }
             if ((annotations.Count != 0 || stroke != null) && !clear.IsEmpty)
             {
                 var state = graphics.Save();
@@ -361,7 +348,17 @@ namespace FocusTimeDraft
 
         public Bitmap RenderBaseImage()
         {
-            return snapshot.Clone(Selection, PixelFormat.Format24bppRgb);
+            var image = new Bitmap(Selection.Width, Selection.Height, PixelFormat.Format24bppRgb);
+            try
+            {
+                clearSurface.CopyTo(image, Selection);
+                return image;
+            }
+            catch
+            {
+                image.Dispose();
+                throw;
+            }
         }
 
         public object[] ExportAnnotations()
@@ -434,7 +431,6 @@ namespace FocusTimeDraft
                 initialShapeEnd = shape.Endpoint;
                 initialShapeBounds = shape.GeometryBounds;
                 gesture = Gesture.EditShape;
-                Cursor = HandleCursor(shapeHandle) ?? Cursors.SizeAll;
             }
             else if (edges != Grip.None)
                 gesture = Gesture.Resize;
@@ -463,7 +459,6 @@ namespace FocusTimeDraft
             {
                 if (!selected)
                     SetSelection(PreviewAt(PointToScreen(args.Location)));
-                UpdateCursor(args.Location);
             }
             else
                 MovePointer(args.Location);
@@ -552,7 +547,6 @@ namespace FocusTimeDraft
             Capture = false;
             InvalidateFrame(Selection);
             ShowToolbar();
-            UpdateCursor(args.Location);
         }
 
         protected override void OnMouseCaptureChanged(EventArgs args)
@@ -600,32 +594,6 @@ namespace FocusTimeDraft
             Grip horizontal = Math.Min(left, right) > FramePadding ? Grip.None : left <= right ? Grip.Left : Grip.Right;
             Grip vertical = Math.Min(top, bottom) > FramePadding ? Grip.None : top <= bottom ? Grip.Top : Grip.Bottom;
             return horizontal | vertical;
-        }
-
-        private static Cursor HandleCursor(Grip handle)
-        {
-            switch (handle)
-            {
-                case Grip.Left: case Grip.Right: return Cursors.SizeWE;
-                case Grip.Top: case Grip.Bottom: return Cursors.SizeNS;
-                case Grip.Left | Grip.Top: case Grip.Right | Grip.Bottom: return Cursors.SizeNWSE;
-                case Grip.Right | Grip.Top: case Grip.Left | Grip.Bottom: return Cursors.SizeNESW;
-                case Grip.Start: case Grip.End: return Cursors.Cross;
-                default: return null;
-            }
-        }
-
-        private void UpdateCursor(Point point)
-        {
-            Cursor resize = selected ? HandleCursor(HitShapeHandle(point)) ?? HandleCursor(HitEdges(point)) : null;
-            if (resize != null)
-                Cursor = resize;
-            else if (!selected || !Selection.Contains(point))
-                Cursor = Cursors.Cross;
-            else if (FindShape(point) != null || tool == Tool.Selection)
-                Cursor = Cursors.SizeAll;
-            else
-                Cursor = tool == Tool.Text ? Cursors.IBeam : Cursors.Cross;
         }
 
         private Annotation FindShape(Point point)
@@ -883,7 +851,6 @@ namespace FocusTimeDraft
             if (tool != Tool.Selection)
                 SelectShape(null);
             SetToolbarPanel(tool == Tool.Selection ? ToolbarPanel.None : ToolbarPanel.Annotation);
-            UpdateCursor(PointToClient(Cursor.Position));
         }
 
         private void SetTool(Tool next)
@@ -1124,7 +1091,6 @@ namespace FocusTimeDraft
                 SelectShape(removed);
             });
             undoButton.Enabled = true;
-            UpdateCursor(PointToClient(Cursor.Position));
         }
 
         private void Undo()
@@ -1136,7 +1102,6 @@ namespace FocusTimeDraft
                 return;
             undoActions.Pop()();
             undoButton.Enabled = undoActions.Count != 0;
-            UpdateCursor(PointToClient(Cursor.Position));
         }
 
         protected override void WndProc(ref Message message)
@@ -1216,8 +1181,7 @@ namespace FocusTimeDraft
                     annotation.Dispose();
                 foreach (Annotation annotation in deletedAnnotations)
                     annotation.Dispose();
-                clearSurface.Dispose();
-                shadedSurface.Dispose();
+                shade.Dispose();
                 badgeFont.Dispose();
                 if (textFont != null)
                     textFont.Dispose();
@@ -1644,24 +1608,57 @@ namespace FocusTimeDraft
         private readonly IntPtr bitmap;
         private readonly IntPtr previous;
 
-        public PreviewSurface(Bitmap image)
+        public PreviewSurface(Bitmap image) : this(image.GetHbitmap())
         {
-            context = CreateCompatibleDC(IntPtr.Zero);
-            if (context == IntPtr.Zero)
+        }
+
+        private PreviewSurface(IntPtr bitmap)
+        {
+            if (bitmap == IntPtr.Zero)
                 throw new Win32Exception(Marshal.GetLastWin32Error());
+            this.bitmap = bitmap;
             try
             {
-                bitmap = image.GetHbitmap();
+                context = CreateCompatibleDC(IntPtr.Zero);
+                if (context == IntPtr.Zero)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
                 previous = SelectObject(context, bitmap);
                 if (previous == IntPtr.Zero || previous == new IntPtr(-1))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
             }
             catch
             {
-                if (bitmap != IntPtr.Zero)
-                    DeleteObject(bitmap);
-                DeleteDC(context);
+                DeleteObject(bitmap);
+                if (context != IntPtr.Zero)
+                    DeleteDC(context);
                 throw;
+            }
+        }
+
+        public static PreviewSurface CaptureDesktop(Rectangle desktop)
+        {
+            IntPtr screen = GetDC(IntPtr.Zero);
+            if (screen == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            try
+            {
+                var surface = new PreviewSurface(CreateCompatibleBitmap(screen, desktop.Width, desktop.Height));
+                try
+                {
+                    // SRCCOPY | CAPTUREBLT includes layered desktop windows.
+                    if (!BitBlt(surface.context, 0, 0, desktop.Width, desktop.Height, screen, desktop.X, desktop.Y, 0x40CC0020))
+                        throw new Win32Exception(Marshal.GetLastWin32Error());
+                    return surface;
+                }
+                catch
+                {
+                    surface.Dispose();
+                    throw;
+                }
+            }
+            finally
+            {
+                ReleaseDC(IntPtr.Zero, screen);
             }
         }
 
@@ -1672,12 +1669,17 @@ namespace FocusTimeDraft
 
         public void CopyTo(Bitmap image)
         {
+            CopyTo(image, new Rectangle(Point.Empty, image.Size));
+        }
+
+        public void CopyTo(Bitmap image, Rectangle bounds)
+        {
             using (Graphics graphics = Graphics.FromImage(image))
             {
                 IntPtr target = graphics.GetHdc();
                 try
                 {
-                    Copy(target, new Rectangle(Point.Empty, image.Size), Point.Empty);
+                    Copy(target, bounds, bounds.Location);
                 }
                 finally
                 {
@@ -1709,6 +1711,12 @@ namespace FocusTimeDraft
             DeleteDC(context);
         }
 
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr GetDC(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr window, IntPtr context);
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern IntPtr CreateCompatibleBitmap(IntPtr context, int width, int height);
         [DllImport("gdi32.dll", SetLastError = true)]
         private static extern IntPtr CreatePatternBrush(IntPtr bitmap);
         [DllImport("gdi32.dll", SetLastError = true)]

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use super::{CloseBehavior, State, capture_editor, copy, network, set_hotkey, startup};
+use super::{CloseBehavior, State, copy, network, set_hotkey, startup};
 
 #[derive(Deserialize)]
 pub struct Request {
@@ -524,7 +524,7 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
                     let handle = app.clone();
                     app.run_on_main_thread(move || {
                         if let Err(error) =
-                            crate::windows::capture::indicator("Caps Lock · 开启".into(), settings)
+                            crate::windows::lock_toast::show("Caps Lock · 开启".into(), settings)
                         {
                             super::log(&handle.state::<State>().root, &format!("{error:#}"));
                         }
@@ -618,7 +618,6 @@ pub async fn desktop_request(
     tauri::async_runtime::spawn_blocking(move || {
         let response = match label.as_str() {
             "main" => dispatch(&app, request),
-            "capture" => capture_editor::dispatch(&app, request),
             _ => Ok(Response::not_found()),
         };
         response.unwrap_or_else(Response::failure)

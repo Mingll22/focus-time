@@ -26,6 +26,7 @@ namespace FocusTimeDraft
         private readonly string hotkeyPath;
         private readonly string keyIndicatorPath;
         private readonly KeyIndicator keyIndicator;
+        private readonly bool nativeCapture;
         private int activeHotkeyId;
         private string activeHotkey;
         private bool capturePending;
@@ -35,15 +36,22 @@ namespace FocusTimeDraft
         private ClipboardConfirmation clipboardConfirmation;
         private readonly List<PinnedScreenshot> pinned = new List<PinnedScreenshot>();
 
-        private DesktopHost(string hotkeyPath, string keyIndicatorPath)
+        private DesktopHost(string hotkeyPath, string keyIndicatorPath, bool nativeCapture)
         {
             this.hotkeyPath = hotkeyPath;
+            this.nativeCapture = nativeCapture;
             this.keyIndicatorPath = keyIndicatorPath;
             keyIndicator = new KeyIndicator(() => capturePending);
         }
 
         public static void Run(bool registerHotkey, string hotkey, uint modifiers, uint virtualKey,
             string hotkeyPath, string keyIndicatorPath, string keyIndicatorSettings)
+        {
+            Run(registerHotkey, hotkey, modifiers, virtualKey, hotkeyPath, keyIndicatorPath, keyIndicatorSettings, false);
+        }
+
+        internal static void Run(bool registerHotkey, string hotkey, uint modifiers, uint virtualKey,
+            string hotkeyPath, string keyIndicatorPath, string keyIndicatorSettings, bool nativeCapture)
         {
             try
             {
@@ -56,11 +64,12 @@ namespace FocusTimeDraft
             }
 
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-            using (var host = new DesktopHost(hotkeyPath, keyIndicatorPath))
+            using (var host = new DesktopHost(hotkeyPath, keyIndicatorPath, nativeCapture))
             {
                 using (host.keyIndicator)
                 {
-                    host.keyIndicator.Configure(host.json.Deserialize<KeyIndicatorSettings>(keyIndicatorSettings));
+                    if (!nativeCapture)
+                        host.keyIndicator.Configure(host.json.Deserialize<KeyIndicatorSettings>(keyIndicatorSettings));
                     host.Start(registerHotkey, hotkey, modifiers, virtualKey);
                     Application.Run();
                 }
@@ -180,7 +189,19 @@ namespace FocusTimeDraft
 
         private void HandleCommand(Command command)
         {
-            if (command.Kind == "copy")
+            if (command.Kind == "prepare" && nativeCapture)
+            {
+                // Initialize the editor and GDI surfaces without capturing the screen.
+                Rectangle screen = Screen.FromPoint(Cursor.Position).Bounds;
+                var sample = new Rectangle(screen.Location, new Size(16, 16));
+                using (var bitmap = new Bitmap(sample.Width, sample.Height))
+                using (var snapshot = new PreviewSurface(bitmap))
+                using (var selection = new SelectionOverlay(sample, snapshot, new List<Rectangle>()))
+                    selection.CreateControl();
+            }
+            else if (command.Kind == "capture" && nativeCapture && !capturePending)
+                CaptureSelection(command.Pin);
+            else if (command.Kind == "copy")
             {
                 string error = null;
                 try
@@ -239,7 +260,7 @@ namespace FocusTimeDraft
                 Screen screen = confirmationScreen;
                 confirmationScreen = null;
                 string error = command.Error;
-                if (error == null)
+                if (error == null && !nativeCapture)
                 {
                     try
                     {
@@ -269,7 +290,7 @@ namespace FocusTimeDraft
             base.WndProc(ref message);
         }
 
-        private void CaptureSelection()
+        private void CaptureSelection(bool forcePin = false)
         {
             capturePending = true;
             keyIndicator.Dismiss();
@@ -280,7 +301,7 @@ namespace FocusTimeDraft
                 Rectangle desktop = SystemInformation.VirtualScreen;
                 List<Rectangle> windows = DesktopImage.CaptureWindowBounds();
                 int requestId = ++captureNumber;
-                using (Bitmap snapshot = DesktopImage.Capture(desktop))
+                using (PreviewSurface snapshot = PreviewSurface.CaptureDesktop(desktop))
                 using (var selection = new SelectionOverlay(desktop, snapshot, windows,
                     name => CreateSelectionTag(requestId, name)))
                 {
@@ -291,6 +312,8 @@ namespace FocusTimeDraft
                         if (selection.ShowDialog() != DialogResult.OK)
                         {
                             capturePending = false;
+                            if (nativeCapture)
+                                Send(new { type = "capture_result" });
                             return;
                         }
                     }
@@ -300,7 +323,7 @@ namespace FocusTimeDraft
                     }
                     Rectangle selectedArea = selection.Selection;
                     selectedArea.Offset(desktop.Location);
-                    CompleteSelection(selection, selectedArea);
+                    CompleteSelection(selection, selectedArea, forcePin);
                 }
             }
             catch (Exception failure)
@@ -326,12 +349,14 @@ namespace FocusTimeDraft
             }
         }
 
-        private void CompleteSelection(SelectionOverlay selection, Rectangle area)
+        private void CompleteSelection(SelectionOverlay selection, Rectangle area, bool forcePin)
         {
-            if (selection.Pin)
+            if (selection.Pin || forcePin)
             {
                 ShowPinnedScreenshot(selection.RenderSelection(), area.Location);
                 capturePending = false;
+                if (nativeCapture)
+                    Send(new { type = "capture_pinned" });
                 return;
             }
 
@@ -428,6 +453,7 @@ namespace FocusTimeDraft
         public string Hotkey { get; set; }
         public uint Modifiers { get; set; }
         public uint VirtualKey { get; set; }
+        public bool Pin { get; set; }
         public DraftBlock[] Blocks { get; set; }
         public CaptureTag[] Tags { get; set; }
         public CaptureTag Tag { get; set; }
@@ -514,44 +540,6 @@ namespace FocusTimeDraft
         [DllImport("dwmapi.dll")]
         private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
 
-        public static Bitmap Capture(Rectangle desktop)
-        {
-            var snapshot = new Bitmap(desktop.Width, desktop.Height, PixelFormat.Format24bppRgb);
-            try
-            {
-                IntPtr screen = GetDC(IntPtr.Zero);
-                if (screen == IntPtr.Zero)
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
-                try
-                {
-                    using (Graphics destination = Graphics.FromImage(snapshot))
-                    {
-                        IntPtr hdc = destination.GetHdc();
-                        try
-                        {
-                            // SRCCOPY | CAPTUREBLT includes layered desktop windows.
-                            if (!BitBlt(hdc, 0, 0, desktop.Width, desktop.Height, screen, desktop.X, desktop.Y, 0x40CC0020))
-                                throw new Win32Exception(Marshal.GetLastWin32Error());
-                        }
-                        finally
-                        {
-                            destination.ReleaseHdc(hdc);
-                        }
-                    }
-                }
-                finally
-                {
-                    ReleaseDC(IntPtr.Zero, screen);
-                }
-                return snapshot;
-            }
-            catch
-            {
-                snapshot.Dispose();
-                throw;
-            }
-        }
-
         public static byte[] PngBytes(Image image)
         {
             using (var stream = new MemoryStream())
@@ -561,13 +549,6 @@ namespace FocusTimeDraft
             }
         }
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr GetDC(IntPtr window);
-        [DllImport("user32.dll")]
-        private static extern int ReleaseDC(IntPtr window, IntPtr context);
-        [DllImport("gdi32.dll", SetLastError = true)]
-        private static extern bool BitBlt(IntPtr destination, int x, int y, int width, int height,
-            IntPtr source, int sourceX, int sourceY, uint rasterOperation);
     }
 
     internal static class NativeClipboard

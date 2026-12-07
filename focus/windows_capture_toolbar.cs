@@ -101,7 +101,6 @@ namespace FocusTimeDraft
             Bounds = bounds;
             BackColor = Color.FromArgb(250, 252, 250);
             DoubleBuffered = true;
-            Cursor = Cursors.Hand;
             TabStop = false;
             input = new TextBox
             {
@@ -142,7 +141,7 @@ namespace FocusTimeDraft
             {
                 AccessibleName = "可选标签", BorderStyle = BorderStyle.None, Font = font, IntegralHeight = false,
                 DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 28, BackColor = popup.BackColor,
-                ForeColor = CapturePanel.Ink, TabStop = false, Cursor = Cursors.Hand,
+                ForeColor = CapturePanel.Ink, TabStop = false,
             };
             options.DrawItem += DrawOption;
             options.MouseClick += (sender, args) =>
@@ -390,9 +389,10 @@ namespace FocusTimeDraft
 
     internal sealed class CaptureToolbar : CapturePanel
     {
-        private const int PaddingX = 6;
-        private const int PaddingY = 5;
-        private const int SeparatorWidth = 13;
+        private const int PaddingX = 8;
+        private const int PaddingY = 6;
+        private const int ButtonGap = 5;
+        private const int SeparatorWidth = 16;
         private readonly int buttonHeight;
         private readonly List<int> separators = new List<int>();
         private readonly ToolTip help = new ToolTip
@@ -402,6 +402,7 @@ namespace FocusTimeDraft
         private readonly Timer focusDelay = new Timer { Interval = 550 };
         private IconButton helpTarget;
         private int nextX = PaddingX;
+        private bool followsButton;
 
         internal static void DrawCheck(Graphics graphics, Pen pen)
         {
@@ -438,6 +439,8 @@ namespace FocusTimeDraft
         public IconButton AddButton(CaptureIcon icon, string label, Action action,
             int width = 42, Color swatch = default(Color), float strokeWidth = 0)
         {
+            if (followsButton)
+                nextX += ButtonGap;
             var button = new IconButton(icon, label, swatch, strokeWidth)
             {
                 Size = new Size(width, buttonHeight),
@@ -465,6 +468,7 @@ namespace FocusTimeDraft
             Controls.Add(button);
             help.SetToolTip(button, label);
             nextX += button.Width;
+            followsButton = true;
             Width = nextX + PaddingX;
             return button;
         }
@@ -479,6 +483,7 @@ namespace FocusTimeDraft
         {
             separators.Add(nextX + SeparatorWidth / 2);
             nextX += SeparatorWidth;
+            followsButton = false;
         }
 
         protected override void OnPaint(PaintEventArgs args)
@@ -525,7 +530,6 @@ namespace FocusTimeDraft
                 FlatStyle = FlatStyle.Flat;
                 TabStop = true;
                 UseVisualStyleBackColor = false;
-                Cursor = Cursors.Hand;
             }
 
             internal void SetLabel(string label, string glyph)

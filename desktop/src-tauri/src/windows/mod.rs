@@ -1,8 +1,8 @@
-pub mod capture;
 pub mod clipboard;
 pub mod frame;
 pub mod indicator;
 pub mod input;
+pub mod lock_toast;
 pub mod startup;
 
 use std::ffi::OsStr;
