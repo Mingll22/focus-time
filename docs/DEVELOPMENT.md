@@ -15,7 +15,7 @@ code -C "$PWD"
 
 ## Windows 桌面开发
 
-需要 Rust MSVC x64 工具链、Visual Studio C++ Build Tools、Windows SDK 和 WebView2。Tauri CLI 版本锁在 `desktop/build-windows.ps1`，Rust 依赖锁在 `desktop/Cargo.lock`。静态网页无需安装前端运行时依赖。
+需要 Rust MSVC x64 工具链、Visual Studio C++ Build Tools、Windows SDK、WebView2 和系统 .NET Framework 的 C# 编译器。Tauri CLI 版本锁在 `desktop/build-windows.ps1`，Rust 依赖锁在 `desktop/Cargo.lock`。静态网页无需安装前端运行时依赖。
 
 | 位置 | 职责 |
 | --- | --- |

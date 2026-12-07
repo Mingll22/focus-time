@@ -1,5 +1,5 @@
 mod api;
-mod capture_editor;
+mod native_capture;
 mod manage_data;
 mod network;
 mod webview;
@@ -31,7 +31,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use uuid::Uuid;
 
 use crate::windows::{
-    self, capture, clipboard,
+    self, clipboard, lock_toast,
     input::{self, Input},
     startup,
 };
@@ -226,8 +226,7 @@ struct State {
     isolated: bool,
     port: u16,
     network: Mutex<network::Network>,
-    capture: Mutex<Option<Vec<u8>>>,
-    capture_encoding: std::sync::atomic::AtomicBool,
+    capture_active: std::sync::atomic::AtomicBool,
     main_opening: std::sync::atomic::AtomicBool,
     close_behavior: Mutex<CloseBehavior>,
     indicator: Mutex<windows::indicator::Indicator>,
@@ -271,7 +270,7 @@ fn show_main(app: &AppHandle) -> Result<()> {
             .main_opening
             .store(false, Ordering::Release);
         if let Err(error) = outcome {
-            webview::report_failure(&app, MAIN, &format!("打开主窗口失败：{error:#}"));
+            webview::report_failure(&app, &format!("打开主窗口失败：{error:#}"));
         }
     });
     Ok(())
@@ -349,54 +348,6 @@ fn copy(app: &AppHandle, ids: &[String], mark_read: bool) -> Result<serde_json::
     Ok(serde_json::json!({"copied":true,"note_revisions":revisions}))
 }
 
-fn start_capture(app: &AppHandle, pin: bool) -> Result<()> {
-    use std::sync::atomic::Ordering;
-    if let Some(window) = app.get_webview_window("capture") {
-        window.set_focus()?;
-        return Ok(());
-    }
-    if app
-        .state::<State>()
-        .capture_encoding
-        .load(Ordering::Relaxed)
-    {
-        return Ok(());
-    }
-    let app = app.clone();
-    capture::select(move |image| {
-        let image = match image {
-            Ok(image) => image,
-            Err(error) => {
-                windows::show_error(&format!("{error:#}"));
-                return;
-            }
-        };
-        if pin {
-            if let Err(error) = capture::pin(image) {
-                windows::show_error(&format!("{error:#}"));
-            }
-            return;
-        }
-        app.state::<State>()
-            .capture_encoding
-            .store(true, Ordering::Relaxed);
-        tauri::async_runtime::spawn_blocking(move || {
-            let outcome =
-                capture::encode(&image).and_then(|bytes| capture_editor::show(&app, bytes));
-            app.state::<State>()
-                .capture_encoding
-                .store(false, Ordering::Relaxed);
-            if let Err(error) = outcome {
-                webview::report_failure(
-                    &app,
-                    webview::CAPTURE,
-                    &format!("打开截图编辑失败：{error:#}"),
-                );
-            }
-        });
-    })
-}
-
 fn wsl_path(path: &Path) -> Option<String> {
     let windows = path.to_str()?;
     let mapped = windows::wsl_path("-u", windows).ok()?;
@@ -419,7 +370,7 @@ fn key_toggle(app: &AppHandle, key: u32) {
                 _ => "Scroll Lock",
             };
             let text = format!("{name} · {}", if on { "开启" } else { "关闭" });
-            if let Err(error) = capture::indicator(text, settings) {
+            if let Err(error) = lock_toast::show(text, settings) {
                 log(&app_for_log.state::<State>().root, &format!("{error:#}"));
             }
         });
@@ -499,8 +450,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         isolated,
         port: options.port,
         network: Mutex::new(network),
-        capture: Mutex::new(None),
-        capture_encoding: false.into(),
+        capture_active: false.into(),
         main_opening: false.into(),
         close_behavior: Mutex::new(close_behavior),
         indicator: Mutex::new(indicator),
@@ -542,8 +492,8 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     tray.on_menu_event(|app, event| {
         let outcome = match event.id().as_ref() {
             "open" => show_main(app),
-            "capture" => start_capture(app, false),
-            "pin" => start_capture(app, true),
+            "capture" => native_capture::start(app, false),
+            "pin" => native_capture::start(app, true),
             "quit" => {
                 app.exit(0);
                 Ok(())
@@ -585,7 +535,7 @@ pub fn run() -> Result<()> {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut: &Shortcut, event| {
                     if event.state() == ShortcutState::Pressed
-                        && let Err(error) = start_capture(app, false)
+                        && let Err(error) = native_capture::start(app, false)
                     {
                         windows::show_error(&format!("{error:#}"));
                     }
@@ -594,7 +544,6 @@ pub fn run() -> Result<()> {
         )
         .invoke_handler(tauri::generate_handler![
             api::desktop_request,
-            capture_editor::close_capture,
             webview::desktop_ready,
             webview::desktop_startup_failed
         ])

@@ -26,6 +26,7 @@ namespace FocusTimeDraft
         private readonly string hotkeyPath;
         private readonly string keyIndicatorPath;
         private readonly KeyIndicator keyIndicator;
+        private readonly bool nativeCapture;
         private int activeHotkeyId;
         private string activeHotkey;
         private bool capturePending;
@@ -35,15 +36,22 @@ namespace FocusTimeDraft
         private ClipboardConfirmation clipboardConfirmation;
         private readonly List<PinnedScreenshot> pinned = new List<PinnedScreenshot>();
 
-        private DesktopHost(string hotkeyPath, string keyIndicatorPath)
+        private DesktopHost(string hotkeyPath, string keyIndicatorPath, bool nativeCapture)
         {
             this.hotkeyPath = hotkeyPath;
+            this.nativeCapture = nativeCapture;
             this.keyIndicatorPath = keyIndicatorPath;
             keyIndicator = new KeyIndicator(() => capturePending);
         }
 
         public static void Run(bool registerHotkey, string hotkey, uint modifiers, uint virtualKey,
             string hotkeyPath, string keyIndicatorPath, string keyIndicatorSettings)
+        {
+            Run(registerHotkey, hotkey, modifiers, virtualKey, hotkeyPath, keyIndicatorPath, keyIndicatorSettings, false);
+        }
+
+        internal static void Run(bool registerHotkey, string hotkey, uint modifiers, uint virtualKey,
+            string hotkeyPath, string keyIndicatorPath, string keyIndicatorSettings, bool nativeCapture)
         {
             try
             {
@@ -56,11 +64,12 @@ namespace FocusTimeDraft
             }
 
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-            using (var host = new DesktopHost(hotkeyPath, keyIndicatorPath))
+            using (var host = new DesktopHost(hotkeyPath, keyIndicatorPath, nativeCapture))
             {
                 using (host.keyIndicator)
                 {
-                    host.keyIndicator.Configure(host.json.Deserialize<KeyIndicatorSettings>(keyIndicatorSettings));
+                    if (!nativeCapture)
+                        host.keyIndicator.Configure(host.json.Deserialize<KeyIndicatorSettings>(keyIndicatorSettings));
                     host.Start(registerHotkey, hotkey, modifiers, virtualKey);
                     Application.Run();
                 }
@@ -180,7 +189,9 @@ namespace FocusTimeDraft
 
         private void HandleCommand(Command command)
         {
-            if (command.Kind == "copy")
+            if (command.Kind == "capture" && nativeCapture && !capturePending)
+                CaptureSelection(command.Pin);
+            else if (command.Kind == "copy")
             {
                 string error = null;
                 try
@@ -239,7 +250,7 @@ namespace FocusTimeDraft
                 Screen screen = confirmationScreen;
                 confirmationScreen = null;
                 string error = command.Error;
-                if (error == null)
+                if (error == null && !nativeCapture)
                 {
                     try
                     {
@@ -252,11 +263,18 @@ namespace FocusTimeDraft
                 }
                 Send(new { type = "capture_result", error = error });
                 if (error != null)
+                {
                     ShowWarning(error);
+                    CloseNativeWhenIdle();
+                }
                 else if (screen != null)
                 {
                     clipboardConfirmation = new ClipboardConfirmation(screen.WorkingArea);
-                    clipboardConfirmation.FormClosed += (sender, args) => clipboardConfirmation = null;
+                    clipboardConfirmation.FormClosed += (sender, args) =>
+                    {
+                        clipboardConfirmation = null;
+                        CloseNativeWhenIdle();
+                    };
                     clipboardConfirmation.Show();
                 }
             }
@@ -269,7 +287,7 @@ namespace FocusTimeDraft
             base.WndProc(ref message);
         }
 
-        private void CaptureSelection()
+        private void CaptureSelection(bool forcePin = false)
         {
             capturePending = true;
             keyIndicator.Dismiss();
@@ -291,6 +309,7 @@ namespace FocusTimeDraft
                         if (selection.ShowDialog() != DialogResult.OK)
                         {
                             capturePending = false;
+                            CloseNativeWhenIdle();
                             return;
                         }
                     }
@@ -300,7 +319,7 @@ namespace FocusTimeDraft
                     }
                     Rectangle selectedArea = selection.Selection;
                     selectedArea.Offset(desktop.Location);
-                    CompleteSelection(selection, selectedArea);
+                    CompleteSelection(selection, selectedArea, forcePin);
                 }
             }
             catch (Exception failure)
@@ -310,7 +329,14 @@ namespace FocusTimeDraft
                 string error = "截图失败。" + failure.Message;
                 Send(new { type = "capture_result", error = error });
                 ShowWarning(error);
+                CloseNativeWhenIdle();
             }
+        }
+
+        private void CloseNativeWhenIdle()
+        {
+            if (nativeCapture && !capturePending && pinned.Count == 0 && clipboardConfirmation == null)
+                Application.ExitThread();
         }
 
         private void CreateSelectionTag(int requestId, string name)
@@ -326,12 +352,14 @@ namespace FocusTimeDraft
             }
         }
 
-        private void CompleteSelection(SelectionOverlay selection, Rectangle area)
+        private void CompleteSelection(SelectionOverlay selection, Rectangle area, bool forcePin)
         {
-            if (selection.Pin)
+            if (selection.Pin || forcePin)
             {
                 ShowPinnedScreenshot(selection.RenderSelection(), area.Location);
                 capturePending = false;
+                if (nativeCapture)
+                    Send(new { type = "capture_pinned" });
                 return;
             }
 
@@ -363,7 +391,11 @@ namespace FocusTimeDraft
             {
                 window = new PinnedScreenshot(image, position);
                 OffsetOverlappingPin(window, Screen.FromPoint(position).WorkingArea);
-                window.FormClosed += (sender, args) => pinned.Remove(window);
+                window.FormClosed += (sender, args) =>
+                {
+                    pinned.Remove(window);
+                    CloseNativeWhenIdle();
+                };
                 pinned.Add(window);
                 window.Show();
             }
@@ -428,6 +460,7 @@ namespace FocusTimeDraft
         public string Hotkey { get; set; }
         public uint Modifiers { get; set; }
         public uint VirtualKey { get; set; }
+        public bool Pin { get; set; }
         public DraftBlock[] Blocks { get; set; }
         public CaptureTag[] Tags { get; set; }
         public CaptureTag Tag { get; set; }
