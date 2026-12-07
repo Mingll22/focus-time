@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use super::{State, capture_editor, copy, network, set_hotkey, startup};
+use super::{CloseBehavior, State, capture_editor, copy, network, set_hotkey, startup};
 
 #[derive(Deserialize)]
 pub struct Request {
@@ -484,6 +484,24 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
             }
             let body: Change = request.body()?;
             Response::json(set_hotkey(app, &body.hotkey, true)?)
+        }
+        ("GET" | "POST", "/api/desktop/close-behavior") => {
+            let change = if request.method == "POST" {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Change {
+                    behavior: CloseBehavior,
+                }
+                Some(request.body::<Change>()?.behavior)
+            } else {
+                None
+            };
+            let mut behavior = state.close_behavior.lock().unwrap();
+            if let Some(change) = change {
+                store.set_option("close_behavior", change)?;
+                *behavior = change;
+            }
+            Response::json(json!({"behavior":*behavior}))
         }
         ("GET" | "POST", "/api/desktop/startup") => {
             if request.method == "POST" {

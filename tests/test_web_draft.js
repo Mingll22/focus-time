@@ -2,7 +2,8 @@
 
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {draftPath, mergeScreenshotPage, mountHotkeySettings} = require('../web/draft.js');
+const {draftPath, mergeScreenshotPage} = require('../web/draft.js');
+const {mountHotkeySettings} = require('../web/hotkey-settings.js');
 const {snapScreenshotLine, screenshotShapeGrips, adjustScreenshotShape, layoutScreenshotText} = require('../web/screenshot_editor.js');
 
 test('recognizes whole local image paths with spaces and URI encoding', () => {

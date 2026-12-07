@@ -726,11 +726,12 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
     redraw();
   });
   dialog.addEventListener('keydown', event => {
-    if (editing && event.target !== input && event.key === 'Delete' && !get('remove').disabled) {
+    if (event.target.closest('input, textarea, select') || event.target.isContentEditable) return;
+    if (editing && event.key === 'Delete' && !get('remove').disabled) {
       event.preventDefault();
       get('remove').click();
     }
-    if (editing && event.target !== input && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+    if (editing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       undo();
     }

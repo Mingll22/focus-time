@@ -2,6 +2,7 @@ mod api;
 mod capture_editor;
 mod manage_data;
 mod network;
+mod webview;
 
 use std::{
     env,
@@ -20,9 +21,9 @@ use focus_time_core::{
     timeline::Timeline,
     tracker::{Changes, InputEvent, Sample, Tracker},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Manager, RunEvent, WindowEvent,
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -207,6 +208,14 @@ struct Hotkey {
     error: Option<String>,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum CloseBehavior {
+    #[default]
+    Tray,
+    Exit,
+}
+
 struct State {
     root: PathBuf,
     database: PathBuf,
@@ -220,6 +229,7 @@ struct State {
     capture: Mutex<Option<Vec<u8>>>,
     capture_encoding: std::sync::atomic::AtomicBool,
     main_opening: std::sync::atomic::AtomicBool,
+    close_behavior: Mutex<CloseBehavior>,
     indicator: Mutex<windows::indicator::Indicator>,
     _lock: File,
 }
@@ -256,83 +266,15 @@ fn show_main(app: &AppHandle) -> Result<()> {
     // WebView2 creates its controller asynchronously through the Windows
     // message pump. A tray callback must return before the builder can wait.
     tauri::async_runtime::spawn_blocking(move || {
-        let outcome = build_main(&app);
+        let outcome = webview::build(&app, MAIN).and_then(|window| webview::load(&window));
         app.state::<State>()
             .main_opening
             .store(false, Ordering::Release);
         if let Err(error) = outcome {
-            windows::show_error(&format!("{error:#}"));
+            webview::report_failure(&app, MAIN, &format!("打开主窗口失败：{error:#}"));
         }
     });
     Ok(())
-}
-
-fn build_main(app: &AppHandle) -> Result<()> {
-    let state = app.state::<State>();
-    let dark = state.timeline.option("dark_frame")?.unwrap_or(false);
-    WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
-        .title("Focus Time")
-        .inner_size(1200.0, 820.0)
-        .min_inner_size(860.0, 640.0)
-        .data_directory(state.root.join("webview"))
-        .visible(false)
-        .background_color(window_background(dark))
-        .browser_accelerator_keys(false)
-        .on_navigation(|url| {
-            matches!(url.scheme(), "tauri") || url.host_str() == Some("tauri.localhost")
-        })
-        .on_page_load(move |window, payload| {
-            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                show_loaded(window, dark);
-            }
-        })
-        .build()?;
-    Ok(())
-}
-
-fn show_loaded(window: tauri::WebviewWindow, dark: bool) {
-    let result = (|| -> Result<()> {
-        if !window.is_visible()? {
-            let owner = window.clone();
-            window.with_webview(move |webview| {
-                let configured = unsafe {
-                    webview
-                        .controller()
-                        .CoreWebView2()
-                        .and_then(|core| core.Settings())
-                        .and_then(|settings| settings.SetAreDefaultContextMenusEnabled(false))
-                };
-                if let Err(error) = configured {
-                    log(
-                        &owner.app_handle().state::<State>().root,
-                        &format!("无法关闭 WebView2 默认菜单：{error}"),
-                    );
-                }
-            })?;
-            let state = window.app_handle().state::<State>();
-            windows::frame::style(
-                window.hwnd()?.0 as _,
-                state.timeline.option("dark_frame")?.unwrap_or(dark),
-            );
-            window.show()?;
-            window.set_focus()?;
-        }
-        Ok(())
-    })();
-    if let Err(error) = result {
-        log(
-            &window.app_handle().state::<State>().root,
-            &format!("显示 Focus Time 窗口失败：{error}"),
-        );
-    }
-}
-
-fn window_background(dark: bool) -> tauri::webview::Color {
-    if dark {
-        tauri::webview::Color(25, 33, 30, 255)
-    } else {
-        tauri::webview::Color(245, 246, 244, 255)
-    }
 }
 
 fn normalize_shortcut(value: &str) -> Result<String> {
@@ -445,7 +387,11 @@ fn start_capture(app: &AppHandle, pin: bool) -> Result<()> {
                 .capture_encoding
                 .store(false, Ordering::Relaxed);
             if let Err(error) = outcome {
-                windows::show_error(&format!("{error:#}"));
+                webview::report_failure(
+                    &app,
+                    webview::CAPTURE,
+                    &format!("打开截图编辑失败：{error:#}"),
+                );
             }
         });
     })
@@ -536,6 +482,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         Some(Worker::start(collector.clone(), root.clone())?)
     };
     let network = network::Network::new(&timeline)?;
+    let close_behavior = timeline.option("close_behavior")?.unwrap_or_default();
     app.manage(State {
         root: root.clone(),
         database,
@@ -555,6 +502,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         capture: Mutex::new(None),
         capture_encoding: false.into(),
         main_opening: false.into(),
+        close_behavior: Mutex::new(close_behavior),
         indicator: Mutex::new(indicator),
         _lock: lock,
     });
@@ -646,9 +594,28 @@ pub fn run() -> Result<()> {
         )
         .invoke_handler(tauri::generate_handler![
             api::desktop_request,
-            capture_editor::close_capture
+            capture_editor::close_capture,
+            webview::desktop_ready,
+            webview::desktop_startup_failed
         ])
         .register_asynchronous_uri_scheme_protocol("focus-image", api::image_protocol)
+        .on_window_event(|window, event| {
+            if window.label() != MAIN {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested { api, .. }
+                    if matches!(
+                        *window.state::<State>().close_behavior.lock().unwrap(),
+                        CloseBehavior::Exit
+                    ) =>
+                {
+                    api.prevent_close();
+                    window.app_handle().exit(0);
+                }
+                _ => {}
+            }
+        })
         .setup(move |app| setup(app, options).map_err(Into::into))
         .build(tauri::generate_context!())?
         .run(|app, event| match event {

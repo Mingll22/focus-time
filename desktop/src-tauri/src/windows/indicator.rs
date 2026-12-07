@@ -53,9 +53,9 @@ impl Indicator {
 
     pub fn colors(self) -> (u32, u32) {
         match self.style {
-            Style::Dark => (0x222a26, 0xffffff),
-            Style::Light => (0xf4f6f5, 0x252920),
-            Style::Green => (0x577126, 0xffffff),
+            Style::Dark => (0x292e25, 0xf6f8f5),
+            Style::Light => (0xf2f6f3, 0x2a3320),
+            Style::Green => (0x506b23, 0xffffff),
         }
     }
 
@@ -67,17 +67,30 @@ impl Indicator {
         }
     }
 
-    pub fn position(self, available: windows_sys::Win32::Foundation::RECT) -> (i32, i32) {
+    pub fn font_size(self) -> i32 {
+        match self.size {
+            Size::Small => 13,
+            Size::Medium => 16,
+            Size::Large => 19,
+        }
+    }
+
+    pub fn position(
+        self,
+        available: windows_sys::Win32::Foundation::RECT,
+        width: i32,
+        height: i32,
+        margin: i32,
+    ) -> (i32, i32) {
         use Position::*;
-        let (width, height) = self.dimensions();
         let x = match self.position {
-            TopLeft | BottomLeft => available.left + 18,
+            TopLeft | BottomLeft => available.left + margin,
             TopCenter | BottomCenter => (available.left + available.right - width) / 2,
-            TopRight | BottomRight => available.right - width - 18,
+            TopRight | BottomRight => available.right - width - margin,
         };
         let y = match self.position {
-            TopLeft | TopCenter | TopRight => available.top + 18,
-            BottomLeft | BottomCenter | BottomRight => available.bottom - height - 18,
+            TopLeft | TopCenter | TopRight => available.top + margin,
+            BottomLeft | BottomCenter | BottomRight => available.bottom - height - margin,
         };
         (x, y)
     }
