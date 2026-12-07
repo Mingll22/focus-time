@@ -27,6 +27,7 @@ namespace FocusTimeDraft
         private readonly string keyIndicatorPath;
         private readonly KeyIndicator keyIndicator;
         private readonly bool nativeCapture;
+        private string pinOwnerProperty;
         private int activeHotkeyId;
         private string activeHotkey;
         private bool capturePending;
@@ -190,7 +191,10 @@ namespace FocusTimeDraft
         private void HandleCommand(Command command)
         {
             if (command.Kind == "capture" && nativeCapture && !capturePending)
+            {
+                pinOwnerProperty = "FocusTime.ScreenshotPin." + command.OwnerPid.ToString(CultureInfo.InvariantCulture);
                 CaptureSelection(command.Pin);
+            }
             else if (command.Kind == "copy")
             {
                 string error = null;
@@ -397,6 +401,8 @@ namespace FocusTimeDraft
                     CloseNativeWhenIdle();
                 };
                 pinned.Add(window);
+                if (nativeCapture)
+                    SetProp(window.Handle, pinOwnerProperty, new IntPtr(1));
                 window.Show();
             }
             catch
@@ -419,7 +425,20 @@ namespace FocusTimeDraft
             int bottom = Math.Max(area.Top, area.Bottom - window.Height);
             int dx = right - window.Left >= window.Left - area.Left ? offset : -offset;
             int dy = bottom - window.Top >= window.Top - area.Top ? offset : -offset;
-            while (pinned.Exists(other => other.Location == window.Location))
+            var occupied = new HashSet<Point>();
+            foreach (PinnedScreenshot other in pinned)
+                occupied.Add(other.Location);
+            // Keep the old offset across pins opened by separate capture processes.
+            if (nativeCapture)
+                EnumWindows((handle, unused) =>
+                {
+                    PinBounds bounds;
+                    if (GetProp(handle, pinOwnerProperty) != IntPtr.Zero && GetWindowRect(handle, out bounds))
+                        occupied.Add(new Point(bounds.Left, bounds.Top));
+                    return true;
+                }, IntPtr.Zero);
+
+            while (occupied.Contains(window.Location))
             {
                 var next = new Point(Math.Max(area.Left, Math.Min(right, window.Left + dx)),
                     Math.Max(area.Top, Math.Min(bottom, window.Top + dy)));
@@ -439,6 +458,23 @@ namespace FocusTimeDraft
             // MB_TOPMOST | MB_SETFOREGROUND | MB_ICONWARNING
             MessageBox(Handle, message, "Focus Time", 0x00050030);
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PinBounds
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        private delegate bool EnumWindowProc(IntPtr window, IntPtr data);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowProc callback, IntPtr data);
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out PinBounds bounds);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr GetProp(IntPtr window, string name);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool SetProp(IntPtr window, string name, IntPtr value);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
@@ -461,6 +497,7 @@ namespace FocusTimeDraft
         public uint Modifiers { get; set; }
         public uint VirtualKey { get; set; }
         public bool Pin { get; set; }
+        public uint OwnerPid { get; set; }
         public DraftBlock[] Blocks { get; set; }
         public CaptureTag[] Tags { get; set; }
         public CaptureTag Tag { get; set; }

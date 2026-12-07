@@ -114,7 +114,10 @@ fn receive(
             "原生截图数据超过大小限制"
         );
         match serde_json::from_slice(&line).context("截图组件返回无效数据")? {
-            CaptureEvent::Ready => send(input, json!({"Kind":"capture","Pin":pin}))?,
+            CaptureEvent::Ready => send(
+                input,
+                json!({"Kind":"capture","Pin":pin,"OwnerPid":std::process::id()}),
+            )?,
             CaptureEvent::CaptureTags { request_id } => {
                 let reply = match state.timeline.tags("", None) {
                     Ok(tags) => json!({"Kind":"capture_tags","RequestId":request_id,"Tags":tags}),
