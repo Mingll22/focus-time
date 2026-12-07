@@ -101,7 +101,6 @@ namespace FocusTimeDraft
             Bounds = bounds;
             BackColor = Color.FromArgb(250, 252, 250);
             DoubleBuffered = true;
-            Cursor = Cursors.Hand;
             TabStop = false;
             input = new TextBox
             {
@@ -142,7 +141,7 @@ namespace FocusTimeDraft
             {
                 AccessibleName = "可选标签", BorderStyle = BorderStyle.None, Font = font, IntegralHeight = false,
                 DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 28, BackColor = popup.BackColor,
-                ForeColor = CapturePanel.Ink, TabStop = false, Cursor = Cursors.Hand,
+                ForeColor = CapturePanel.Ink, TabStop = false,
             };
             options.DrawItem += DrawOption;
             options.MouseClick += (sender, args) =>
@@ -525,7 +524,6 @@ namespace FocusTimeDraft
                 FlatStyle = FlatStyle.Flat;
                 TabStop = true;
                 UseVisualStyleBackColor = false;
-                Cursor = Cursors.Hand;
             }
 
             internal void SetLabel(string label, string glyph)
