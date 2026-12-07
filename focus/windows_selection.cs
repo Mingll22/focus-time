@@ -147,7 +147,7 @@ namespace FocusTimeDraft
             AutoScaleMode = AutoScaleMode.None;
             ShowInTaskbar = false;
             TopMost = true;
-            Cursor = Cursors.Cross;
+            Cursor = Cursors.Default;
             Bounds = desktop;
             SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer |
                 ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, true);
@@ -233,6 +233,13 @@ namespace FocusTimeDraft
             base.OnShown(args);
             Application.AddMessageFilter(this);
             Activate();
+        }
+
+        protected override void OnActivated(EventArgs args)
+        {
+            base.OnActivated(args);
+            if (ClientRectangle.Contains(PointToClient(Cursor.Position)))
+                Cursor.Current = Cursors.Default;
         }
 
         protected override void OnFormClosed(FormClosedEventArgs args)
@@ -430,7 +437,6 @@ namespace FocusTimeDraft
                 initialShapeEnd = shape.Endpoint;
                 initialShapeBounds = shape.GeometryBounds;
                 gesture = Gesture.EditShape;
-                Cursor = HandleCursor(shapeHandle) ?? Cursors.SizeAll;
             }
             else if (edges != Grip.None)
                 gesture = Gesture.Resize;
@@ -459,7 +465,6 @@ namespace FocusTimeDraft
             {
                 if (!selected)
                     SetSelection(PreviewAt(PointToScreen(args.Location)));
-                UpdateCursor(args.Location);
             }
             else
                 MovePointer(args.Location);
@@ -548,7 +553,6 @@ namespace FocusTimeDraft
             Capture = false;
             InvalidateFrame(Selection);
             ShowToolbar();
-            UpdateCursor(args.Location);
         }
 
         protected override void OnMouseCaptureChanged(EventArgs args)
@@ -596,32 +600,6 @@ namespace FocusTimeDraft
             Grip horizontal = Math.Min(left, right) > FramePadding ? Grip.None : left <= right ? Grip.Left : Grip.Right;
             Grip vertical = Math.Min(top, bottom) > FramePadding ? Grip.None : top <= bottom ? Grip.Top : Grip.Bottom;
             return horizontal | vertical;
-        }
-
-        private static Cursor HandleCursor(Grip handle)
-        {
-            switch (handle)
-            {
-                case Grip.Left: case Grip.Right: return Cursors.SizeWE;
-                case Grip.Top: case Grip.Bottom: return Cursors.SizeNS;
-                case Grip.Left | Grip.Top: case Grip.Right | Grip.Bottom: return Cursors.SizeNWSE;
-                case Grip.Right | Grip.Top: case Grip.Left | Grip.Bottom: return Cursors.SizeNESW;
-                case Grip.Start: case Grip.End: return Cursors.Cross;
-                default: return null;
-            }
-        }
-
-        private void UpdateCursor(Point point)
-        {
-            Cursor resize = selected ? HandleCursor(HitShapeHandle(point)) ?? HandleCursor(HitEdges(point)) : null;
-            if (resize != null)
-                Cursor = resize;
-            else if (!selected || !Selection.Contains(point))
-                Cursor = Cursors.Cross;
-            else if (FindShape(point) != null || tool == Tool.Selection)
-                Cursor = Cursors.SizeAll;
-            else
-                Cursor = tool == Tool.Text ? Cursors.IBeam : Cursors.Cross;
         }
 
         private Annotation FindShape(Point point)
@@ -879,7 +857,6 @@ namespace FocusTimeDraft
             if (tool != Tool.Selection)
                 SelectShape(null);
             SetToolbarPanel(tool == Tool.Selection ? ToolbarPanel.None : ToolbarPanel.Annotation);
-            UpdateCursor(PointToClient(Cursor.Position));
         }
 
         private void SetTool(Tool next)
@@ -1121,7 +1098,6 @@ namespace FocusTimeDraft
                 SelectShape(removed);
             });
             undoButton.Enabled = true;
-            UpdateCursor(PointToClient(Cursor.Position));
         }
 
         private void Undo()
@@ -1133,7 +1109,6 @@ namespace FocusTimeDraft
                 return;
             undoActions.Pop()();
             undoButton.Enabled = undoActions.Count != 0;
-            UpdateCursor(PointToClient(Cursor.Position));
         }
 
         protected override void WndProc(ref Message message)

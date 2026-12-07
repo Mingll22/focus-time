@@ -10,6 +10,7 @@ use focus_time_core::timeline::{Creation, Fields, ImageData, MAX_IMAGE_BYTES};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
+use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use super::{State, copy, log, windows};
 
@@ -46,6 +47,7 @@ fn send(input: &mut impl Write, message: Value) -> Result<()> {
 }
 
 pub(super) struct Worker {
+    pid: u32,
     input: ChildStdin,
     active: bool,
 }
@@ -68,6 +70,8 @@ pub(super) fn start(app: &AppHandle, pin: bool) -> Result<()> {
         let locale = *app.state::<State>().ui_language.lock().unwrap();
         let result = with_worker(&app, |worker| {
             if !worker.active {
+                // The shortcut or tray click belongs to the app, while the overlay belongs to the worker.
+                unsafe { AllowSetForegroundWindow(worker.pid) };
                 send(
                     &mut worker.input,
                     json!({"Kind":"capture","Pin":pin,"Language":locale.code()}),
@@ -106,6 +110,7 @@ fn launch(app: &AppHandle) -> Result<Worker> {
         .stderr(Stdio::null())
         .spawn()
         .context("无法启动原生截图组件")?;
+    let pid = child.id();
     let mut input = child.stdin.take().context("无法写入截图请求")?;
     let output = child.stdout.take().context("无法读取截图结果")?;
     let app = app.clone();
@@ -133,6 +138,7 @@ fn launch(app: &AppHandle) -> Result<Worker> {
     });
     send(&mut input, json!({"Kind":"prepare"}))?;
     Ok(Worker {
+        pid,
         input,
         active: false,
     })
