@@ -1,6 +1,7 @@
 mod api;
-mod capture_editor;
+mod language;
 mod manage_data;
+mod native_capture;
 mod network;
 mod webview;
 
@@ -24,16 +25,15 @@ use focus_time_core::{
 use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Manager, RunEvent, WindowEvent,
-    menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use uuid::Uuid;
 
 use crate::windows::{
-    self, capture, clipboard,
+    self, clipboard,
     input::{self, Input},
-    startup,
+    lock_toast, startup,
 };
 
 const MAIN: &str = "main";
@@ -226,8 +226,8 @@ struct State {
     isolated: bool,
     port: u16,
     network: Mutex<network::Network>,
-    capture: Mutex<Option<Vec<u8>>>,
-    capture_encoding: std::sync::atomic::AtomicBool,
+    capture_worker: Mutex<Option<native_capture::Worker>>,
+    ui_language: Mutex<language::Language>,
     main_opening: std::sync::atomic::AtomicBool,
     close_behavior: Mutex<CloseBehavior>,
     indicator: Mutex<windows::indicator::Indicator>,
@@ -271,7 +271,7 @@ fn show_main(app: &AppHandle) -> Result<()> {
             .main_opening
             .store(false, Ordering::Release);
         if let Err(error) = outcome {
-            webview::report_failure(&app, MAIN, &format!("打开主窗口失败：{error:#}"));
+            webview::report_failure(&app, &format!("打开主窗口失败：{error:#}"));
         }
     });
     Ok(())
@@ -349,54 +349,6 @@ fn copy(app: &AppHandle, ids: &[String], mark_read: bool) -> Result<serde_json::
     Ok(serde_json::json!({"copied":true,"note_revisions":revisions}))
 }
 
-fn start_capture(app: &AppHandle, pin: bool) -> Result<()> {
-    use std::sync::atomic::Ordering;
-    if let Some(window) = app.get_webview_window("capture") {
-        window.set_focus()?;
-        return Ok(());
-    }
-    if app
-        .state::<State>()
-        .capture_encoding
-        .load(Ordering::Relaxed)
-    {
-        return Ok(());
-    }
-    let app = app.clone();
-    capture::select(move |image| {
-        let image = match image {
-            Ok(image) => image,
-            Err(error) => {
-                windows::show_error(&format!("{error:#}"));
-                return;
-            }
-        };
-        if pin {
-            if let Err(error) = capture::pin(image) {
-                windows::show_error(&format!("{error:#}"));
-            }
-            return;
-        }
-        app.state::<State>()
-            .capture_encoding
-            .store(true, Ordering::Relaxed);
-        tauri::async_runtime::spawn_blocking(move || {
-            let outcome =
-                capture::encode(&image).and_then(|bytes| capture_editor::show(&app, bytes));
-            app.state::<State>()
-                .capture_encoding
-                .store(false, Ordering::Relaxed);
-            if let Err(error) = outcome {
-                webview::report_failure(
-                    &app,
-                    webview::CAPTURE,
-                    &format!("打开截图编辑失败：{error:#}"),
-                );
-            }
-        });
-    })
-}
-
 fn wsl_path(path: &Path) -> Option<String> {
     let windows = path.to_str()?;
     let mapped = windows::wsl_path("-u", windows).ok()?;
@@ -413,13 +365,12 @@ fn key_toggle(app: &AppHandle, key: u32) {
         let _ = app.run_on_main_thread(move || {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
             let on = unsafe { GetKeyState(key as i32) } & 1 != 0;
-            let name = match key {
-                0x14 => "Caps Lock",
-                0x90 => "Num Lock",
-                _ => "Scroll Lock",
+            let key = match key {
+                0x14 => lock_toast::LockKey::Caps,
+                0x90 => lock_toast::LockKey::Num,
+                _ => lock_toast::LockKey::Scroll,
             };
-            let text = format!("{name} · {}", if on { "开启" } else { "关闭" });
-            if let Err(error) = capture::indicator(text, settings) {
+            if let Err(error) = lock_toast::show(key, on, settings) {
                 log(&app_for_log.state::<State>().root, &format!("{error:#}"));
             }
         });
@@ -444,8 +395,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     lock.try_lock().context("此数据目录已有 Focus Time 实例")?;
     let database = root.join(FOCUS_DB);
     let tracker = Tracker::open(&database)?;
-    let mut timeline = Timeline::open(&root.join(TIMELINE))?;
-    timeline.set_wsl_images(wsl_path(&timeline.root().join("images")));
+    let timeline = Timeline::open(&root.join(TIMELINE))?.with_wsl_path_resolver(wsl_path);
     let hotkey = options
         .hotkey
         .or(timeline.option::<String>("screenshot_hotkey")?)
@@ -483,6 +433,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     };
     let network = network::Network::new(&timeline)?;
     let close_behavior = timeline.option("close_behavior")?.unwrap_or_default();
+    let ui_language = language::Language::load(&timeline)?;
     app.manage(State {
         root: root.clone(),
         database,
@@ -499,8 +450,8 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         isolated,
         port: options.port,
         network: Mutex::new(network),
-        capture: Mutex::new(None),
-        capture_encoding: false.into(),
+        capture_worker: Mutex::new(None),
+        ui_language: Mutex::new(ui_language),
         main_opening: false.into(),
         close_behavior: Mutex::new(close_behavior),
         indicator: Mutex::new(indicator),
@@ -523,15 +474,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     if !isolated && let Err(error) = startup::register_recovery() {
         log(&root, &error.to_string());
     }
-    let open = MenuItemBuilder::with_id("open", "打开 Focus Time").build(app)?;
-    let screenshot = MenuItemBuilder::with_id("capture", "截图").build(app)?;
-    let pin = MenuItemBuilder::with_id("pin", "截图并置顶").build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "退出 Focus Time").build(app)?;
-    let menu = MenuBuilder::new(app)
-        .items(&[&open, &screenshot, &pin])
-        .separator()
-        .item(&quit)
-        .build()?;
+    let menu = ui_language.tray_menu(app.handle())?;
     let mut tray = TrayIconBuilder::with_id("focus-time")
         .tooltip("Focus Time")
         .menu(&menu)
@@ -542,8 +485,8 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     tray.on_menu_event(|app, event| {
         let outcome = match event.id().as_ref() {
             "open" => show_main(app),
-            "capture" => start_capture(app, false),
-            "pin" => start_capture(app, true),
+            "capture" => native_capture::start(app, false),
+            "pin" => native_capture::start(app, true),
             "quit" => {
                 app.exit(0);
                 Ok(())
@@ -568,9 +511,16 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         }
     })
     .build(app)?;
+    native_capture::warm_up(app.handle());
     if !options.background {
         show_main(app.handle())?;
     }
+    // WSL can take seconds to start. Register the tray and hotkey before resolving the
+    // clipboard path, and have the first image request share the same resolution.
+    let timeline = app.state::<State>().timeline.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        timeline.resolve_wsl_images();
+    });
     Ok(())
 }
 
@@ -585,7 +535,7 @@ pub fn run() -> Result<()> {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut: &Shortcut, event| {
                     if event.state() == ShortcutState::Pressed
-                        && let Err(error) = start_capture(app, false)
+                        && let Err(error) = native_capture::start(app, false)
                     {
                         windows::show_error(&format!("{error:#}"));
                     }
@@ -594,7 +544,6 @@ pub fn run() -> Result<()> {
         )
         .invoke_handler(tauri::generate_handler![
             api::desktop_request,
-            capture_editor::close_capture,
             webview::desktop_ready,
             webview::desktop_startup_failed
         ])

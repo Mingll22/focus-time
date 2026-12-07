@@ -1,11 +1,12 @@
 'use strict';
 
 const focusDesktop = typeof window !== 'undefined' && Boolean(window.__TAURI__?.core);
+if (focusDesktop) document.documentElement.dataset.desktop = '';
 function focusWindowReady() {
   if (!focusDesktop || window.focusStartupFailed) return;
   const dark = document.documentElement.dataset.theme === 'dark';
   void window.__TAURI__.core.invoke('desktop_ready', {dark}).catch(error => {
-    console.error('显示 Focus Time 窗口失败', error);
+    console.error(focusText("显示 Focus Time 窗口失败"), error);
   });
 }
 function focusImageUrl(path) {

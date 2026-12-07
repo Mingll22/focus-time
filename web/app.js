@@ -9,7 +9,7 @@ const paths = {
   chart:'M5 20V12M12 20V4M19 20V8', mouse:'M12 3v7M7 7h10M7 11a5 5 0 0 1 10 0v5a5 5 0 0 1-10 0z',
   settings:'m10 3-1 3-3 1-2-1-2 4 2 2v3l-2 2 2 4 3-1 3 1 1 2h4l1-3 3-1 2 1 2-4-2-2v-3l2-2-2-4-3 1-3-1-1-2zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   pause:'M8 5v14M16 5v14', play:'m8 4 12 8-12 8z', chevron:'m9 5 7 7-7 7', left:'m15 5-7 7 7 7',
-  computer:'M3 4h18v13H3zM8 21h8M12 17v4', info:'M12 11v6M12 7v.1M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  computer:'M3 4h18v13H3zM8 21h8M12 17v4', info:'M12 11v6M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
   palette:'M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 1.4-3.4 1.5 1.5 0 0 1 1-2.6H19c2 0 2-2 2-3a9 9 0 0 0-9-9zM7.5 11h.1M10 7h.1M15 7.5h.1M17.5 11h.1',
   window:'M3 5h18v14H3zM3 9h18M6 7h.1M9 7h.1',
   calendar:'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 18h2',
@@ -29,19 +29,23 @@ const paths = {
   tag:'M3 3h8l10 10-8 8L3 11zM7.5 7.5h.01',
   link:'m8 16 8-8M9 6l2-2a5 5 0 0 1 7 7l-2 2M15 18l-2 2a5 5 0 0 1-7-7l2-2',
 };
-const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name] || paths.info}"/></svg>`;
+function icon(name) {
+  const isInfo = name === 'info' || !paths[name];
+  return `<svg class="icon${isInfo?' icon-info':''}" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name] || paths.info}"/>${isInfo?'<circle cx="12" cy="7" r="1.3" fill="currentColor" stroke="none"/>':''}</svg>`;
+}
 const dot = kind => `<span class="dot ${kind}" aria-hidden="true"></span>`;
-const labels = {active:'专注工作',away:'离开',locked:'锁屏',paused:'手动暂停',offline:'未记录',unknown:'采集异常'};
-const descriptions = {active:'检测到电脑输入活动，短暂的阅读、思考或停顿可能包含在这段时间中。',away:'连续无输入达到离开阈值，这段时间未计入专注时长。',locked:'Windows 会话已锁定或断开，这段时间未计入专注时长。',paused:'你手动暂停了记录。这段时间不计入专注时长，也不保存键鼠事件。',offline:'这段时间没有连续有效的采集记录，无法判断电脑使用情况。',unknown:'采集器未能读取有效状态，这段时间不计入专注时长。'};
-const week = ['周日','周一','周二','周三','周四','周五','周六'];
+const labels = {active:focusText("专注工作"),away:focusText("离开"),locked:focusText("锁屏"),paused:focusText("手动暂停"),offline:focusText("未记录"),unknown:focusText("采集异常")};
+const descriptions = {active:focusText("检测到电脑输入活动，短暂的阅读、思考或停顿可能包含在这段时间中。"),away:focusText("连续无输入达到离开阈值，这段时间未计入专注时长。"),locked:focusText("Windows 会话已锁定或断开，这段时间未计入专注时长。"),paused:focusText("你手动暂停了记录。这段时间不计入专注时长，也不保存键鼠事件。"),offline:focusText("这段时间没有连续有效的采集记录，无法判断电脑使用情况。"),unknown:focusText("采集器未能读取有效状态，这段时间不计入专注时长。")};
+const week = [focusText("周日"),focusText("周一"),focusText("周二"),focusText("周三"),focusText("周四"),focusText("周五"),focusText("周六")];
 const isoToday = () => new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const dayDate = value => new Date(`${value}T00:00:00+08:00`);
 const addDays = (value, count) => new Date(dayDate(value).getTime() + count * 86400000 + 8*3600000).toISOString().slice(0,10);
-const dateLabel = value => { const parts=value.split('-'); return `${Number(parts[1])}月${Number(parts[2])}日`; };
+const dateFormatter = new Intl.DateTimeFormat(focusLanguage,{timeZone:'Asia/Shanghai',month:'short',day:'numeric'});
+const dateLabel = value => dateFormatter.format(dayDate(value));
 const weekday = value => week[new Date(`${value}T12:00:00Z`).getUTCDay()];
-const formatCount = value => Number(value || 0).toLocaleString('zh-CN');
-const fmt = value => {if(value == null) return '—'; const s=Math.max(0,Math.floor(value));return s<60?`${s}秒` : s<3600?`${Math.floor(s/60)}分钟`:`${Math.floor(s/3600)}小时 ${Math.floor(s%3600/60)}分钟`;};
-const duration = value => {if(value==null) return '<span class="duration">—</span>'; const s=Math.max(0,Math.floor(value));return `<span class="duration">${s>=3600?`${Math.floor(s/3600)}<small>小时</small>`:''}${s<60?`${s}<small>秒</small>`:`${Math.floor(s%3600/60)}<small>分钟</small>`}</span>`;};
+const formatCount = value => Number(value || 0).toLocaleString(focusLanguage);
+const fmt = value => {if(value == null) return '—'; const s=Math.max(0,Math.floor(value));return s<60?focusText("{0}秒", (s)) : s<3600?focusText("{0}分钟", (Math.floor(s/60))):focusText("{0}小时 {1}分钟", (Math.floor(s/3600)), (Math.floor(s%3600/60)));};
+const duration = value => {if(value==null) return '<span class="duration">—</span>'; const s=Math.max(0,Math.floor(value));return `<span class="duration">${s>=3600?`${Math.floor(s/3600)}<small>${focusText("小时")}</small>`:''}${s<60?`${s}<small>${focusText("秒")}</small>`:`${Math.floor(s%3600/60)}<small>${focusText("分钟")}</small>`}</span>`;};
 const clockText = value => {if(value==null)return '--:--:--'; const s=Math.max(0,Math.floor(value));return [Math.floor(s/3600),Math.floor(s%3600/60),s%60].map(n=>String(n).padStart(2,'0')).join(':');};
 let prefs;try{prefs=JSON.parse(localStorage.getItem('focus-appearance') || '{}');}catch{prefs={};}
 prefs={
@@ -51,7 +55,6 @@ prefs={
   trendStyle:prefs?.trendStyle==='bar'?'bar':'line',
   hourStyle:prefs?.hourStyle==='line'?'line':'bar',
 };
-if(typeof focusDesktop!=='undefined' && focusDesktop) document.documentElement.dataset.desktop='';
 const media=matchMedia('(prefers-color-scheme: dark)');
 function applyPrefs(){
   const root=document.documentElement;
@@ -61,26 +64,26 @@ function applyPrefs(){
     void window.__TAURI__.core.invoke('desktop_request',{request:{
       method:'POST',url:'/api/desktop/frame',mime:'application/json',
       body:JSON.stringify({dark:root.dataset.theme==='dark'}),binary:false,
-    }}).catch(error=>console.error('窗口样式更新失败',error));
+    }}).catch(error=>console.error(focusText("窗口样式更新失败"),error));
   }
 }
-function storePrefs(){try{localStorage.setItem('focus-appearance',JSON.stringify(prefs));}catch{notify('显示偏好无法持久保存，当前页面仍已应用。',true);}applyPrefs();}
+function storePrefs(){try{localStorage.setItem('focus-appearance',JSON.stringify(prefs));}catch{notify(focusText("显示偏好无法持久保存，当前页面仍已应用。"),true);}applyPrefs();}
 media.addEventListener('change',applyPrefs);applyPrefs();
-const timeFormats = [false,true].map(hour12=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12}));
+const timeFormats = [false,true].map(hour12=>new Intl.DateTimeFormat(focusLanguage,{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12}));
 const timeText = timestamp => timeFormats[Number(prefs.hour12)].format(timestamp*1000);
-const intervalEndText=timestamp=>Math.abs(timestamp-dayDate(addDays(model.selectedDay,1)).getTime()/1000)<.01?(prefs.hour12?'次日凌晨12':'24:00'):timeText(timestamp);
+const intervalEndText=timestamp=>Math.abs(timestamp-dayDate(addDays(model.selectedDay,1)).getTime()/1000)<.01?(prefs.hour12?focusText("次日凌晨12"):'24:00'):timeText(timestamp);
 const tip = text => `data-tip="${escapeHTML(text)}"`;
 const button = (action,text,symbol='',type='soft',extra='') => `<button type="button" class="button ${type}" data-action="${action}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 const arrow = (action,label,symbol='chevron',extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" ${extra}>${icon(symbol)}</button>`;
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
 const settingsSections = [
-  ['focus','专注','target'], ['keyboard','键盘','keyboard'], ['mcp','MCP','link'],
-  ['export','导出','download'], ['display','外观','palette'],
-  ...(typeof focusDesktop !== 'undefined' && focusDesktop ? [['desktop','应用与窗口','window']] : []),
-  ['about','关于','info'],
+  ['focus',focusText("专注"),'target'], ['keyboard',focusText("键盘"),'keyboard'], ['mcp','MCP','link'],
+  ['export',focusText("导出"),'download'], ['display',focusText("外观"),'palette'],
+  ...(typeof focusDesktop !== 'undefined' && focusDesktop ? [['desktop',focusText("应用与窗口"),'window']] : []),
+  ['about',focusText("关于"),'info'],
 ];
 
-const navItems=[['overview','home','今天'],['analysis','chart','分析'],['behavior','mouse','活动'],['draft','camera','截图'],['settings','settings','设置']];
+const navItems=[['overview','home',focusText("今天")],['analysis','chart',focusText("分析")],['behavior','mouse',focusText("活动")],['draft','camera',focusText("截图")],['settings','settings',focusText("设置")]];
 $('#navigation').innerHTML=navItems.map(([id,symbol,label])=>`<a class="nav-link" href="#${id}" data-route="${id}" aria-label="${label}">${icon(symbol)}<span>${label}</span></a>`).join('');
 
 const model={today:isoToday(),view:'overview',settingsSection:'focus',selectedDay:isoToday(),year:Number(isoToday().slice(0,4)),half:Number(isoToday().slice(5,7))<=6?1:2,analysisRangeBeforeDay:null,summaryError:false,range:'1',start:isoToday(),end:isoToday(),status:null,connected:null,summary:null,prior:null,todayReport:null,day:null,annual:null,dayReport:null,inputSummary:null,events:[],eventError:false,recordQuery:'',recordFilter:'all',eventQuery:'',eventFilter:'all',selectedSegment:null,reportError:false,exportStart:addDays(isoToday(),-6),exportEnd:isoToday()};
@@ -88,34 +91,34 @@ let loadGeneration=0,statusGeneration=0,notifyTimer,statusTimer,reportTimer,acti
 const renderedMarkup = new WeakMap();
 function markup(selector,html){const el=$(selector);if(!el||renderedMarkup.get(el)===html)return;renderedMarkup.set(el,html);const active=document.activeElement;const key=el.contains(active)?active.dataset.focus:null;el.innerHTML=html;if(key){const target=$$('[data-focus]',el).find(n=>n.dataset.focus===key);target?.focus({preventScroll:true});}}
 function notify(message,error=false){clearTimeout(notifyTimer);const el=$('#notification');el.textContent=message;el.className=`notification${error?' error':''}`;el.hidden=false;notifyTimer=setTimeout(()=>el.hidden=true,error?8000:3500);}
-async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await (typeof focusFetch === 'function' ? focusFetch : fetch)(path,{...options,signal:controller.signal,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.error||`请求失败 (${res.status})`);}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
+async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await (typeof focusFetch === 'function' ? focusFetch : fetch)(path,{...options,signal:controller.signal,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.error||focusText("请求失败 ({0})", (res.status)));}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
 const reportURL=(a,b)=>`/api/report?start=${a}&end=${b}`;
-function comparison(field){if(!model.summary||!model.prior)return '';const before=model.prior[field],now=model.summary[field];if(!model.prior.days.some(d=>d.observed_seconds>0))return '<span>上期无记录</span>';if(field==='active_days'){const change=now-before;return `<span class="comparison ${change<0?'negative':''}">${change>0?'+':''}${change} 天</span><span>较上期</span>`;}if(!before)return '<span>上期无专注</span>';const pct=Math.round((now-before)/before*100);return `<span class="comparison ${pct<0?'negative':''}">${pct>0?'↑ +':pct<0?'↓ ':''}${pct}%</span><span>较上期</span>`;}
+function comparison(field){if(!model.summary||!model.prior)return '';const before=model.prior[field],now=model.summary[field];if(!model.prior.days.some(d=>d.observed_seconds>0))return `<span>${focusText("上期无记录")}</span>`;if(field==='active_days'){const change=now-before;return `<span class="comparison ${change<0?'negative':''}">${focusText("{0}{1} 天", (change>0?'+':''), (change))}</span><span>${focusText("较上期")}</span>`;}if(!before)return `<span>${focusText("上期无专注")}</span>`;const pct=Math.round((now-before)/before*100);return `<span class="comparison ${pct<0?'negative':''}">${pct>0?'↑ +':pct<0?'↓ ':''}${pct}%</span><span>${focusText("较上期")}</span>`;}
 function pageHeading(title,controls=''){
   return `<header class="page-heading"><h1>${title}</h1>${controls}</header>`;
 }
-function dateButton(action,content,attrs=''){
-  return `<button type="button" class="date-button" data-action="${action}" aria-haspopup="dialog" ${attrs}>${icon('calendar')}${content}</button>`;
+function toolbarDialogButton(action,symbol,content,attrs=''){
+  return `<button type="button" class="date-button" data-action="${action}" aria-haspopup="dialog" ${attrs}>${icon(symbol)}${content}</button>`;
 }
-function rangeTabs({chart=false,selected=model.range}={}){
-  const dayLabel=model.view==='overview'&&model.selectedDay!==model.today?'当天':'今天';
-  const options=[['1',dayLabel],['7','近七天'],['30','近一个月'],['year','今年']];
-  if(chart)options.push(['custom','自选日期']);
-  return `<div class="segmented range-tabs" role="group" aria-label="${chart?'节奏统计范围':'日期范围快捷选项'}">${options.map(([v,t])=>`<button type="button" data-action="range" data-value="${v}" aria-pressed="${selected===v}">${t}</button>`).join('')}</div>`;
+function rangeTabs({chart=false}={}){
+  const dayLabel=model.view==='overview'&&model.selectedDay!==model.today?focusText("当天"):focusText("今天");
+  const options=[['1',dayLabel],['7',focusText("近七天")],['30',focusText("近一个月")],['year',focusText("今年")]];
+  if(chart)options.push(['custom',focusText("自选日期")]);
+  return `<div class="segmented range-tabs" role="group" aria-label="${chart?focusText("节奏统计范围"):focusText("日期范围快捷选项")}">${options.map(([v,t])=>`<button type="button" data-action="range" data-value="${v}" aria-pressed="${model.range===v}">${t}</button>`).join('')}</div>`;
 }
 function periodDates(){
   const start=escapeHTML(model.start),end=escapeHTML(model.end);
-  return `<time datetime="${start}">${start}</time><span>至</span><time datetime="${end}">${end}</time>`;
+  return `<time datetime="${start}">${start}</time><span>${focusText("至")}</span><time datetime="${end}">${end}</time>`;
 }
 function rangeControls(){
-  return `<div class="date-toolbar range-controls" role="group" aria-label="统计日期">
+  return `<div class="date-toolbar range-controls" role="group" aria-label="${focusText("统计日期")}">
     ${rangeTabs()}
-    ${dateButton('range',`<span class="sr-only">自选日期，</span><span class="period-dates" id="period-label">${periodDates()}</span>`,
-      `data-value="custom" data-focus="date-range" aria-pressed="${model.range==='custom'}" title="自选日期"`)}
+    ${toolbarDialogButton('range','calendar',`<span class="sr-only">${focusText("自选日期，")}</span><span class="period-dates" id="period-label">${periodDates()}</span>`,
+      `data-value="custom" data-focus="date-range" aria-pressed="${model.range==='custom'}" title="${focusText("自选日期")}"`)}
   </div>`;
 }
-function stats(){const r=model.summary;return `<div class="stats-grid">${[['clock','总专注时长','total_seconds',''],['chart','日均专注时长','average_seconds',''],['calendar','活跃天数','active_days',''],['fire','最长连续专注','longest_seconds','orange']].map(([symbol,name,field,color])=>`<div class="stat"><span class="stat-icon ${color}">${icon(symbol)}</span><div class="stat-body"><div class="stat-name">${name}</div><div class="stat-value">${field==='active_days'?`<span class="duration">${r?r.active_days:'—'}<small>天</small></span>`:duration(r?.[field])}</div><div class="stat-bottom">${comparison(field)}</div></div></div>`).join('')}</div>`;}
-function heatmapSummary(){return `<div class="summary-heatmap">${panelHead('半年热力图',`<div class="heatmap-controls"><button class="button quiet" id="exit-day-selection" data-action="exit-day-selection" hidden>${icon('left')}<span>返回原范围</span></button><div class="year-control">${arrow('half-prev','前半年','left')}<span id="heatmap-year">${model.year}年</span>${arrow('half-next','后半年')}</div></div>`)}<div id="heatmap"></div><p class="stale-note" id="heatmap-note"></p></div>`;}
+function stats(){const r=model.summary;return `<div class="stats-grid">${[['clock',focusText("总专注时长"),'total_seconds',''],['chart',focusText("日均专注时长"),'average_seconds',''],['calendar',focusText("活跃天数"),'active_days',''],['fire',focusText("最长连续专注"),'longest_seconds','orange']].map(([symbol,name,field,color])=>`<div class="stat"><span class="stat-icon ${color}">${icon(symbol)}</span><div class="stat-body"><div class="stat-name">${name}</div><div class="stat-value">${field==='active_days'?`<span class="duration">${r?r.active_days:'—'}<small>${focusText("天")}</small></span>`:duration(r?.[field])}</div><div class="stat-bottom">${comparison(field)}</div></div></div>`).join('')}</div>`;}
+function heatmapSummary(){return `<div class="summary-heatmap">${panelHead(focusText("半年热力图"),`<div class="heatmap-controls"><button class="button quiet" id="exit-day-selection" data-action="exit-day-selection" hidden>${icon('left')}<span>${focusText("返回原范围")}</span></button><div class="year-control">${arrow('half-prev',focusText("前半年"),'left')}<span id="heatmap-year">${focusText("{0}年", (model.year))}</span>${arrow('half-next',focusText("后半年"))}</div></div>`)}<div id="heatmap"></div><p class="stale-note" id="heatmap-note"></p></div>`;}
 function dayInputMetrics(counts){
   if(!counts)return null;
   return {
@@ -126,45 +129,45 @@ function dayInputMetrics(counts){
 }
 function inputs(counts){
   const metrics=[
-    ['keyboard','键盘输入',counts?.keyboard],
-    ['mouse','鼠标点击',counts?.clicks],
-    ['wheel','鼠标滚轮',counts?.wheel]
+    ['keyboard',focusText("键盘输入"),counts?.keyboard],
+    ['mouse',focusText("鼠标点击"),counts?.clicks],
+    ['wheel',focusText("鼠标滚轮"),counts?.wheel]
   ];
-  return `<div class="input-grid">${metrics.map(([symbol,name,n])=>`<div class="input-box"><span class="input-label">${icon(symbol)}${name}</span><div class="input-number">${counts?formatCount(n):'—'}<small>次</small></div></div>`).join('')}</div>`;
+  return `<div class="input-grid">${metrics.map(([symbol,name,n])=>`<div class="input-box"><span class="input-label">${icon(symbol)}${name}</span><div class="input-number">${counts?formatCount(n):'—'}<small>${focusText("次")}</small></div></div>`).join('')}</div>`;
 }
 function emptyState(title,description,symbol='file'){return `<div class="empty-state">${icon(symbol)}<strong>${title}</strong><p>${description}</p></div>`;}
 function dayControls(isToday){
-  return `<div class="date-toolbar records-picker" role="group" aria-label="查看每日记录">
-    ${isToday?'':button('return-today','回到今天','','quiet')}
+  return `<div class="date-toolbar records-picker" role="group" aria-label="${focusText("查看每日记录")}">
+    ${isToday?'':button('return-today',focusText("回到今天"),'','quiet')}
     <div class="day-controls">
-      ${arrow('day-prev','前一天','left')}
-      ${dateButton('pick-day',`<time datetime="${model.selectedDay}">${model.selectedDay}</time><span class="weekday">${weekday(model.selectedDay)}</span>`,
+      ${arrow('day-prev',focusText("前一天"),'left')}
+      ${toolbarDialogButton('pick-day','calendar',`<time datetime="${model.selectedDay}">${model.selectedDay}</time><span class="weekday">${weekday(model.selectedDay)}</span>`,
         'data-focus="pick-day"')}
-      ${arrow('day-next','后一天','chevron',isToday?'disabled':'')}
+      ${arrow('day-next',focusText("后一天"),'chevron',isToday?'disabled':'')}
     </div>
   </div>`;
 }
 function overviewLayout(){const isToday=model.selectedDay===model.today;return `
-  ${pageHeading(isToday?'今天':'当日记录',dayControls(isToday))}
+  ${pageHeading(isToday?focusText("今天"):focusText("当日记录"),dayControls(isToday))}
   <div class="overview-grid workspace-fill">
-    ${isToday?`<section class="panel focus-stage" aria-label="今日专注进度">
+    ${isToday?`<section class="panel focus-stage" aria-label="${focusText("今日专注进度")}">
       <div class="focus-summary">
-        <div class="goal"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle id="goal-arc" class="ring-value" cx="100" cy="100" r="86" stroke-dasharray="0 541"/></svg><div class="ring-content"><span id="goal-total">${duration(null)}</span><small>今日专注时长</small></div></div><div class="goal-foot" id="goal-foot"></div></div>
+        <div class="goal"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-track" cx="100" cy="100" r="86"/><circle id="goal-arc" class="ring-value" cx="100" cy="100" r="86" stroke-dasharray="0 541"/></svg><div class="ring-content"><span id="goal-total">${duration(null)}</span><small>${focusText("今日专注时长")}</small></div></div><div class="goal-foot" id="goal-foot"></div></div>
         <div class="focus-context">
-          <h2 class="session-label"><span id="session-indicator" class="dot offline" aria-hidden="true"></span><span id="session-label">正在连接</span></h2>
+          <h2 class="session-label"><span id="session-indicator" class="dot offline" aria-hidden="true"></span><span id="session-label">${focusText("正在连接")}</span></h2>
           <div id="session-clock" class="session-clock">--:--:--</div>
           <div id="session-info" class="session-info">—</div>
         </div>
-        <div class="focus-actions">${button('today-detail','查看时间片段','chevron','soft')}<a class="button quiet" href="#settings">${icon('target')}调整目标</a></div>
+        <div class="focus-actions">${button('today-detail',focusText("查看时间片段"),'chevron','soft','aria-controls="today-segments" aria-expanded="false"')}<a class="button quiet" href="#settings">${focusText("{0}调整目标", (icon('target')))}</a></div>
       </div>
-    </section>`:`<section class="panel history-metrics" aria-label="当日专注指标"><div id="day-metrics" class="metrics-four"></div></section>`}
-    <section class="panel rhythm-panel">${panelHead(model.range==='1'?'当天的节奏':'最近的节奏',rangeTabs({chart:true}))}<div class="chart" id="daily-chart"></div>${model.range!=='1'?`<details class="disclosure"><summary>统计摘要 ${icon('chevron')}</summary><div id="statistics"></div></details>`:''}<div class="stale-note" id="statistics-note"></div></section>
-    <section class="panel day-preview" id="day-records">${panelHead('当天记录',timelineLegend())}<div id="timeline"></div><details class="disclosure record-disclosure"><summary>时间片段 <span id="interval-count"></span>${icon('chevron')}</summary>${collectionToolbar('record')}<div id="interval-table" class="table-scroll"></div></details><details class="disclosure"><summary>当日输入与计时说明 ${icon('chevron')}</summary><div id="input-counts"></div><div class="notice-box" id="detail-notice"></div></details></section>
+    </section>`:`<section class="panel history-metrics" aria-label="${focusText("当日专注指标")}"><div id="day-metrics" class="metrics-four"></div></section>`}
+    <section class="panel rhythm-panel">${panelHead(model.range==='1'?focusText("当天的节奏"):focusText("最近的节奏"),rangeTabs({chart:true}))}<div class="chart" id="daily-chart"></div><div class="stale-note" id="statistics-note"></div></section>
+    <section class="panel day-preview" id="day-records">${panelHead(focusText("当天记录"),timelineLegend())}<div id="timeline"></div><details class="disclosure record-disclosure" id="today-segments"><summary>${focusText("时间片段")} <span id="interval-count"></span>${icon('chevron')}</summary>${collectionToolbar('record')}<div id="interval-table" class="table-scroll"></div></details><details class="disclosure"><summary>${focusText("当日输入与计时说明 {0}", (icon('chevron')))}</summary><div id="input-counts"></div><div class="notice-box" id="detail-notice"></div></details></section>
   </div>`;}
-function timelineLegend(){return `<div class="timeline-legend">${[['active','专注工作'],['away','离开/锁屏'],['paused','手动暂停'],['offline','未记录']].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
+function timelineLegend(){return `<div class="timeline-legend">${[['active',focusText("专注工作")],['away',focusText("离开/锁屏")],['paused',focusText("手动暂停")],['offline',focusText("未记录")]].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
 function settingsRow(label,control,{labelId='',className='',value=''}={}){
   return `<div class="setting-row${className?' '+className:''}">
-    <h3${labelId?' id="'+labelId+'"':''}>${label}</h3>
+    <div class="setting-label"${labelId?' id="'+labelId+'"':''}>${label}</div>
     ${value}
     ${control}
   </div>`;
@@ -175,18 +178,18 @@ function settingControl(key,title,min,max,step){
     <div class="setting-edit">
       <div class="stepper">
         <div class="stepper-controls">
-          <button type="button" data-action="step" data-field="${key}" data-step="-${step}" aria-label="减少${title}">−</button>
+          <button type="button" data-action="step" data-field="${key}" data-step="-${step}" aria-label="${focusText("减少{0}", (title))}">−</button>
           <input id="${key}" name="${key}" type="number" min="${min}" max="${max}" step="1" value="${value}" required aria-describedby="settings-feedback">
-          <button type="button" data-action="step" data-field="${key}" data-step="${step}" aria-label="增加${title}">+</button>
+          <button type="button" data-action="step" data-field="${key}" data-step="${step}" aria-label="${focusText("增加{0}", (title))}">+</button>
         </div>
-        <span class="unit">分钟</span>
+        <span class="unit">${focusText("分钟")}</span>
       </div>
-      <input class="range-input" type="range" min="${min}" max="${max}" step="1" value="${value}" data-sync="${key}" aria-label="${title}滑块">
+      <input class="range-input" type="range" min="${min}" max="${max}" step="1" value="${value}" data-sync="${key}" aria-label="${focusText("{0}滑块", (title))}">
       <div class="range-labels"><span>${min}</span><span>${max}</span></div>
     </div>
   `);
 }
-function appearanceOptions(key,options){const labels={theme:'主题模式',palette:'配色',hour12:'时间显示格式'};return `<div class="segmented" aria-label="${labels[key]}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
+function appearanceOptions(key,options){const labels={theme:focusText("主题模式"),palette:focusText("配色"),hour12:focusText("时间显示格式")};return `<div class="segmented" aria-label="${labels[key]}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
 function keyIndicatorMenu(key,title,options){
   const id='key-indicator-'+key;
   return settingsRow(title,`
@@ -211,126 +214,134 @@ function settingsGroup(id,title,description,content,hidden=false){
   </section>`;
 }
 function settingsLayout(){
-  return `${pageHeading('设置')}
+  return `${pageHeading(focusText("设置"))}
     <div class="panel settings-layout workspace-fill">
-      <nav class="settings-nav" aria-label="设置分类">
+      <nav class="settings-nav" aria-label="${focusText("设置分类")}">
         ${settingsSections.map(([id,label,symbol])=>`<a class="settings-link" href="#settings/${id}" data-settings-link="${id}">${icon(symbol)}<span>${label}</span></a>`).join('')}
       </nav>
       <div class="settings-grid">
       <section data-settings-panel="focus" hidden>
-        ${settingsGroup('focus-timing','专注计时','设置多久没有操作算作离开，以及每天的专注时长目标。',`
+        ${settingsGroup('focus-timing',focusText("专注计时"),focusText("设置多久没有操作算作离开，以及每天的专注时长目标。"),`
           <form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>
-          ${settingControl('idle_minutes','离开阈值',1,60,1)}
-          ${settingControl('daily_goal_minutes','每日目标',15,1440,15)}
+          ${settingControl('idle_minutes',focusText("离开阈值"),1,60,1)}
+          ${settingControl('daily_goal_minutes',focusText("每日目标"),15,1440,15)}
           <p id="settings-feedback" class="save-feedback" aria-live="polite"></p>
           </form>
         `)}
       </section>
       <section data-settings-panel="keyboard" hidden>
-        ${settingsGroup('keyboard-shortcuts','快捷键','设置在 Windows 中启动截图的组合键。浏览器关闭后仍可使用。',`
+        ${settingsGroup('keyboard-shortcuts',focusText("快捷键"),focusText("设置在 Windows 中启动截图的组合键。浏览器关闭后仍可使用。"),`
           <form id="hotkey-form">
-          ${settingsRow('截图快捷键',`
+          ${settingsRow(focusText("截图快捷键"),`
             <button type="button" class="button outline hotkey-capture" id="screenshot-hotkey"
               aria-labelledby="hotkey-title hotkey-capture-label" aria-describedby="hotkey-feedback"
-              title="录入截图快捷键" disabled>
-              ${icon('keyboard')}<span id="hotkey-capture-label">读取中…</span>
+              title="${focusText("录入截图快捷键")}" disabled>
+              ${icon('keyboard')}<span id="hotkey-capture-label">${focusText("读取中…")}</span>
             </button>
           `,{labelId:'hotkey-title'})}
           <p id="hotkey-feedback" class="save-feedback" role="status"></p>
           </form>
         `)}
-        ${settingsGroup('keyboard-lock-keys','锁定键提示','切换 Caps Lock、Num Lock 或 Scroll Lock 时，在屏幕上显示按键状态。',`
-        ${settingsRow('显示提示',`
+        ${settingsGroup('keyboard-lock-keys',focusText("锁定键提示"),focusText("切换 Caps Lock、Num Lock 或 Scroll Lock 时，在屏幕上显示按键状态。"),`
+        ${settingsRow(focusText("显示提示"),`
           <div class="key-indicator-top-actions">
             <button type="button" id="key-indicator-enable" class="switch" role="switch"
               aria-labelledby="key-indicator-title" aria-checked="false" disabled></button>
-            ${button('key-indicator-preview','预览提示','','outline','id="key-indicator-preview" disabled')}
+            ${button('key-indicator-preview',focusText("预览提示"),'','outline','id="key-indicator-preview" disabled')}
           </div>
         `,{labelId:'key-indicator-title'})}
-        ${keyIndicatorMenu('style','样式',[['dark','深色'],['light','浅色'],['green','森林绿']])}
-        ${keyIndicatorMenu('position','位置',[
-          ['top-left','左上'],['top-center','顶部居中'],['top-right','右上'],
-          ['bottom-left','左下'],['bottom-center','底部居中'],['bottom-right','右下'],
+        ${keyIndicatorMenu('style',focusText("样式"),[['dark',focusText("深色")],['light',focusText("浅色")],['green',focusText("森林绿")]])}
+        ${keyIndicatorMenu('position',focusText("位置"),[
+          ['top-left',focusText("左上")],['top-center',focusText("顶部居中")],['top-right',focusText("右上")],
+          ['bottom-left',focusText("左下")],['bottom-center',focusText("底部居中")],['bottom-right',focusText("右下")],
         ])}
-        ${keyIndicatorMenu('size','大小',[['small','小'],['medium','标准'],['large','大']])}
+        ${keyIndicatorMenu('size',focusText("大小"),[['small',focusText("小")],['medium',focusText("标准")],['large',focusText("大")]])}
         <p id="key-indicator-feedback" class="save-feedback" role="status"></p>
         `)}
       </section>
       <section id="mcp-settings" data-settings-panel="mcp" hidden>
-        ${settingsGroup('mcp-connection','本机连接','开启后，将下方配置复制到 Codex，即可连接本机的 Focus Time。',`
-        ${settingsRow('开启 MCP',`
+        ${settingsGroup('mcp-connection',focusText("本机连接"),focusText("开启后，将下方配置复制到 Codex，即可连接本机的 Focus Time。"),`
+        ${settingsRow(focusText("开启 MCP"),`
           <button type="button" class="switch" id="mcp-switch" role="switch" aria-labelledby="mcp-switch-label"
             aria-checked="false" disabled></button>
         `,{labelId:'mcp-switch-label',className:'mcp-switch-row'})}
         <div class="mcp-config-head">
           <h3 id="mcp-config-label">config.toml</h3>
-          ${arrow('mcp-copy-config','复制配置','copy','id="mcp-copy-config" '+tip('复制配置')+' disabled')}
-          ${arrow('mcp-retry','重新读取','refresh','id="mcp-retry" '+tip('重新读取')+' hidden')}
+          ${arrow('mcp-copy-config',focusText("复制配置"),'copy','id="mcp-copy-config" '+tip(focusText("复制配置"))+' disabled')}
+          ${arrow('mcp-retry',focusText("重新读取"),'refresh','id="mcp-retry" '+tip(focusText("重新读取"))+' hidden')}
         </div>
         <pre class="mcp-config" aria-labelledby="mcp-config-label"><code id="mcp-config"></code></pre>
         `)}
-        ${settingsGroup('mcp-tools','工具权限','按需允许客户端查询时间轴、更新节点或管理标签。',`
-          <div class="mcp-tool-columns" aria-hidden="true"><span>名称</span><span>描述</span><span>启用</span></div>
+        ${settingsGroup('mcp-tools',focusText("工具权限"),focusText("按需允许客户端查询时间轴、更新节点或管理标签。"),`
+          <div class="mcp-tool-columns" aria-hidden="true"><span>${focusText("名称")}</span><span>${focusText("描述")}</span><span>${focusText("启用")}</span></div>
           <ul id="mcp-tool-list" aria-labelledby="mcp-tools-heading"></ul>
         `,true)}
       </section>
       <section data-settings-panel="export" hidden>
-        ${settingsGroup('report-export','专注汇总导出','按所选日期范围下载每日专注汇总 CSV。',`
-        ${settingsRow('日期范围',`
+        ${settingsGroup('report-export',focusText("专注汇总导出"),focusText("按所选日期范围下载每日专注汇总 CSV。"),`
+        ${settingsRow(focusText("日期范围"),`
           <div class="export-controls">
             <div class="export-dates">
               <button class="date-button" data-action="export-start" id="export-start">${icon('calendar')}${model.exportStart}</button>
-              <span>至</span>
+              <span>${focusText("至")}</span>
               <button class="date-button" data-action="export-end" id="export-end">${icon('calendar')}${model.exportEnd}</button>
             </div>
-            ${button('export','导出 CSV','download','soft')}
+            ${button('export',focusText("导出 CSV"),'download','soft')}
           </div>
         `,{className:'export-row'})}
         `)}
       </section>
       <section data-settings-panel="display" hidden>
-        ${settingsGroup('display-appearance','界面外观','调整主题和界面配色。',`
-          ${settingsRow('主题模式',appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']]))}
-          ${settingsRow('配色',appearanceOptions('palette',[['soft','柔和'],['clear','清亮']]))}
+        ${settingsGroup('display-appearance',focusText("界面外观"),focusText("调整主题和界面配色。"),`
+          ${settingsRow(focusText("应用语言"),`
+            <div class="segmented" role="group" aria-labelledby="display-language-label">
+              <button type="button" data-action="language" data-value="zh-CN" lang="zh-CN"
+                aria-pressed="${focusLanguage==='zh-CN'}">简体中文</button>
+              <button type="button" data-action="language" data-value="en" lang="en"
+                aria-pressed="${focusLanguage==='en'}">English</button>
+            </div>
+          `,{labelId:'display-language-label'})}
+          ${settingsRow(focusText("主题模式"),appearanceOptions('theme',[['system',focusText("跟随系统")],['light',focusText("浅色")],['dark',focusText("深色")]]))}
+          ${settingsRow(focusText("配色"),appearanceOptions('palette',[['soft',focusText("柔和")],['clear',focusText("清亮")]]))}
         `)}
-        ${settingsGroup('display-clock','时间显示','选择页面里的时钟和记录时间使用 12 小时制或 24 小时制。',`
-          ${settingsRow('时间格式',appearanceOptions('hour12',[[false,'24 小时制'],[true,'12 小时制']]))}
+        ${settingsGroup('display-clock',focusText("时间显示"),focusText("选择页面里的时钟和记录时间使用 12 小时制或 24 小时制。"),`
+          ${settingsRow(focusText("时间格式"),appearanceOptions('hour12',[[false,focusText("24 小时制")],[true,focusText("12 小时制")]]))}
         `)}
       </section>
       <section data-settings-panel="desktop" hidden>
-        ${settingsGroup('desktop-runtime','启动与窗口','',`
-          ${settingsRow('开机自启动', `
+        ${settingsGroup('desktop-runtime',focusText("启动与窗口"),'',`
+          ${settingsRow(focusText("开机自启动"), `
             <button type="button" class="switch" id="desktop-startup" role="switch" aria-checked="false"
               aria-labelledby="desktop-startup-label" disabled></button>
           `,{labelId:'desktop-startup-label'})}
-          ${settingsRow('关闭主窗口时', `
+          ${settingsRow(focusText("关闭主窗口时"), `
             <div class="segmented" role="group" aria-labelledby="desktop-close-label">
-              <button type="button" data-close-behavior="tray" aria-pressed="false" disabled>继续在托盘记录</button>
-              <button type="button" data-close-behavior="exit" aria-pressed="false" disabled>退出应用</button>
+              <button type="button" data-close-behavior="tray" aria-pressed="false" disabled>${focusText("继续在托盘记录")}</button>
+              <button type="button" data-close-behavior="exit" aria-pressed="false" disabled>${focusText("退出应用")}</button>
             </div>
           `,{labelId:'desktop-close-label',className:'desktop-close-row'})}
-          ${settingsRow('Web 服务', `
+          ${settingsRow(focusText("Web 服务"), `
             <button type="button" class="switch" id="desktop-browser" role="switch" aria-checked="false"
               aria-labelledby="desktop-browser-label" disabled></button>
           `,{labelId:'desktop-browser-label',className:'desktop-value-row desktop-service-row',
             value:'<span class="subtle desktop-field-value" id="desktop-browser-address" role="status"></span>'})}
         `)}
-        ${settingsGroup('desktop-storage','数据与备份','备份包含专注记录、时间轴和受管图片。',`
-          ${settingsRow('数据目录',`<button type="button" id="desktop-open-data" class="button outline">打开目录</button>`,{
+        ${settingsGroup('desktop-storage',focusText("数据与备份"),focusText("备份包含专注记录、时间轴和受管图片。"),`
+          ${settingsRow(focusText("数据目录"),`<button type="button" id="desktop-open-data" class="button outline">${focusText("打开目录")}</button>`,{
             className:'desktop-value-row',value:'<span class="subtle desktop-field-value" id="desktop-data-path"></span>',
           })}
-          ${settingsRow('完整备份',`<button type="button" id="desktop-backup" class="button outline">创建备份</button>`)}
+          ${settingsRow(focusText("完整备份"),`<button type="button" id="desktop-backup" class="button outline">${focusText("创建备份")}</button>`)}
           <p class="save-feedback" id="desktop-backup-feedback" role="status"></p>
         `)}
       </section>
       <section data-settings-panel="about" hidden>
-        ${settingsGroup('about-app','应用信息','查看当前版本，打开使用帮助和隐私说明。',`
+        ${settingsGroup('about-app',focusText("应用信息"),focusText("查看当前版本，打开使用帮助和隐私说明。"),`
         <div class="about-content">
           <div>
             <div class="about-brand"><img src="/favicon.svg" alt=""><div><strong lang="en">Focus Time</strong></div></div>
-            <span class="subtle">版本 <span id="app-version">—</span> · 本机运行</span>
+            <span class="subtle">${focusText("版本")} <span id="app-version">—</span> ${focusText("· 本机运行")}</span>
           </div>
-          <div class="about-links">${button('help','使用帮助','file','quiet')}${button('privacy','数据与隐私','','quiet')}</div>
+          <div class="about-links">${button('help',focusText("使用帮助"),'file','quiet')}${button('privacy',focusText("数据与隐私"),'','quiet')}</div>
         </div>
         `)}
       </section>
@@ -360,6 +371,26 @@ function paintSettingsSection(main){
   }
 }
 
+async function changeLanguage(language) {
+  if (language===focusLanguage || !['zh-CN','en'].includes(language)) return;
+  const buttons=$$('[data-action="language"]');
+  buttons.forEach(button=>button.disabled=true);
+  try {
+    if (typeof focusDesktop!=='undefined' && focusDesktop) {
+      await request('/api/desktop/language',{method:'POST',body:JSON.stringify({language})});
+      const next=new URL(location.href);
+      next.searchParams.set('language',language);
+      location.replace(next);
+    } else {
+      localStorage.setItem('focus-language',language);
+      location.reload();
+    }
+  } catch (error) {
+    notify(focusText("切换语言失败") + ': ' + error.message,true);
+    buttons.forEach(button=>button.disabled=false);
+  }
+}
+
 function mountDesktopSettings(panel){
   const browserAddress=$('#desktop-browser-address',panel);
   const dataPath=$('#desktop-data-path',panel);
@@ -378,8 +409,8 @@ function mountDesktopSettings(panel){
     try{
       const response=await focusFetch('/api/desktop/data/backup',{method:'POST',body:'{}'});
       const data=await response.json();
-      if(!response.ok)throw new Error(data.error||'备份失败');
-      if(!data.cancelled)backupFeedback.textContent='已备份到 '+data.path;
+      if(!response.ok)throw new Error(data.error||focusText("备份失败"));
+      if(!data.cancelled)backupFeedback.textContent=focusText("已备份到") +data.path;
     }catch(error){backupFeedback.textContent=error.message;}
     finally{backup.disabled=false;}
   });
@@ -487,20 +518,20 @@ function mountKeyIndicatorSettings(panel){
   void request(endpoint).then(data=>{
     ({settings,available}=data);
     paint();
-    if(!available) message('锁定键提示需要 Windows 桌面组件');
+    if(!available) message(focusText("锁定键提示需要 Windows 桌面组件"));
   }).catch(error=>message(error.message,true));
 }
 
 function chartStyleControl(key,title){
-  return `<div class="segmented" role="group" aria-label="${title}图表类型">${[['bar','柱形图'],['line','曲线图']].map(([value,label])=>`<button type="button" data-action="chart-style" data-key="${key}" data-value="${value}" aria-pressed="${prefs[key]===value}">${label}</button>`).join('')}</div>`;
+  return `<div class="segmented" role="group" aria-label="${focusText("{0}图表类型", (title))}">${[['bar',focusText("柱形图")],['line',focusText("曲线图")]].map(([value,label])=>`<button type="button" data-action="chart-style" data-key="${key}" data-value="${value}" aria-pressed="${prefs[key]===value}">${label}</button>`).join('')}</div>`;
 }
-function analysisLayout(){return `${pageHeading('统计分析',rangeControls())}
-  <section class="panel analysis-summary" aria-label="统计摘要与半年热力图"><div id="statistics"></div><div class="stale-note" id="statistics-note"></div>${heatmapSummary()}</section>
-  <section class="panel analysis-chart-panel activity-panel">${panelHead('活动趋势',chartStyleControl('trendStyle','活动趋势'))}<div id="activity-chart"></div></section>
-  <section class="panel analysis-chart-panel workspace-fill">${panelHead('一天中的专注分布',chartStyleControl('hourStyle','一天中的专注分布'))}<div class="hour-chart" id="hour-chart"></div></section>`;}
-function behaviorLayout(){return `${pageHeading('输入活动',rangeControls())}
-  <section class="panel behavior-summary">${panelHead('活动汇总')}<div id="input-counts"></div></section>
-  <section class="panel behavior-summary events-panel workspace-fill">${panelHead('事件记录',button('reload-events','刷新','refresh','quiet'),'Windows 键鼠采集')}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><footer><span id="event-count" class="subtle" aria-live="polite"></span></footer></section>`;}
+function analysisLayout(){return `${pageHeading(focusText("统计分析"),rangeControls())}
+  <section class="panel analysis-summary" aria-label="${focusText("统计摘要与半年热力图")}"><div id="statistics"></div><div class="stale-note" id="statistics-note"></div>${heatmapSummary()}</section>
+  <section class="panel analysis-chart-panel activity-panel">${panelHead(focusText("活动趋势"),chartStyleControl('trendStyle',focusText("活动趋势")))}<div id="activity-chart"></div></section>
+  <section class="panel analysis-chart-panel workspace-fill">${panelHead(focusText("一天中的专注分布"),chartStyleControl('hourStyle',focusText("一天中的专注分布")))}<div class="hour-chart" id="hour-chart"></div></section>`;}
+function behaviorLayout(){return `${pageHeading(focusText("输入活动"),rangeControls())}
+  <section class="panel behavior-summary">${panelHead(focusText("活动汇总"))}<div id="input-counts"></div></section>
+  <section class="panel behavior-summary events-panel workspace-fill">${panelHead(focusText("事件记录"),button('reload-events',focusText("刷新"),'refresh','quiet'),focusText("Windows 键鼠采集"))}${collectionToolbar('event')}<div id="events-table" class="table-scroll"></div><footer><span id="event-count" class="subtle" aria-live="polite"></span></footer></section>`;}
 let screenshotNodes, screenshotTimeline;
 const screenshotButton = (id,label,symbol,attrs='') =>
   arrow('screenshot-'+id,label,symbol,`id="screenshot-${id}" ${tip(label)} ${attrs}`);
@@ -524,10 +555,10 @@ function mountMcpSettings(panel){
     toolSection.hidden=!tools.length;
     markup('#mcp-tool-list',tools.map(({name,title,description},index)=>`<li class="mcp-tool">
       <div class="mcp-tool-identity">
-        <strong id="mcp-tool-${index}">${escapeHTML(title||name)}</strong>
+        <div class="setting-label" id="mcp-tool-${index}">${escapeHTML(focusText(title||name))}</div>
         <code class="mcp-tool-name">${escapeHTML(name)}</code>
       </div>
-      <p class="mcp-tool-description" id="mcp-description-${index}">${escapeHTML(description)}</p>
+      <p class="mcp-tool-description" id="mcp-description-${index}">${escapeHTML(focusText(description))}</p>
       <button class="switch" type="button" role="switch" data-mcp-tool="${escapeHTML(name)}"
         aria-labelledby="mcp-tool-${index}" aria-describedby="mcp-description-${index}"></button>
     </li>`).join(''));
@@ -560,7 +591,7 @@ function mountMcpSettings(panel){
       failed=false;
     }catch(error){
       failed=true;
-      notify((saving?'MCP 设置保存失败。':'MCP 设置读取失败。')+error.message,true);
+      notify((saving?focusText("MCP 设置保存失败。"):focusText("MCP 设置读取失败。"))+error.message,true);
     }finally{
       pending=false;
       paintMcp();
@@ -578,85 +609,85 @@ function mountMcpSettings(panel){
   copy.addEventListener('click',async ()=>{
     try{
       await navigator.clipboard.writeText(formatMcpConfig(settings.url,settings.token));
-      notify('配置已复制');
+      notify(focusText("配置已复制"));
     }catch{
-      notify('复制失败，请检查浏览器剪贴板权限。',true);
+      notify(focusText("复制失败，请检查浏览器剪贴板权限。"),true);
     }
   });
   void update();
 }
 
 function screenshotLayout(){return `
-  ${pageHeading('截图时间轴',`<div class="screenshot-actions">
-    <kbd id="screenshot-shortcut" hidden></kbd>
-    ${button('screenshot-tags','标签','tag','outline','id="screenshot-tag-manage" aria-haspopup="dialog"')}
+  ${pageHeading(focusText("截图时间轴"),`<div class="date-toolbar">
     <span id="screenshot-native-status" class="subtle" hidden></span>
+    <kbd id="screenshot-shortcut" hidden></kbd>
+    ${toolbarDialogButton('screenshot-tags','tag',focusText("标签"),'id="screenshot-tag-manage"')}
   </div>`)}
   <div class="panel screenshot-workspace workspace-fill">
-    <section class="screenshot-history" id="screenshot-history" aria-label="截图记录">
+    <section class="screenshot-history" id="screenshot-history" aria-label="${focusText("截图记录")}">
       <div class="screenshot-bar">
         <div class="screenshot-actions">
-          ${screenshotButton('select','批量选择','menu','aria-pressed="false" aria-controls="screenshot-list"')}
+          ${screenshotButton('select',focusText("批量选择"),'menu','aria-pressed="false" aria-controls="screenshot-list"')}
           <span class="subtle" id="screenshot-picked" aria-live="polite" hidden></span>
         </div>
         <div class="screenshot-actions">
-          ${screenshotButton('copy-batch','复制所选','copy','disabled hidden')}
-          ${screenshotButton('export','导出所选','download','disabled hidden')}
+          ${screenshotButton('copy-batch',focusText("复制所选"),'copy','disabled hidden')}
+          ${screenshotButton('export',focusText("导出所选"),'download','disabled hidden')}
           <div id="screenshot-search-slot" class="screenshot-search-slot">
-            <div class="screenshot-search-control">
+            <div class="screenshot-search-control focus-field">
               <label id="screenshot-search-field" class="search-field" hidden>
-                <input id="screenshot-search" type="text" role="searchbox" inputmode="search" aria-label="搜索备注或涂鸦文字" placeholder="搜索备注或涂鸦文字" maxlength="2000">
+                <input id="screenshot-search" type="text" role="searchbox" inputmode="search" aria-label="${focusText("搜索备注或涂鸦文字")}" placeholder="${focusText("搜索备注或涂鸦文字")}" maxlength="2000">
               </label>
-              ${screenshotButton('search-toggle','搜索备注或涂鸦文字','search','aria-expanded="false" aria-controls="screenshot-search-field"')}
+              ${screenshotButton('search-toggle',focusText("搜索备注或涂鸦文字"),'search','aria-expanded="false" aria-controls="screenshot-search-field"')}
             </div>
           </div>
           <details id="screenshot-filter-menu" class="filter-menu screenshot-list-menu">
-            <summary id="screenshot-filter-toggle" class="icon-button" aria-label="筛选" ${tip('筛选')}>${icon('filter')}</summary>
+            <summary id="screenshot-filter-toggle" class="icon-button" aria-label="${focusText("筛选")}" ${tip(focusText("筛选"))}>${icon('filter')}</summary>
             <div class="filter-options screenshot-filter-options">
               <div class="screenshot-filter-heading">
-                <strong>筛选</strong>
-                <button type="button" id="screenshot-filter-reset" class="icon-button" aria-label="清空全部筛选" disabled>
+                <strong>${focusText("筛选")}</strong>
+                <button type="button" id="screenshot-filter-reset" class="icon-button" aria-label="${focusText("清空全部筛选")}" disabled>
                   ${icon('reset')}
                 </button>
               </div>
               <div class="screenshot-filter-date">
                 <button id="screenshot-range" type="button" aria-haspopup="dialog">
-                  ${icon('calendar')}<span>日期</span><small id="screenshot-range-value">全部日期</small>${icon('chevron')}
+                  ${icon('calendar')}<span>${focusText("日期")}</span><small id="screenshot-range-value">${focusText("全部日期")}</small>${icon('chevron')}
                 </button>
-                ${screenshotButton('range-clear','清除日期范围','close','hidden')}
+                ${screenshotButton('range-clear',focusText("清除日期范围"),'close','hidden')}
               </div>
-              <div class="screenshot-filter-group" role="group" aria-label="是否有备注">
-                <span aria-hidden="true">备注</span>
+              <div class="screenshot-filter-group" role="group" aria-label="${focusText("是否有备注")}">
+                <span aria-hidden="true">${focusText("备注")}</span>
                 <div class="segmented">
-                  <button type="button" data-has-note="" aria-pressed="true" aria-label="不限备注">全部</button>
-                  <button type="button" data-has-note="true" aria-pressed="false">有备注</button>
-                  <button type="button" data-has-note="false" aria-pressed="false">无备注</button>
+                  <button type="button" data-has-note="" aria-pressed="true" aria-label="${focusText("不限备注")}">${focusText("全部")}</button>
+                  <button type="button" data-has-note="true" aria-pressed="false">${focusText("有备注")}</button>
+                  <button type="button" data-has-note="false" aria-pressed="false">${focusText("无备注")}</button>
                 </div>
               </div>
-              <div class="screenshot-filter-group" role="group" aria-label="阅读状态">
-                <span aria-hidden="true">状态</span>
+              <div class="screenshot-filter-group" role="group" aria-label="${focusText("阅读状态")}">
+                <span aria-hidden="true">${focusText("状态")}</span>
                 <div class="segmented">
-                  <button type="button" data-unread="" aria-pressed="true" aria-label="不限状态">全部</button>
-                  <button type="button" data-unread="true" aria-pressed="false">未读</button>
-                  <button type="button" data-unread="false" aria-pressed="false">已读</button>
+                  <button type="button" data-unread="" aria-pressed="true" aria-label="${focusText("不限状态")}">${focusText("全部")}</button>
+                  <button type="button" data-unread="true" aria-pressed="false">${focusText("未读")}</button>
+                  <button type="button" data-unread="false" aria-pressed="false">${focusText("已读")}</button>
                 </div>
               </div>
               <div id="screenshot-tag-filter-area" class="screenshot-tag-filter">
-                <div class="screenshot-tag-filter-field screenshot-search-control">
+                <div class="screenshot-tag-filter-field screenshot-search-control focus-field">
                   <label class="search-field">${icon('tag')}
                     <input id="screenshot-tag-filter" type="text" role="combobox" inputmode="search"
-                      aria-label="按标签筛选" aria-autocomplete="list" aria-expanded="false"
-                      aria-controls="screenshot-tag-filter-options" placeholder="搜索标签" autocomplete="off" maxlength="64">
+                      aria-label="${focusText("按标签筛选")}" aria-autocomplete="list" aria-expanded="false"
+                      aria-controls="screenshot-tag-filter-options" placeholder="${focusText("搜索标签")}" autocomplete="off" maxlength="64">
                   </label>
-                  ${screenshotButton('tag-filter-clear','清除标签筛选','close','hidden')}
-                  ${screenshotButton('tag-filter-toggle','展开标签选项','chevron','aria-controls="screenshot-tag-filter-options" aria-expanded="false"')}
+                  ${screenshotButton('tag-filter-clear',focusText("清除标签筛选"),'close','hidden')}
+                  ${screenshotButton('tag-filter-toggle',focusText("展开标签选项"),'chevron','aria-controls="screenshot-tag-filter-options" aria-expanded="false"')}
                 </div>
                 <div id="screenshot-tag-filter-options" class="screenshot-tag-filter-options"
-                  role="listbox" aria-label="可选标签" hidden></div>
+                  role="listbox" aria-label="${focusText("可选标签")}" hidden></div>
               </div>
             </div>
           </details>
-          ${screenshotButton('refresh','自动刷新时间轴','refresh','aria-pressed="false" aria-controls="screenshot-list"')}
+          ${screenshotButton('refresh',focusText("自动刷新时间轴"),'refresh','aria-pressed="false" aria-controls="screenshot-list"')}
         </div>
       </div>
       <div id="screenshot-scroll" class="screenshot-scroll">
@@ -665,82 +696,82 @@ function screenshotLayout(){return `
         <div class="screenshot-history-foot">
           <div id="screenshot-pagination" class="screenshot-pagination" hidden>
             <span id="screenshot-page-status" class="subtle" role="status"></span>
-            ${button('screenshot-retry','重试','refresh','quiet','id="screenshot-retry" aria-label="重试加载更早记录" hidden')}
+            ${button('screenshot-retry',focusText("重试"),'refresh','quiet',`id="screenshot-retry" aria-label="${focusText("重试加载更早记录")}" hidden`)}
           </div>
-          <a id="screenshot-legacy" class="link-button" download hidden>下载旧草稿文字</a>
+          <a id="screenshot-legacy" class="link-button" download hidden>${focusText("下载旧草稿文字")}</a>
         </div>
       </div>
     </section>
-    <section class="screenshot-detail" id="screenshot-detail" aria-label="截图详情">
-      <div id="screenshot-detail-empty">${emptyState('选择一条记录','','camera')}</div>
+    <section class="screenshot-detail" id="screenshot-detail" aria-label="${focusText("截图详情")}">
+      <div id="screenshot-detail-empty">${emptyState(focusText("选择一条记录"),'','camera')}</div>
       <div id="screenshot-detail-content" class="screenshot-detail-content" hidden>
         <div class="screenshot-bar">
           <div class="screenshot-detail-title">
-            ${screenshotButton('back','返回时间轴','left','hidden')}
-            <h2><time id="screenshot-detail-time"></time><span id="screenshot-detail-new" hidden>新建记录</span></h2>
+            ${screenshotButton('back',focusText("返回时间轴"),'left','hidden')}
+            <h2><time id="screenshot-detail-time"></time><span id="screenshot-detail-new" hidden>${focusText("新建记录")}</span></h2>
           </div>
           <div class="screenshot-actions">
-            ${screenshotButton('attach','添加图片','image','hidden')}
-            ${screenshotButton('copy','复制图文','copy','disabled')}
-            ${screenshotButton('delete','删除记录','trash')}
-            ${screenshotButton('expand','放大截图','expand','aria-haspopup="dialog" hidden')}
-            ${screenshotButton('annotate','涂鸦','pencil','aria-haspopup="dialog"')}
-            ${screenshotButton('close','关闭详情','close','hidden')}
-            ${screenshotButton('save','保存新建记录','check','disabled hidden')}
+            ${screenshotButton('attach',focusText("添加图片"),'image','hidden')}
+            ${screenshotButton('copy',focusText("复制图文"),'copy','disabled')}
+            ${screenshotButton('delete',focusText("删除记录"),'trash')}
+            ${screenshotButton('expand',focusText("放大截图"),'expand','aria-haspopup="dialog" hidden')}
+            ${screenshotButton('annotate',focusText("涂鸦"),'pencil','aria-haspopup="dialog"')}
+            ${screenshotButton('close',focusText("关闭详情"),'close','hidden')}
+            ${screenshotButton('save',focusText("保存新建记录"),'check','disabled hidden')}
           </div>
         </div>
         <div class="screenshot-scroll screenshot-detail-scroll">
           <div class="screenshot-detail-tools">
             <div class="screenshot-tag-controls" id="screenshot-tag-controls" hidden>
-              <div class="screenshot-tag-chips" id="screenshot-tag-chips" aria-label="记录标签" hidden></div>
+              <div class="screenshot-tag-chips" id="screenshot-tag-chips" aria-label="${focusText("记录标签")}" hidden></div>
               <button type="button" class="screenshot-tag-add" id="screenshot-assign-tags"
-                aria-label="添加或移除记录标签" aria-haspopup="dialog" ${tip('设置记录标签')}>
-                ${icon('plus')}<span id="screenshot-tag-add-label">添加标签</span>
+                aria-label="${focusText("添加或移除记录标签")}" aria-haspopup="dialog" ${tip(focusText("设置记录标签"))}>
+                ${icon('plus')}<span id="screenshot-tag-add-label">${focusText("添加标签")}</span>
               </button>
             </div>
             <div class="screenshot-note-toolbar">
-              <div class="segmented" role="group" aria-label="备注视图">
-                <button type="button" id="screenshot-note-read" aria-pressed="true" aria-controls="screenshot-note-reader">阅读</button>
-                <button type="button" id="screenshot-note-edit" aria-pressed="false" aria-controls="screenshot-note">编辑</button>
+              <div class="segmented" role="group" aria-label="${focusText("备注视图")}">
+                <button type="button" id="screenshot-note-read" aria-pressed="true" aria-controls="screenshot-note-reader">${focusText("阅读")}</button>
+                <button type="button" id="screenshot-note-edit" aria-pressed="false" aria-controls="screenshot-note">${focusText("编辑")}</button>
               </div>
             </div>
           </div>
           <div class="screenshot-detail-panes" id="screenshot-detail-panes">
             <div class="screenshot-detail-media" id="screenshot-detail-media" hidden>
-              <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="放大截图" aria-haspopup="dialog">
+              <button type="button" class="screenshot-preview" id="screenshot-preview-open" aria-label="${focusText("放大截图")}" aria-haspopup="dialog">
                 <img id="screenshot-preview" alt="">
               </button>
               <div id="screenshot-attachment" class="screenshot-attachment" hidden>
-                <img id="screenshot-pending-preview" class="screenshot-preview" alt="待保存图片" hidden>
+                <img id="screenshot-pending-preview" class="screenshot-preview" alt="${focusText("待保存图片")}" hidden>
                 <div class="screenshot-attachment-caption">
                   <span id="screenshot-attachment-name"></span>
-                  ${screenshotButton('detach','移除待保存图片','close')}
+                  ${screenshotButton('detach',focusText("移除待保存图片"),'close')}
                 </div>
               </div>
             </div>
             <div class="screenshot-detail-divider" id="screenshot-detail-divider" role="separator" tabindex="0"
-              aria-orientation="horizontal" aria-controls="screenshot-detail-media" aria-label="调整图像和备注高度"
+              aria-orientation="horizontal" aria-controls="screenshot-detail-media" aria-label="${focusText("调整图像和备注高度")}"
               aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" hidden></div>
             <div class="screenshot-note-field">
-              <label for="screenshot-note" class="sr-only">备注</label>
-              <textarea id="screenshot-note" maxlength="2000" rows="2" placeholder="添加备注"
+              <label for="screenshot-note" class="sr-only">${focusText("备注")}</label>
+              <textarea id="screenshot-note" maxlength="2000" rows="2" placeholder="${focusText("添加备注")}"
                 aria-describedby="screenshot-note-status"></textarea>
               <div class="screenshot-note-reading" id="screenshot-note-reading" hidden>
-                <article id="screenshot-note-reader" aria-label="Markdown 备注" tabindex="0"></article>
+                <article id="screenshot-note-reader" aria-label="${focusText("Markdown 备注")}" tabindex="0"></article>
                 <div id="screenshot-note-outline-float" class="screenshot-note-outline-float" hidden>
-                  <button type="button" id="screenshot-note-outline-toggle" aria-label="展开备注大纲"
-                    aria-controls="screenshot-note-outline" aria-expanded="false" ${tip('展开备注大纲')}>
-                    <span class="screenshot-note-outline-title" aria-hidden="true">大纲</span>
+                  <button type="button" id="screenshot-note-outline-toggle" aria-label="${focusText("展开备注大纲")}"
+                    aria-controls="screenshot-note-outline" aria-expanded="false" ${tip(focusText("展开备注大纲"))}>
+                    <span class="screenshot-note-outline-title" aria-hidden="true">${focusText("大纲")}</span>
                     ${icon('outline')}
                   </button>
-                  <nav id="screenshot-note-outline" class="screenshot-note-outline" aria-label="备注大纲" inert>
+                  <nav id="screenshot-note-outline" class="screenshot-note-outline" aria-label="${focusText("备注大纲")}" inert>
                     <div class="screenshot-note-outline-links" id="screenshot-note-outline-links"></div>
                   </nav>
                 </div>
               </div>
               <div class="screenshot-actions screenshot-note-actions">
                 <span id="screenshot-note-status" class="subtle" role="status"></span>
-                ${button('screenshot-retry-attachment','重试','','soft','id="screenshot-retry-attachment" aria-label="重试保存图片" hidden disabled')}
+                ${button('screenshot-retry-attachment',focusText("重试"),'','soft',`id="screenshot-retry-attachment" aria-label="${focusText("重试保存图片")}" hidden disabled`)}
               </div>
             </div>
           </div>
@@ -749,21 +780,21 @@ function screenshotLayout(){return `
     </section>
   </div>
   <input type="file" id="screenshot-files" accept="image/png,image/jpeg,image/gif,image/bmp,.bmp" hidden>
-  <dialog class="screenshot-tag-dialog" id="screenshot-tag-dialog" aria-label="标签管理">
+  <dialog class="screenshot-tag-dialog" id="screenshot-tag-dialog" aria-label="${focusText("标签管理")}">
     <div class="screenshot-tag-head">
-      <label class="search-field screenshot-tag-search">${icon('search')}
-        <input id="screenshot-tag-search" type="search" aria-label="搜索标签" placeholder="搜索标签" maxlength="64">
+      <label class="search-field screenshot-tag-search focus-field">${icon('search')}
+        <input id="screenshot-tag-search" type="search" aria-label="${focusText("搜索标签")}" placeholder="${focusText("搜索标签")}" maxlength="64">
       </label>
       <div class="screenshot-actions screenshot-tag-head-actions">
-        ${screenshotButton('tag-close','关闭标签窗口','close')}
-        ${screenshotButton('tag-save','保存标签','save','hidden')}
+        ${screenshotButton('tag-close',focusText("关闭标签窗口"),'close')}
+        ${screenshotButton('tag-save',focusText("保存标签"),'save','hidden')}
       </div>
     </div>
     <div class="screenshot-tag-list" id="screenshot-tag-list">
-      <div class="screenshot-tag-row screenshot-tag-option screenshot-tag-new-row" id="screenshot-tag-new-row" hidden>
-        <input type="checkbox" id="screenshot-tag-new-selected" class="sr-only" aria-label="保存并关联新标签" disabled>
+      <div class="screenshot-tag-row screenshot-tag-option screenshot-tag-new-row focus-field" id="screenshot-tag-new-row" hidden>
+        <input type="checkbox" id="screenshot-tag-new-selected" class="sr-only" aria-label="${focusText("保存并关联新标签")}" disabled>
         <label class="screenshot-tag-mark" for="screenshot-tag-new-selected" aria-hidden="true">${icon('check')}</label>
-        <input type="text" id="screenshot-tag-new-name" aria-label="新标签名称" placeholder="输入新标签名称" maxlength="64">
+        <input type="text" id="screenshot-tag-new-name" aria-label="${focusText("新标签名称")}" placeholder="${focusText("输入新标签名称")}" maxlength="64">
         ${icon('plus')}
       </div>
       <div id="screenshot-tag-existing"></div>
@@ -772,33 +803,33 @@ function screenshotLayout(){return `
     <form id="screenshot-tag-color-form" class="screenshot-tag-color-form" aria-labelledby="screenshot-tag-color-title" novalidate hidden>
       <div class="screenshot-tag-color-head">
         <div>
-          <span id="screenshot-tag-color-title">标签颜色</span>
+          <span id="screenshot-tag-color-title">${focusText("标签颜色")}</span>
           <strong id="screenshot-tag-color-name"></strong>
         </div>
         <span class="screenshot-tag-color-preview" id="screenshot-tag-color-preview" aria-hidden="true"></span>
       </div>
-      <div class="screenshot-tag-palette" id="screenshot-tag-palette" role="group" aria-label="常用颜色"></div>
-      <div class="screenshot-tag-color-ranges" role="group" aria-label="自定义颜色">
-        <label>色相<input type="range" id="screenshot-tag-hue" class="screenshot-tag-hue" min="0" max="359"></label>
-        <label>饱和度<input type="range" id="screenshot-tag-saturation" class="screenshot-tag-saturation" min="0" max="100"></label>
-        <label>亮度<input type="range" id="screenshot-tag-lightness" class="screenshot-tag-lightness" min="0" max="100"></label>
+      <div class="screenshot-tag-palette" id="screenshot-tag-palette" role="group" aria-label="${focusText("常用颜色")}"></div>
+      <div class="screenshot-tag-color-ranges" role="group" aria-label="${focusText("自定义颜色")}">
+        <label>${focusText("色相")}<input type="range" id="screenshot-tag-hue" class="screenshot-tag-hue" min="0" max="359"></label>
+        <label>${focusText("饱和度")}<input type="range" id="screenshot-tag-saturation" class="screenshot-tag-saturation" min="0" max="100"></label>
+        <label>${focusText("亮度")}<input type="range" id="screenshot-tag-lightness" class="screenshot-tag-lightness" min="0" max="100"></label>
       </div>
       <div class="screenshot-tag-color-footer">
         <label class="screenshot-tag-hex-field">
-          <span>HEX</span><input id="screenshot-tag-hex" maxlength="7" aria-label="HEX 颜色" spellcheck="false" autocomplete="off">
+          <span>HEX</span><input id="screenshot-tag-hex" maxlength="7" aria-label="${focusText("HEX 颜色")}" spellcheck="false" autocomplete="off">
         </label>
-        <button type="button" class="button quiet" id="screenshot-tag-color-cancel">取消</button>
-        <button type="submit" class="button" id="screenshot-tag-color-apply">应用</button>
+        <button type="button" class="button quiet" id="screenshot-tag-color-cancel">${focusText("取消")}</button>
+        <button type="submit" class="button" id="screenshot-tag-color-apply">${focusText("应用")}</button>
       </div>
     </form>
     <form id="screenshot-tag-form" class="screenshot-tag-form">
-      <label for="screenshot-tag-name" class="sr-only">标签名称</label>
-      <input id="screenshot-tag-name" maxlength="64" placeholder="新标签名称">
-      <button class="button soft" id="screenshot-tag-submit" type="submit">新建</button>
-      ${screenshotButton('tag-cancel-edit','取消重命名','close','hidden')}
+      <label for="screenshot-tag-name" class="sr-only">${focusText("标签名称")}</label>
+      <input id="screenshot-tag-name" maxlength="64" placeholder="${focusText("新标签名称")}">
+      <button class="button soft" id="screenshot-tag-submit" type="submit">${focusText("新建")}</button>
+      ${screenshotButton('tag-cancel-edit',focusText("取消重命名"),'close','hidden')}
     </form>
   </dialog>
-  <dialog class="screenshot-viewer" id="screenshot-viewer" aria-label="查看截图"></dialog>`;}
+  <dialog class="screenshot-viewer" id="screenshot-viewer" aria-label="${focusText("查看截图")}"></dialog>`;}
 
 const screenshotScripts = new Map();
 function loadScreenshotScript(path, isAvailable) {
@@ -809,7 +840,7 @@ function loadScreenshotScript(path, isAvailable) {
       const failed = () => {
         script.remove();
         screenshotScripts.delete(path);
-        reject(new Error(`无法加载 ${path}`));
+        reject(new Error(focusText("无法加载 {0}", (path))));
       };
       script.onerror = failed;
       script.onload = () => isAvailable() ? resolve() : failed();
@@ -822,10 +853,10 @@ function loadScreenshotScript(path, isAvailable) {
 
 async function loadScreenshotView(main) {
   const showState = (title, message = '', retry = false) => {
-    main.innerHTML = pageHeading('截图') + `<section class="panel workspace-fill">${emptyState(title,message,'camera')}${retry?button('retry-screenshots','重试','refresh'):''}</section>`;
+    main.innerHTML = pageHeading(focusText("截图")) + `<section class="panel workspace-fill">${emptyState(title,message,'camera')}${retry?button('retry-screenshots',focusText("重试"),'refresh'):''}</section>`;
     if (retry) $('[data-action="retry-screenshots"]',main).onclick = () => void loadScreenshotView(main);
   };
-  showState('正在加载截图时间轴');
+  showState(focusText("正在加载截图时间轴"));
   try {
     await Promise.all([
       loadScreenshotScript('/screenshot_editor.js', () => typeof mountScreenshotViewer === 'function'),
@@ -837,14 +868,14 @@ async function loadScreenshotView(main) {
     screenshotTimeline = mountScreenshotTimeline(main,{
       request,notify,escapeHTML,emptyState,timeText,icon,confirmAction,
       openDateRange:(selected,onApply)=>openRange({
-        initial:selected??{start:model.today,end:model.today}, showPresets:false, maxDays:Infinity,
+        initial:selected??{start:model.today,end:model.today}, maxDays:Infinity,
         apply:(_range,start,end)=>onApply({start,end}),
       }),
     });
     screenshotNodes = [...main.childNodes];
   } catch (error) {
-    console.error('截图时间轴加载失败', error);
-    if (model.view === 'draft') showState('截图时间轴加载失败',error.message,true);
+    console.error(focusText("截图时间轴加载失败"), error);
+    if (model.view === 'draft') showState(focusText("截图时间轴加载失败"),error.message,true);
   }
 }
 
@@ -908,7 +939,7 @@ function focusSettingsFeedback(){
   if(!form)return;
   const invalid=$('input[type=number]:invalid',form);
   const feedback=$('#settings-feedback',form);
-  feedback.textContent=invalid?`请输入 ${invalid.min}–${invalid.max} 之间的整数。`:'';
+  feedback.textContent=invalid?focusText("请输入 {0}–{1} 之间的整数。", (invalid.min), (invalid.max)):'';
   feedback.classList.toggle('error',Boolean(invalid));
 }
 
@@ -951,7 +982,7 @@ async function applyFocusSettings(){
     if(form&&previous)for(const [key,value] of Object.entries(changes)){
       if(!queuedFocusSettings.has(key)&&$('#'+key,form).valueAsNumber===value)setFocusSettingField(form,key,previous[key]);
     }
-    notify('设置未生效。'+error.message,true);
+    notify(focusText("设置未生效。")+error.message,true);
   }finally{
     applyingFocusSettings=undefined;
     focusSettingsFeedback();
@@ -962,16 +993,16 @@ function paintStatus(){
   syncSettingsForm();
   const s=model.status;
   const state=model.connected===null?'connecting':collectorUnavailable()?'disconnected':s.settings.paused?'paused':s.state;
-  const title={connecting:'正在连接',disconnected:'采集已断开',paused:'已暂停',away:'已离开',locked:'已锁屏',active:'正在记录'}[state];
+  const title={connecting:focusText("正在连接"),disconnected:focusText("采集已断开"),paused:focusText("已暂停"),away:focusText("已离开"),locked:focusText("已锁屏"),active:focusText("正在记录")}[state];
   const connecting=state==='connecting',unavailable=connecting||state==='disconnected',paused=state==='paused';
   const action=$('#global-action');
-  const actionLabel=unavailable?'重试连接':paused?'继续记录':'暂停记录';
+  const actionLabel=unavailable?focusText("重试连接"):paused?focusText("继续记录"):focusText("暂停记录");
   markup('#global-action',icon(unavailable?'refresh':paused?'play':'pause'));
   action.parentElement.dataset.state=state;
   $('#recording-state').textContent=title;
   action.dataset.action=unavailable?'retry':'toggle';
   action.dataset.tip=connecting?title:`${title} · ${actionLabel}`;
-  action.setAttribute('aria-label',connecting?'正在连接采集服务':`${title}，${actionLabel}`);
+  action.setAttribute('aria-label',connecting?focusText("正在连接采集服务"):`${title}，${actionLabel}`);
   action.disabled=actionBusy||connecting;
   const version=$('#app-version');
   if(version)version.textContent=s?.version||'—';
@@ -981,27 +1012,27 @@ function paintStatus(){
   markup('#goal-total',duration(sec));
   $('#goal-arc').setAttribute('opacity',ratio>0?'1':'0');
   $('#goal-arc').setAttribute('stroke-dasharray',`${Math.min(1,ratio??0)*540.354} 541`);
-  markup('#goal-foot',`<span>目标 ${goal?fmt(goal*60):'—'}</span><span>完成度 <b>${ratio===null?'—':Math.round(ratio*100)+'%'}</b></span>`);
+  markup('#goal-foot',`<span>${focusText("目标 {0}", (goal?fmt(goal*60):'—'))}</span><span>${focusText("完成度")} <b>${ratio===null?'—':Math.round(ratio*100)+'%'}</b></span>`);
   const focusSession=state==='active'||paused;
   const started=unavailable?null:focusSession?s.session_started_at??(paused?null:s.state_since):s.state_since;
-  const timeLabel=state==='away'?'离开于':state==='locked'?'锁屏于':'开始于';
+  const timeLabel=state==='away'?focusText("离开于"):state==='locked'?focusText("锁屏于"):focusText("开始于");
   $('#session-indicator').className=`dot ${connecting?'offline':unavailable?'error':state}`;
-  $('#session-label').textContent=focusSession?'本次专注':title;
+  $('#session-label').textContent=focusSession?focusText("本次专注"):title;
   $('#session-clock').textContent=clockText(focusSession&&started!=null?s.session_seconds:null);
   $('#session-info').textContent=started!=null?`${timeLabel} ${timeText(started)}`:'—';
 }
 function dayPeriods(report){
   if(!report)return null;
-  return ['凌晨','上午','下午','晚上'].map((label,i)=>({label,range:`${String(i*6).padStart(2,'0')}:00–${String((i+1)*6).padStart(2,'0')}:00`,active_seconds:report.hours.slice(i*6,i*6+6).reduce((sum,n)=>sum+n,0)}));
+  return [focusText("凌晨"),focusText("上午"),focusText("下午"),focusText("晚上")].map((label,i)=>({label,range:`${String(i*6).padStart(2,'0')}:00–${String((i+1)*6).padStart(2,'0')}:00`,active_seconds:report.hours.slice(i*6,i*6+6).reduce((sum,n)=>sum+n,0)}));
 }
 function shortDateLabel(date){
   const [,month,day]=date.split('-');
   return `${Number(month)}/${Number(day)}`;
 }
 function barChart(days,mode,holder){
-  if(!days)return emptyState(model.reportError?'图表未能加载':'正在读取数据',model.reportError?'请重试连接或稍后刷新。':'稍后将显示统计结果','chart');
+  if(!days)return emptyState(model.reportError?focusText("图表未能加载"):focusText("正在读取数据"),model.reportError?focusText("请重试连接或稍后刷新。"):focusText("稍后将显示统计结果"),'chart');
   const axisWidth=40,right=8,top=26,bottom=45;
-  const availableWidth=holder.clientWidth-axisWidth;
+  const availableWidth=Math.floor(holder.getBoundingClientRect().width)-axisWidth;
   const width=Math.max(availableWidth,days.length*38+right);
   const height=holder.clientHeight-(width>availableWidth?12:0);
   const seconds=days.map(d=>d.active_seconds),maxHours=Math.max(3,Math.ceil(Math.max(...seconds)/3600/3)*3);
@@ -1014,10 +1045,10 @@ function barChart(days,mode,holder){
     const center=x+step/2,barTop=top+plotH-barHeight;
     const label=mode==='periods'?d.label:shortDateLabel(d.date);
     const title=mode==='periods'?`${d.label} · ${d.range}`:dateLabel(d.date)+' '+weekday(d.date);
-    const sublabel=mode==='periods'?`${i*6}–${(i+1)*6}时`:mode==='daily'&&days.length<=7?weekday(d.date):'';
+    const sublabel=mode==='periods'?focusText("{0}–{1}时", (i*6), ((i+1)*6)):mode==='daily'&&days.length<=7?weekday(d.date):'';
     const value=`${(d.active_seconds/3600).toFixed(1)}h`;
     const detail=escapeHTML(fmt(d.active_seconds));
-    return `<g class="chart-group" role="button" tabindex="0" ${mode==='daily'?`data-action="select-day" data-day="${d.date}"`:''} data-focus="bar-${mode}-${i}" data-chart-title="${escapeHTML(title)}" data-chart-value="${detail}" aria-label="${escapeHTML(title)}，专注 ${detail}">
+    return `<g class="chart-group" role="button" tabindex="0" ${mode==='daily'?`data-action="select-day" data-day="${d.date}"`:''} data-focus="bar-${mode}-${i}" data-chart-title="${escapeHTML(title)}" data-chart-value="${detail}" aria-label="${focusText("{0}，专注 {1}", (escapeHTML(title)), (detail))}">
       <rect class="chart-hit" x="${x}" y="0" width="${step}" height="${height}" rx="6"/>
       <rect class="chart-bar" x="${x+step*.24}" y="${barTop}" width="${step*.52}" height="${barHeight}" rx="${Math.min(5,step*.1)}"/>
       <text class="chart-value-label" x="${center}" y="${barTop-7}" text-anchor="middle" aria-hidden="true">${value}</text>
@@ -1025,7 +1056,7 @@ function barChart(days,mode,holder){
       ${sublabel?`<text class="chart-label chart-period-time" x="${center}" y="${height-4}" text-anchor="middle">${sublabel}</text>`:''}
     </g>`;
   }).join('');
-  const name=mode==='periods'?'当天分时段专注时长':'每日专注时长';
+  const name=mode==='periods'?focusText("当天分时段专注时长"):focusText("每日专注时长");
   return `<div class="bar-chart-layout">
     <svg class="bar-chart-axis" width="${axisWidth}" height="${height}" aria-hidden="true">${axis}</svg>
     <div class="bar-chart-scroll"><svg class="bar-chart" width="${width}" height="${height}" aria-label="${name}">${grid}${bars}</svg></div>
@@ -1069,17 +1100,17 @@ function durationActivity(report,now=Date.now()/1000){
   if(report.start!==report.end){
     return {granularity:'day',unit:'h',points:report.days.map(day=>({
       label:shortDateLabel(day.date),
-      title:`${day.date} ${weekday(day.date)}${day.date===model.today?' · 今日累计':''}`,
+      title:`${day.date} ${weekday(day.date)}${day.date===model.today? focusText("· 今日累计"):''}`,
       value:day.active_seconds/3600,seconds:day.active_seconds,
     }))};
   }
   const begin=dayDate(report.start).getTime()/1000,finish=Math.min(begin+86400,now);
   const count=Math.max(0,Math.min(24,Math.ceil((finish-begin)/3600)));
-  const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:prefs.hour12});
-  return {granularity:'hour',unit:'分',points:report.hours.slice(0,count).map((seconds,hour)=>{
+  const clock=new Intl.DateTimeFormat(focusLanguage,{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:prefs.hour12});
+  return {granularity:'hour',unit:focusText("分"),points:report.hours.slice(0,count).map((seconds,hour)=>{
     const start=begin+hour*3600,end=start+3600,partial=end>finish;
     const label=clock.format(start*1000),last=hour===23?'24:00':clock.format(end*1000);
-    return {label,title:`${report.start} ${label}–${partial?'现在 · 进行中':last}`,value:seconds/60,seconds};
+    return {label,title:`${report.start} ${label}–${partial?focusText("现在 · 进行中"):last}`,value:seconds/60,seconds};
   })};
 }
 const hourLabel=hour=>`${String(hour).padStart(2,'0')}:00`;
@@ -1123,8 +1154,8 @@ function durationPlot(data,style,w,h,key){
     marks=`<path class="activity-area" d="${path} L ${last.x} ${bottom} L ${first.x} ${bottom} Z"/><path class="activity-line" d="${path}"/>`+
       points.map(p=>`<circle class="activity-marker" cx="${p.x}" cy="${p.y}" r="2.5"/>`).join('');
   }
-  const name=daily?'每日专注时长':granularity==='hour'?'单日每小时专注时长':'一天中的专注分布';
-  const html=`<svg class="duration-plot" data-duration-plot="${key}" viewBox="0 0 ${w} ${h}" role="slider" tabindex="0" data-focus="${key}-plot" aria-label="${name}${style==='bar'?'柱形图':'曲线图'}，左右方向键查看读数" aria-valuemin="0" aria-valuemax="${points.length-1}" aria-valuenow="0">
+  const name=daily?focusText("每日专注时长"):granularity==='hour'?focusText("单日每小时专注时长"):focusText("一天中的专注分布");
+  const html=`<svg class="duration-plot" data-duration-plot="${key}" viewBox="0 0 ${w} ${h}" role="slider" tabindex="0" data-focus="${key}-plot" aria-label="${focusText("{0}{1}，左右方向键查看读数", (name), (style==='bar'?focusText("柱形图"):focusText("曲线图")))}" aria-valuemin="0" aria-valuemax="${points.length-1}" aria-valuenow="0">
     ${grid}${marks}${ticks}${labels}
     <g class="duration-selection" visibility="hidden" aria-hidden="true"><line class="activity-crosshair" y1="${top}" y2="${bottom}"/><circle class="activity-marker" r="4"/><text class="activity-value-label" y="14"></text></g>
   </svg>`;
@@ -1152,8 +1183,8 @@ function paintDurationChart(holder,data,style){
   const key=holder.id,selector='#'+key;
   if(!data?.points.length){
     durationPlots.delete(key);
-    const message=data?['尚无活动记录','记录到活动后将自动更新。']
-      :model.summaryError?['图表未能加载','请重试连接或稍后刷新。']:['正在读取数据','稍后将显示统计结果。'];
+    const message=data?[focusText("尚无活动记录"),focusText("记录到活动后将自动更新。")]
+      :model.summaryError?[focusText("图表未能加载"),focusText("请重试连接或稍后刷新。")]:[focusText("正在读取数据"),focusText("稍后将显示统计结果。")];
     markup(selector,emptyState(...message,'chart'));
     return;
   }
@@ -1195,38 +1226,38 @@ function paintHeatmap(){
   const exit=$('#exit-day-selection'),previous=model.analysisRangeBeforeDay;
   exit.hidden=!previous;
   if(previous){
-    $('span',exit).textContent=({7:'返回近七天',30:'返回近一个月',year:'返回今年'})[previous.range]||'返回原范围';
-    exit.title=`恢复 ${previous.start} 至 ${previous.end}`;
+    $('span',exit).textContent=({7:focusText("返回近七天"),30:focusText("返回近一个月"),year:focusText("返回今年")})[previous.range]||focusText("返回原范围");
+    exit.title=focusText("恢复 {0} 至 {1}", (previous.start), (previous.end));
   }
-  $('#heatmap-note').textContent=dataErrors.get('annual')?(model.annual?'热力图更新失败，显示上次获取的数据。':'热力图加载失败，请重试连接。'):'';
+  $('#heatmap-note').textContent=dataErrors.get('annual')?(model.annual?focusText("热力图更新失败，显示上次获取的数据。"):focusText("热力图加载失败，请重试连接。")):'';
   const data=new Map(model.annual?.days.map(d=>[d.date,d.active_seconds])||[]);
   const {first,last}=halfYearRange(model.year,model.half),offset=(new Date(`${first}T12:00:00Z`).getUTCDay()+6)%7;
   const all=[];let day=addDays(first,-offset);
   while(day<=last||all.length%7){
     const same=day>=first&&day<=last,future=day>model.today,seconds=data.get(day)||0;
     const level=seconds===0?0:seconds<3600?1:seconds<10800?2:seconds<21600?3:seconds<36000?4:5;
-    const detail=future?'未来日期':model.annual?fmt(seconds):'尚未加载';
+    const detail=future?focusText("未来日期"):model.annual?fmt(seconds):focusText("尚未加载");
     const selected=model.start===day&&model.end===day;
     all.push(!same?'<span class="heat-cell blank"></span>':`<button class="heat-cell level-${level}${future?' future':''}${selected?' selected':''}" ${future?'disabled':''} data-action="select-day" data-day="${day}" data-focus="heat-${day}" aria-pressed="${selected}" aria-label="${day}，${detail}" ${tip(`${day} ${weekday(day)}\n${detail}`)}>${!future&&model.annual&&seconds>0?Math.round(seconds/3600):''}</button>`);
     day=addDays(day,1);
   }
   const weeks=all.length/7;let columns='';for(let i=0;i<all.length;i+=7)columns+=`<div class="heat-week">${all.slice(i,i+7).join('')}</div>`;
-  const months=Array.from({length:6},(_,i)=>{const month=(model.half-1)*6+i+1,date=`${model.year}-${String(month).padStart(2,'0')}-01`,column=Math.floor(((dayDate(date)-dayDate(first))/86400000+offset)/7)+1;return `<span data-column="${column}">${month}月</span>`;}).join('');
-  markup('#heatmap',`<div class="heatmap-scroll"><div class="heatmap-inner"><div class="heatmap-months">${months}</div><div class="heatmap-body"><div class="weekdays">${['周一','周二','周三','周四','周五','周六','周日'].map(x=>`<span>${x}</span>`).join('')}</div><div class="heatmap-weeks">${columns}</div></div></div></div><div class="heatmap-legend"><span>单位：小时</span>${[['','无记录'],['future','未来日期'],['l1','< 1小时'],['l2','1–3小时'],['l3','3–6小时'],['l4','6–10小时'],['l5','≥ 10小时']].map(([c,t])=>`<span><i class="swatch ${c}"></i>${t}</span>`).join('')}</div>`);
+  const months=Array.from({length:6},(_,i)=>{const month=(model.half-1)*6+i+1,date=`${model.year}-${String(month).padStart(2,'0')}-01`,column=Math.floor(((dayDate(date)-dayDate(first))/86400000+offset)/7)+1;return `<span data-column="${column}">${focusText("{0}月", (month))}</span>`;}).join('');
+  markup('#heatmap',`<div class="heatmap-scroll"><div class="heatmap-inner"><div class="heatmap-months">${months}</div><div class="heatmap-body"><div class="weekdays">${[focusText("周一"),focusText("周二"),focusText("周三"),focusText("周四"),focusText("周五"),focusText("周六"),focusText("周日")].map(x=>`<span>${x}</span>`).join('')}</div><div class="heatmap-weeks">${columns}</div></div></div></div><div class="heatmap-legend"><span>${focusText("单位：小时")}</span>${[['',focusText("无记录")],['future',focusText("未来日期")],['l1',focusText("< 1小时")],['l2',focusText("1–3小时")],['l3',focusText("3–6小时")],['l4',focusText("6–10小时")],['l5',focusText("≥ 10小时")]].map(([c,t])=>`<span><i class="swatch ${c}"></i>${t}</span>`).join('')}</div>`);
   $('.heatmap-inner',holder).style.setProperty('--weeks',weeks);
   $$('.heatmap-months span',holder).forEach(el=>el.style.gridColumn=el.dataset.column);
-  $('#heatmap-year').textContent=`${model.year}年 · ${model.half===1?'上':'下'}半年`;
+  $('#heatmap-year').textContent=focusText("{0}年 · {1}半年", (model.year), (model.half===1?focusText("上"):focusText("下")));
   $('[data-action="half-next"]').disabled=last>=model.today;
   $('[data-action="half-prev"]').disabled=model.year<=2000&&model.half===1;
 }
-function paintTimeline(){if(!$('#timeline'))return;if(!model.day){markup('#timeline',emptyState(model.reportError?'时间轴未能加载':'正在读取时间轴',model.reportError?'请使用顶部重试或稍后刷新。':''));return;}const start=dayDate(model.selectedDay).getTime()/1000;const intervals=model.day.intervals;const w=1000;const segments=intervals.map((r,i)=>{const x=(r.start-start)/86400*w,width=(r.end-r.start)/86400*w;return `<rect class="timeline-segment fill-${r.kind}" x="${x}" y="12" width="${Math.max(.35,width)}" height="27" rx="3" tabindex="0" role="button" aria-label="${labels[r.kind]} ${timeText(r.start)}至${intervalEndText(r.end)} ${fmt(r.end-r.start)}" data-action="segment" data-index="${i}" data-focus="segment-${i}" ${tip(`${timeText(r.start)} – ${intervalEndText(r.end)}\n${labels[r.kind]}\n${fmt(r.end-r.start)}`)}/>`;}).join('');const ticks=[0,4,8,12,16,20,24].map(h=>`<span>${prefs.hour12?(h===24?'午夜':h===0?'凌晨12':h<12?'上午'+h:h===12?'中午12':'下午'+(h-12)):`${String(h).padStart(2,'0')}:00`}</span>`).join('');markup('#timeline',`<svg class="timeline-svg" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-label="全天时间轴"><rect class="fill-offline" opacity=".35" x="0" y="12" width="1000" height="27" rx="3"/>${segments}</svg><div class="timeline-ticks">${ticks}</div>`);
-  const tracked=intervals.filter(r=>r.kind!=='offline');if($('#compact-intervals')){markup('#compact-intervals',!tracked.length?emptyState('这一天还没有记录','检测到活动后，将自动显示专注时间轴。'):intervals.slice(-6).map(r=>`<button class="interval-row" data-action="open-segment" data-index="${intervals.indexOf(r)}"><span class="dot ${r.kind}"></span><span>${labels[r.kind]}</span><span>${timeText(r.start)} – ${intervalEndText(r.end)}</span><span>${fmt(r.end-r.start)}</span></button>`).join(''));$('#timeline-title').textContent=`${dateLabel(model.selectedDay)}的时间轴`;}
-  markup('#detail-notice',`<strong>${icon('info')}计时说明</strong>连续无输入不足 ${model.status?.settings.idle_minutes||5} 分钟时仍暂计为专注，达到阈值后会扣除这段时间。手动暂停时停止计时。`);
+function paintTimeline(){if(!$('#timeline'))return;if(!model.day){markup('#timeline',emptyState(model.reportError?focusText("时间轴未能加载"):focusText("正在读取时间轴"),model.reportError?focusText("请使用顶部重试或稍后刷新。"):''));return;}const start=dayDate(model.selectedDay).getTime()/1000;const intervals=model.day.intervals;const w=1000;const segments=intervals.map((r,i)=>{const x=(r.start-start)/86400*w,width=(r.end-r.start)/86400*w;return `<rect class="timeline-segment fill-${r.kind}" x="${x}" y="12" width="${Math.max(.35,width)}" height="27" rx="3" tabindex="0" role="button" aria-label="${focusText("{0} {1}至{2} {3}", (labels[r.kind]), (timeText(r.start)), (intervalEndText(r.end)), (fmt(r.end-r.start)))}" data-action="segment" data-index="${i}" data-focus="segment-${i}" ${tip(`${timeText(r.start)} – ${intervalEndText(r.end)}\n${labels[r.kind]}\n${fmt(r.end-r.start)}`)}/>`;}).join('');const ticks=[0,4,8,12,16,20,24].map(h=>`<span>${prefs.hour12?(h===24?focusText("午夜"):h===0?focusText("凌晨12"):h<12?focusText("上午")+h:h===12?focusText("中午12"):focusText("下午")+(h-12)):`${String(h).padStart(2,'0')}:00`}</span>`).join('');markup('#timeline',`<svg class="timeline-svg" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-label="${focusText("全天时间轴")}"><rect class="fill-offline" opacity=".35" x="0" y="12" width="1000" height="27" rx="3"/>${segments}</svg><div class="timeline-ticks">${ticks}</div>`);
+  const tracked=intervals.filter(r=>r.kind!=='offline');if($('#compact-intervals')){markup('#compact-intervals',!tracked.length?emptyState(focusText("这一天还没有记录"),focusText("检测到活动后，将自动显示专注时间轴。")):intervals.slice(-6).map(r=>`<button class="interval-row" data-action="open-segment" data-index="${intervals.indexOf(r)}"><span class="dot ${r.kind}"></span><span>${labels[r.kind]}</span><span>${timeText(r.start)} – ${intervalEndText(r.end)}</span><span>${fmt(r.end-r.start)}</span></button>`).join(''));$('#timeline-title').textContent=focusText("{0}的时间轴", (dateLabel(model.selectedDay)));}
+  markup('#detail-notice',`<strong>${focusText("{0}计时说明", (icon('info')))}</strong><span class="notice-detail">${focusText("连续无输入不足 {0} 分钟时仍暂计为专注，达到阈值后会扣除这段时间。手动暂停时停止计时。", (model.status?.settings.idle_minutes||5))}</span>`);
   if($('#interval-table')){paintRecordTable();}
 }
-function paintSegment(){if(!$('#segment-detail')||!model.day)return;const rows=model.day?.intervals||[];if(model.selectedSegment==null||!rows[model.selectedSegment])model.selectedSegment=Math.max(0,rows.findIndex(r=>r.kind==='active'));const r=rows[model.selectedSegment];markup('#segment-detail',r?`<div class="segment-detail"><div class="segment-summary">${dot(r.kind)}${labels[r.kind]}<span class="subtle">${timeText(r.start)} – ${intervalEndText(r.end)}</span></div><div class="segment-duration">${duration(r.end-r.start)}</div><div class="segment-description">${icon('computer')}<div><strong>状态说明</strong>${descriptions[r.kind]}</div></div></div>`:emptyState('尚无片段','请选择一个有记录的日期。'));$('[data-action="segment-prev"]').disabled=!r||model.selectedSegment===0;$('[data-action="segment-next"]').disabled=!r||model.selectedSegment>=rows.length-1;$$('#interval-table tr[data-index]').forEach(el=>el.classList.toggle('selected',Number(el.dataset.index)===model.selectedSegment));}
-function paintDayMetrics(){if(!$('#day-metrics'))return;const r=model.dayReport?.days[0];const goal=model.status?.settings.daily_goal_minutes;const pc=r&&goal?Math.round(r.active_seconds/(goal*60)*100):null;markup('#day-metrics',[[icon('clock')+' 专注总时长',duration(r?.active_seconds),`目标 ${goal?fmt(goal*60):'—'}`],[icon('chart')+' 最长连续专注',duration(r?.longest_seconds),'当日最长连续时间段'],[icon('calendar')+' 专注时段',`<span class="duration">${r?r.sessions:'—'}<small>个</small></span>`,'按连续活跃区间统计'],[icon('target')+' 日目标达成',`<span class="duration">${pc==null?'—':pc}<small>${pc==null?'':'%'}</small></span>`,pc==null?'':pc>=100?'当日目标已达成':`距离目标 ${fmt(goal*60-r.active_seconds)}`]].map(([name,value,sub])=>`<div class="stat"><div class="stat-name">${name}</div>${value}<div class="stat-bottom">${sub}</div></div>`).join(''));$('[data-action="day-next"]').disabled=model.selectedDay>=model.today;}
-function paint(){paintStatus();markup('#statistics',stats());if($('#statistics-note'))$('#statistics-note').textContent=model.reportError?'部分报表未更新，当前显示上次获取的数据。':'';paintCharts();paintHeatmap();paintTimeline();if(dialog.open)paintSegment();paintDayMetrics();if($('#input-counts'))markup('#input-counts',inputs(model.view==='behavior'?model.inputSummary:dayInputMetrics(model.day?.input_counts)));markup('#period-label',periodDates());}
+function paintSegment(){if(!$('#segment-detail')||!model.day)return;const rows=model.day?.intervals||[];if(model.selectedSegment==null||!rows[model.selectedSegment])model.selectedSegment=Math.max(0,rows.findIndex(r=>r.kind==='active'));const r=rows[model.selectedSegment];markup('#segment-detail',r?`<div class="segment-detail"><div class="segment-summary">${dot(r.kind)}${labels[r.kind]}<span class="subtle">${timeText(r.start)} – ${intervalEndText(r.end)}</span></div><div class="segment-duration">${duration(r.end-r.start)}</div><div class="segment-description">${icon('computer')}<div><strong>${focusText("状态说明")}</strong>${descriptions[r.kind]}</div></div></div>`:emptyState(focusText("尚无片段"),focusText("请选择一个有记录的日期。")));$('[data-action="segment-prev"]').disabled=!r||model.selectedSegment===0;$('[data-action="segment-next"]').disabled=!r||model.selectedSegment>=rows.length-1;$$('#interval-table tr[data-index]').forEach(el=>el.classList.toggle('selected',Number(el.dataset.index)===model.selectedSegment));}
+function paintDayMetrics(){if(!$('#day-metrics'))return;const r=model.dayReport?.days[0];const goal=model.status?.settings.daily_goal_minutes;const pc=r&&goal?Math.round(r.active_seconds/(goal*60)*100):null;markup('#day-metrics',[[icon('clock')+ focusText("专注总时长"),duration(r?.active_seconds),focusText("目标 {0}", (goal?fmt(goal*60):'—'))],[icon('chart')+ focusText("最长连续专注"),duration(r?.longest_seconds),focusText("当日最长连续时间段")],[icon('calendar')+ focusText("专注时段"),`<span class="duration">${r?r.sessions:'—'}<small>${focusText("个")}</small></span>`,focusText("按连续活跃区间统计")],[icon('target')+ focusText("日目标达成"),`<span class="duration">${pc==null?'—':pc}<small>${pc==null?'':'%'}</small></span>`,pc==null?'':pc>=100?focusText("当日目标已达成"):focusText("距离目标 {0}", (fmt(goal*60-r.active_seconds)))]].map(([name,value,sub])=>`<div class="stat"><div class="stat-name">${name}</div>${value}<div class="stat-bottom">${sub}</div></div>`).join(''));$('[data-action="day-next"]').disabled=model.selectedDay>=model.today;}
+function paint(){paintStatus();if($('#statistics'))markup('#statistics',stats());if($('#statistics-note'))$('#statistics-note').textContent=model.reportError?focusText("部分报表未更新，当前显示上次获取的数据。"):'';paintCharts();paintHeatmap();paintTimeline();if(dialog.open)paintSegment();paintDayMetrics();if($('#input-counts'))markup('#input-counts',inputs(model.view==='behavior'?model.inputSummary:dayInputMetrics(model.day?.input_counts)));markup('#period-label',periodDates());}
 
 // The view owns the read plan. One in-flight request per URL; results render
 // independently, and an obsolete range never commits over a newer selection.
@@ -1240,12 +1271,12 @@ function dataPlan(){
     jobs.dayReport=reportURL(model.selectedDay,model.selectedDay);
   }
   if(model.view==='analysis'||model.view==='overview'&&model.range!=='1'){
-    const count=Math.round((dayDate(model.end)-dayDate(model.start))/86400000)+1;
-    const previousEnd=addDays(model.start,-1);
     jobs.summary=reportURL(model.start,model.end);
-    jobs.prior=reportURL(addDays(previousEnd,1-count),previousEnd);
   }
   if(model.view==='analysis'){
+    const count=Math.round((dayDate(model.end)-dayDate(model.start))/86400000)+1;
+    const previousEnd=addDays(model.start,-1);
+    jobs.prior=reportURL(addDays(previousEnd,1-count),previousEnd);
     const {first,last}=halfYearRange(model.year,model.half);
     jobs.annual=reportURL(first,last<model.today?last:model.today);
   }
@@ -1307,7 +1338,7 @@ async function refreshStatus(){
   const generation=++statusGeneration;
   try{
     const s=await request('/api/status');
-    if(s.app!=='focus-time')throw new Error('服务标识不匹配');
+    if(s.app!=='focus-time')throw new Error(focusText("服务标识不匹配"));
     if(generation!==statusGeneration)return;
     model.status=s;model.connected=true;
   }catch{
@@ -1383,75 +1414,82 @@ async function loadEvents(reset=false){
     const data=await request(`/api/events?start=${start}&end=${end}&view=activity&category=${eventFilter}`,{},controller.signal);
     if(eventRequest===controller)model.events=data.items.slice(0,eventLimit);
   }catch(exc){
-    if(eventRequest===controller){model.eventError=true;notify(`事件读取失败：${exc.message}`,true);}
+    if(eventRequest===controller){model.eventError=true;notify(focusText("事件读取失败：{0}", (exc.message)),true);}
   }finally{
     if(eventRequest===controller){eventRequest=null;paintEvents();}
   }
 }
-const eventLabels={key_down:'键盘按下',key_up:'键盘松开',mouse_move:'鼠标移动',mouse_left_down:'左键按下',mouse_left_up:'左键松开',mouse_right_down:'右键按下',mouse_right_up:'右键松开',mouse_middle_down:'中键按下',mouse_middle_up:'中键松开',mouse_extra_down:'侧键按下',mouse_extra_up:'侧键松开',mouse_wheel:'鼠标滚轮',mouse_wheel_horizontal:'横向滚轮'};
+const eventLabels={key_down:focusText("键盘按下"),key_up:focusText("键盘松开"),mouse_move:focusText("鼠标移动"),mouse_left_down:focusText("左键按下"),mouse_left_up:focusText("左键松开"),mouse_right_down:focusText("右键按下"),mouse_right_up:focusText("右键松开"),mouse_middle_down:focusText("中键按下"),mouse_middle_up:focusText("中键松开"),mouse_extra_down:focusText("侧键按下"),mouse_extra_up:focusText("侧键松开"),mouse_wheel:focusText("鼠标滚轮"),mouse_wheel_horizontal:focusText("横向滚轮")};
 function eventDetail(row){
   if(row.kind.startsWith('key_')){
-    if(row.vk_code==null)return '<span class="subtle">历史未记录</span>';
+    if(row.vk_code==null)return `<span class="subtle">${focusText("历史未记录")}</span>`;
     const codes=`VK 0x${row.vk_code.toString(16).toUpperCase().padStart(2,'0')} · SC ${row.scan_code} · Flags ${row.flags}`;
     return `<span class="event-key" tabindex="0" ${tip(codes)}>${escapeHTML(row.key_name||`VK ${row.vk_code}`)}</span>`;
   }
-  const buttons={left:'左键',right:'右键',middle:'中键',x1:'侧键 X1',x2:'侧键 X2','x1+x2':'侧键 X1 + X2'};
+  const buttons={left:focusText("左键"),right:focusText("右键"),middle:focusText("中键"),x1:focusText("侧键 X1"),x2:focusText("侧键 X2"),'x1+x2':focusText("侧键 X1 + X2")};
   const legacyButton={mouse_left_down:'left',mouse_left_up:'left',mouse_right_down:'right',mouse_right_up:'right',mouse_middle_down:'middle',mouse_middle_up:'middle'};
   const name=row.mouse_button||legacyButton[row.kind];
   if(name)return escapeHTML(buttons[name]||name);
-  if(row.kind==='mouse_move')return '移动';
+  if(row.kind==='mouse_move')return focusText("移动");
   if(row.kind.startsWith('mouse_wheel')){
-    if(row.wheel_delta==null)return '<span class="subtle">历史未记录方向</span>';
-    const direction=row.wheel_delta===0?'无位移':row.kind==='mouse_wheel_horizontal'?(row.wheel_delta>0?'向右':'向左'):(row.wheel_delta>0?'向上':'向下');
+    if(row.wheel_delta==null)return `<span class="subtle">${focusText("历史未记录方向")}</span>`;
+    const direction=row.wheel_delta===0?focusText("无位移"):row.kind==='mouse_wheel_horizontal'?(row.wheel_delta>0?focusText("向右"):focusText("向左")):(row.wheel_delta>0?focusText("向上"):focusText("向下"));
     return `${direction}（${row.wheel_delta>0?'+':''}${row.wheel_delta}）`;
   }
-  return '<span class="subtle">历史未记录</span>';
+  return `<span class="subtle">${focusText("历史未记录")}</span>`;
 }
 function paintEvents(){
   if(!$('#events-table'))return;
   const query=model.eventQuery.trim().toLowerCase();
   const rows=query?model.events.filter(r=>[eventLabels[r.kind],r.key_name,r.mouse_button,timeText(r.start),new Date(r.start*1000+8*3600000).toISOString().slice(0,10)].some(v=>String(v||'').toLowerCase().includes(query))):model.events;
-  const emptyTitle=model.eventError?'事件未能加载':eventRequest?'正在读取事件':query?'当前记录中没有匹配事件':'所选范围暂无所选类型的事件';
-  markup('#events-table',rows.length?`<table class="events-table"><thead><tr><th>日期</th><th>时间</th><th>事件</th><th>按键 / 操作</th><th>次数</th><th>来源标记</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${new Date(r.start*1000+8*3600000).toISOString().slice(0,10)}</td><td>${timeText(r.start)}</td><td>${escapeHTML(eventLabels[r.kind]||r.kind)}</td><td>${eventDetail(r)}</td><td>${formatCount(r.count)}</td><td class="subtle">${r.injected?'软件注入':'采集器记录'}</td></tr>`).join('')}</tbody></table>`:emptyState(emptyTitle,model.eventError?'请点击刷新重试。':'','mouse'));
-  const count=query?`匹配 ${formatCount(rows.length)} / ${formatCount(model.events.length)} 条`:`最近 ${formatCount(rows.length)} 条`;
-  $('#event-count').textContent=eventRequest&&!model.events.length?'':`${count}${model.eventError?' · 更新失败':''}`;
+  const emptyTitle=model.eventError?focusText("事件未能加载"):eventRequest?focusText("正在读取事件"):query?focusText("当前记录中没有匹配事件"):focusText("所选范围暂无所选类型的事件");
+  markup('#events-table',rows.length?`<table class="events-table"><thead><tr><th>${focusText("日期")}</th><th>${focusText("时间")}</th><th>${focusText("事件")}</th><th>${focusText("按键 / 操作")}</th><th>${focusText("次数")}</th><th>${focusText("来源标记")}</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${new Date(r.start*1000+8*3600000).toISOString().slice(0,10)}</td><td>${timeText(r.start)}</td><td>${escapeHTML(eventLabels[r.kind]||r.kind)}</td><td>${eventDetail(r)}</td><td>${formatCount(r.count)}</td><td class="subtle">${r.injected?focusText("软件注入"):focusText("采集器记录")}</td></tr>`).join('')}</tbody></table>`:emptyState(emptyTitle,model.eventError?focusText("请点击刷新重试。"):'','mouse'));
+  const count=query?focusText("匹配 {0} / {1} 条", (formatCount(rows.length)), (formatCount(model.events.length))):focusText("最近 {0} 条", (formatCount(rows.length)));
+  $('#event-count').textContent=eventRequest&&!model.events.length?'':`${count}${model.eventError? focusText("· 更新失败"):''}`;
   $('[data-action="reload-events"]').disabled=!!eventRequest;
 }
 
 
 function collectionToolbar(kind){
-  const isRecord=kind==='record',options=isRecord?[['all','全部状态'],['active','专注'],['away','离开 / 锁屏'],['paused','暂停'],['offline','未记录'],['unknown','采集异常']]:[['all','全部事件'],['keyboard','键盘'],['mouse','鼠标']];
-  return `<div class="collection-toolbar"><label class="search-field">${icon('search')}<input id="${kind}-search" type="search" value="${escapeHTML(model[kind+'Query'])}" placeholder="${isRecord?'搜索时间或状态':'搜索当前事件、按键'}" aria-label="${isRecord?'搜索时间片段':'搜索当前事件'}" autocomplete="off"></label><details class="filter-menu"><summary>${icon('filter')}<span id="${kind}-filter-label">${options.find(([v])=>v===model[kind+'Filter'])[1]}</span></summary><div class="filter-options" role="group" aria-label="${isRecord?'状态筛选':'事件筛选'}">${options.map(([value,label])=>`<button data-action="collection-filter" data-kind="${kind}" data-value="${value}" aria-pressed="${model[kind+'Filter']===value}">${label}${icon('check')}</button>`).join('')}</div></details></div>`;
+  const isRecord=kind==='record',options=isRecord?[['all',focusText("全部状态")],['active',focusText("专注")],['away',focusText("离开 / 锁屏")],['paused',focusText("暂停")],['offline',focusText("未记录")],['unknown',focusText("采集异常")]]:[['all',focusText("全部事件")],['keyboard',focusText("键盘")],['mouse',focusText("鼠标")]];
+  return `<div class="collection-toolbar"><label class="search-field focus-field">${icon('search')}<input id="${kind}-search" type="search" value="${escapeHTML(model[kind+'Query'])}" placeholder="${isRecord?focusText("搜索时间或状态"):focusText("搜索当前事件、按键")}" aria-label="${isRecord?focusText("搜索时间片段"):focusText("搜索当前事件")}" autocomplete="off"></label><details class="filter-menu"><summary>${icon('filter')}<span id="${kind}-filter-label">${options.find(([v])=>v===model[kind+'Filter'])[1]}</span></summary><div class="filter-options" role="group" aria-label="${isRecord?focusText("状态筛选"):focusText("事件筛选")}">${options.map(([value,label])=>`<button data-action="collection-filter" data-kind="${kind}" data-value="${value}" aria-pressed="${model[kind+'Filter']===value}">${label}${icon('check')}</button>`).join('')}</div></details></div>`;
 }
 function paintRecordTable(){
   const disclosure=$('.record-disclosure');
   if(!disclosure)return;
   if(!model.day){
     markup('#interval-count','');
-    if(disclosure.open) markup('#interval-table',emptyState(model.reportError?'记录未能加载':'正在读取记录',''));
+    if(disclosure.open) markup('#interval-table',emptyState(model.reportError?focusText("记录未能加载"):focusText("正在读取记录"),''));
     return;
   }
   const query=model.recordQuery.trim().toLowerCase();
   const rows=model.day.intervals.map((r,i)=>({...r,index:i})).filter(r=>(model.recordFilter==='all'||r.kind===model.recordFilter||(model.recordFilter==='away'&&r.kind==='locked'))&&(!query||`${labels[r.kind]} ${timeText(r.start)} ${intervalEndText(r.end)} ${fmt(r.end-r.start)}`.toLowerCase().includes(query)));
-  markup('#interval-count',`${rows.length} / ${model.day.intervals.length} 个片段`);
+  markup('#interval-count',focusText("{0} / {1} 个片段", (rows.length), (model.day.intervals.length)));
   if(!disclosure.open){
     markup('#interval-table','');
     return;
   }
-  markup('#interval-table',rows.length?`<table><thead><tr><th>状态</th><th>开始</th><th>结束</th><th>时长</th><th><span class="sr-only">操作</span></th></tr></thead><tbody>${rows.map(r=>`<tr class="${r.index===model.selectedSegment?'selected':''}" data-action="segment" data-index="${r.index}"><td>${dot(r.kind)}${labels[r.kind]}</td><td>${timeText(r.start)}</td><td>${intervalEndText(r.end)}</td><td>${fmt(r.end-r.start)}</td><td><button class="link-button" data-action="segment" data-index="${r.index}" data-focus="row-${r.index}" aria-label="查看第${r.index+1}段详情">详情 ${icon('chevron')}</button></td></tr>`).join('')}</tbody></table>`:emptyState('没有匹配的时间片段','试试其他时间、状态，或清空搜索条件。','search'));
+  markup('#interval-table',rows.length?`<table><thead><tr><th>${focusText("状态")}</th><th>${focusText("开始")}</th><th>${focusText("结束")}</th><th>${focusText("时长")}</th><th><span class="sr-only">${focusText("操作")}</span></th></tr></thead><tbody>${rows.map(r=>`<tr class="${r.index===model.selectedSegment?'selected':''}" data-action="segment" data-index="${r.index}"><td>${dot(r.kind)}${labels[r.kind]}</td><td>${timeText(r.start)}</td><td>${intervalEndText(r.end)}</td><td>${fmt(r.end-r.start)}</td><td><button class="link-button" data-action="segment" data-index="${r.index}" data-focus="row-${r.index}" aria-label="${focusText("查看第{0}段详情", (r.index+1))}">${focusText("详情 {0}", (icon('chevron')))}</button></td></tr>`).join('')}</tbody></table>`:emptyState(focusText("没有匹配的时间片段"),focusText("试试其他时间、状态，或清空搜索条件。"),'search'));
+}
+function toggleTodaySegments(trigger){
+  const disclosure=document.getElementById(trigger.getAttribute('aria-controls'));
+  disclosure.open=!disclosure.open;
+  if(disclosure.open) $('summary',disclosure).scrollIntoView({block:'nearest'});
 }
 document.addEventListener('toggle',event=>{
-  if(event.target.matches('.record-disclosure')) paintRecordTable();
+  if(!event.target.matches('.record-disclosure'))return;
+  $('[data-action="today-detail"]')?.setAttribute('aria-expanded',String(event.target.open));
+  paintRecordTable();
 },true);
 function openSegment(){
-  openDialog('片段详情',`<div id="segment-detail"></div><div class="dialog-actions">${button('segment-prev','上一片段','left','quiet')}${button('segment-next','下一片段','chevron','soft')}</div>`);paintSegment();
+  openDialog(focusText("片段详情"),`<div id="segment-detail"></div><div class="dialog-actions">${button('segment-prev',focusText("上一片段"),'left','quiet')}${button('segment-next',focusText("下一片段"),'chevron','soft')}</div>`);paintSegment();
 }
 document.addEventListener('click',event=>{if(!event.target.closest('.filter-menu'))$$('.filter-menu[open]').forEach(el=>el.open=false);});
 const dialog=$('#dialog');
-function openDialog(title,content,actions=''){dialogReturn=document.activeElement;dialogReturnKey=dialogReturn?.dataset.focus;dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2>${arrow('close-dialog','关闭','close')}</div>${content}${actions}`;if(!dialog.open)dialog.showModal();}
+function openDialog(title,content,actions=''){dialogReturn=document.activeElement;dialogReturnKey=dialogReturn?.dataset.focus;dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2>${arrow('close-dialog',focusText("关闭"),'close')}</div>${content}${actions}`;if(!dialog.open)dialog.showModal();}
 function confirmAction(title, label, onConfirm){
   openDialog(title, '',
-    `<div class="dialog-actions">${button('close-dialog','取消','','quiet','autofocus')}${button('confirm-action',label)}</div>`);
+    `<div class="dialog-actions">${button('close-dialog',focusText("取消"),'','quiet','autofocus')}${button('confirm-action',label)}</div>`);
   $('[data-action="confirm-action"]',dialog).addEventListener('click',()=>{
     dialog.close();
     onConfirm();
@@ -1473,22 +1511,20 @@ function presetRange(range){
   const start=range==='year'?`${end.slice(0,4)}-01-01`:addDays(end,1-Number(range));
   return {range,start,end};
 }
-function openRange({initial=model,showPresets=model.view!=='overview',maxDays=366,apply=applyRange}={}){
+function openRange({initial=model,maxDays=366,apply=applyRange}={}){
   const {range,start,end}=initial;
   rangeDraft={range,start,end,maxDays,apply};
-  const presets=showPresets?rangeTabs({selected:rangeDraft.range}):'';
-  const fields=[['start','开始日期'],['end','结束日期']].map(([key,title])=>`
+  const fields=[['start',focusText("开始日期")],['end',focusText("结束日期")]].map(([key,title])=>`
     <button type="button" class="date-button range-field" id="range-${key}" data-action="range-field" data-field="${key}" aria-controls="calendar">
       ${icon('calendar')}<span><span class="subtle">${title}</span><time datetime="${rangeDraft[key]}">${rangeDraft[key]}</time></span>
     </button>`).join('');
-  openDialog('选择日期范围',`<form id="range-form">
-    ${presets}
+  openDialog(focusText("选择日期范围"),`<form id="range-form">
     <div class="date-fields">${fields}</div>
     <div id="calendar"></div>
     <div id="range-error" class="dialog-error" aria-live="polite"></div>
     <div class="dialog-actions">
-      ${button('close-dialog','取消','','quiet')}
-      <button class="button" type="submit">应用日期范围</button>
+      ${button('close-dialog',focusText("取消"),'','quiet')}
+      <button class="button" type="submit">${focusText("应用日期范围")}</button>
     </div>
   </form>`);
   showRangeField('start');
@@ -1505,16 +1541,12 @@ function paintRangeEditor(){
     time.textContent=value;
     control.setAttribute('aria-pressed',String(control.dataset.field===calendarState.target));
   }
-  $$('#range-form [data-action="range"]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.value===rangeDraft.range)));
   $('#range-error').textContent='';
   paintCalendar();
 }
 function chooseRange(trigger){
   const range=trigger.dataset.value;
-  if(trigger.closest('#range-form')){
-    Object.assign(rangeDraft,presetRange(range));
-    showRangeField(calendarState.target);
-  }else if(range!=='custom'){
+  if(range!=='custom'){
     const {start,end}=presetRange(range);
     applyRange(range,start,end);
   }else openRange();
@@ -1524,8 +1556,8 @@ function submitRange(){
   const days=(dayDate(end)-dayDate(start))/86400000+1;
   if(days<1||end>model.today||days>maxDays){
     $('#range-error').textContent=Number.isFinite(maxDays)
-      ? '范围须为 1–366 天，结束日期须在开始日期当天或之后，且不晚于今天。'
-      : '结束日期须在开始日期当天或之后，且不晚于今天。';
+      ? focusText("范围须为 1–366 天，结束日期须在开始日期当天或之后，且不晚于今天。")
+      : focusText("结束日期须在开始日期当天或之后，且不晚于今天。");
     return;
   }
   dialog.close();
@@ -1546,8 +1578,8 @@ function applyRange(value,start,end,{preserveDaySelection=false}={}){
 function openCalendar(target,value){
   calendarState={target,value,month:value.slice(0,7)};
   const actions=target==='day'&&value!==model.today
-    ?`<div class="dialog-actions">${button('return-today','回到今天','','quiet')}</div>`:'';
-  openDialog('选择日期','<div id="calendar"></div>',actions);
+    ?`<div class="dialog-actions">${button('return-today',focusText("回到今天"),'','quiet')}</div>`:'';
+  openDialog(focusText("选择日期"),'<div id="calendar"></div>',actions);
   paintCalendar();
 }
 function paintCalendar(){
@@ -1565,10 +1597,10 @@ function paintCalendar(){
     day=addDays(day,1);
   }
   markup('#calendar',`<div class="calendar-header">
-    ${arrow('month-prev','上个月','left','data-focus="calendar-prev"')}
-    <strong>${month.slice(0,4)}年 ${Number(month.slice(5))}月</strong>
-    ${arrow('month-next','下个月','chevron',`data-focus="calendar-next" ${month>=model.today.slice(0,7)?'disabled':''}`)}
-  </div><div class="calendar-grid">${['一','二','三','四','五','六','日'].map(w=>`<span class="calendar-week">${w}</span>`).join('')}${cells.join('')}</div>`);
+    ${arrow('month-prev',focusText("上个月"),'left','data-focus="calendar-prev"')}
+    <strong>${focusText("{0}年 {1}月", (month.slice(0,4)), (Number(month.slice(5))))}</strong>
+    ${arrow('month-next',focusText("下个月"),'chevron',`data-focus="calendar-next" ${month>=model.today.slice(0,7)?'disabled':''}`)}
+  </div><div class="calendar-grid">${[focusText("一"),focusText("二"),focusText("三"),focusText("四"),focusText("五"),focusText("六"),focusText("日")].map(w=>`<span class="calendar-week">${w}</span>`).join('')}${cells.join('')}</div>`);
 }
 function chooseCalendarDay(day){
   const {target}=calendarState;
@@ -1586,7 +1618,7 @@ function chooseCalendarDay(day){
     $(target==='exportStart'?'#export-start':'#export-end').innerHTML=icon('calendar')+day;
   }
 }
-function helpDialog(kind){const content=kind==='privacy'?'<p>数据只保存在本机。保存具体按键标识、编码、按下/松开、鼠标按钮和滚轮幅度。计时采集不将按键转换成输入文字，也不读取剪贴板、截图、窗口标题或鼠标坐标。但按键序列可能反映敏感输入，包括密码，无法自动识别并排除密码输入框。</p><p>暂停期间停止保存键鼠事件，但保留暂停状态观测。关闭网页不会停止后台采集。</p>':'<p>后台程序自动记录当前 Windows 会话的活动。短暂离开仍计时，超过离开阈值后会回扣整段空闲时间。锁屏、暂停、采集中断不计为专注。</p><p>分析页热力图和每日柱状图用于原地筛选当天，不跳转页面；“今天”页切换日期后，可以展开时间片段查看详情。</p><p>采集断开时，按项目 README 的启动说明恢复原服务，再点「重试连接」。关闭网页后，后台仍会继续采集。</p>';openDialog(kind==='privacy'?'数据与隐私':'使用帮助',`<div class="dialog-description">${content}</div>`, `<div class="dialog-actions">${button('close-dialog','知道了','','')}</div>`);}
+function helpDialog(kind){const content=kind==='privacy'?`<p>${focusText("数据只保存在本机。保存具体按键标识、编码、按下/松开、鼠标按钮和滚轮幅度。计时采集不将按键转换成输入文字，也不读取剪贴板、截图、窗口标题或鼠标坐标。但按键序列可能反映敏感输入，包括密码，无法自动识别并排除密码输入框。")}</p><p>${focusText("暂停期间停止保存键鼠事件，但保留暂停状态观测。关闭网页不会停止后台采集。")}</p>`:`<p>${focusText("后台程序自动记录当前 Windows 会话的活动。短暂离开仍计时，超过离开阈值后会回扣整段空闲时间。锁屏、暂停、采集中断不计为专注。")}</p><p>${focusText("分析页热力图和每日柱状图用于原地筛选当天，不跳转页面；“今天”页切换日期后，可以展开时间片段查看详情。")}</p><p>${focusText("采集断开时，按项目 README 的启动说明恢复原服务，再点「重试连接」。关闭网页后，后台仍会继续采集。")}</p>`;openDialog(kind==='privacy'?focusText("数据与隐私"):focusText("使用帮助"),`<div class="dialog-description">${content}</div>`, `<div class="dialog-actions">${button('close-dialog',focusText("知道了"),'','')}</div>`);}
 async function toggle(){
   if(actionBusy||!model.connected)return;
   actionBusy=true;statusGeneration++;paintStatus();
@@ -1594,11 +1626,11 @@ async function toggle(){
     const paused=model.status.settings.paused;
     model.status=await request(paused?'/api/resume':'/api/pause',{method:'POST',body:'{}'});
     if(model.view==='overview'&&model.selectedDay===model.today)void loadData({refresh:true});
-  }catch(exc){notify('操作失败：'+exc.message,true);await refreshStatus();}
+  }catch(exc){notify(focusText("操作失败：")+exc.message,true);await refreshStatus();}
   finally{actionBusy=false;paintStatus();}
 }
-async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify('导出范围须为 1–366 天，结束日期不能晚于今天。',true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await (typeof focusFetch === 'function' ? focusFetch : fetch)(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error('服务未能生成导出文件');const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('CSV 已生成并开始下载');}catch(exc){notify('导出失败：'+exc.message,true);}finally{control.disabled=false;}}
-document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind,changed=model[kind+'Filter']!==el.dataset.value;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else if(changed)void loadEvents(true);}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){const disclosure=$('.record-disclosure');disclosure.open=true;$('#day-records').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});disclosure.querySelector('summary').focus({preventScroll:true});}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='chart-style'){prefs[el.dataset.key]=el.dataset.value;storePrefs();$$('button',el.parentElement).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintAnalysisCharts();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='reload-events'){void loadEvents();}});
+async function exportCSV(){const start=model.exportStart,end=model.exportEnd;if(start>end||end>model.today||(dayDate(end)-dayDate(start))/86400000>365){notify(focusText("导出范围须为 1–366 天，结束日期不能晚于今天。"),true);return;}const control=$('[data-action="export"]');control.disabled=true;try{const res=await (typeof focusFetch === 'function' ? focusFetch : fetch)(`/api/export?start=${start}&end=${end}`,{signal:AbortSignal.timeout(10000)});if(!res.ok)throw new Error(focusText("服务未能生成导出文件"));const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`focus-${start}-${end}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify(focusText("CSV 已生成并开始下载"));}catch(exc){notify(focusText("导出失败：")+exc.message,true);}finally{control.disabled=false;}}
+document.addEventListener('click',event=>{const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=el.dataset.action;hideTip();if(action==='collection-filter'){const kind=el.dataset.kind,changed=model[kind+'Filter']!==el.dataset.value;model[kind+'Filter']=el.dataset.value;$$(`[data-action="collection-filter"][data-kind="${kind}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));const trigger=$(`#${kind}-filter-label`);if(trigger)trigger.textContent=el.textContent;const menu=el.closest('details');menu.open=false;$('summary',menu).focus({preventScroll:true});if(kind==='record')paintRecordTable();else if(changed)void loadEvents(true);}else if(action==='clear-collection'){const kind=el.dataset.kind;model[kind+'Query']='';$('#'+kind+'-search').value='';if(kind==='record')paintRecordTable();else paintEvents();}else if(action==='toggle')void toggle();else if(action==='retry'){void refreshStatus().then(()=>loadData({force:true}));}else if(action==='today-detail'){toggleTodaySegments(el);}else if(action==='return-today'){selectDay(model.today);}else if(action==='select-day'){selectDay(el.dataset.day);}else if(action==='exit-day-selection'){const day=model.start;exitDaySelection();($(`[data-focus="heat-${day}"]`)||$('[data-action="range"][aria-pressed="true"]'))?.focus({preventScroll:true});}else if(action==='range'){chooseRange(el);}else if(action==='range-field'){showRangeField(el.dataset.field);}else if(action==='chart-style'){prefs[el.dataset.key]=el.dataset.value;storePrefs();$$('button',el.parentElement).forEach(b=>b.setAttribute('aria-pressed',String(b===el)));paintAnalysisCharts();}else if(action==='half-prev'||action==='half-next'){model.half+=action==='half-prev'?-1:1;if(model.half===0){model.year--;model.half=2;}if(model.half===3){model.year++;model.half=1;}model.annual=null;void loadData();}else if(action==='day-prev'||action==='day-next'){selectDay(addDays(model.selectedDay,action==='day-prev'?-1:1));}else if(action==='pick-day'){openCalendar('day',model.selectedDay);}else if(action==='segment'||action==='open-segment'){model.selectedSegment=Number(el.dataset.index);openSegment();}else if(action==='segment-prev'||action==='segment-next'){model.selectedSegment+=action==='segment-prev'?-1:1;paintSegment();}else if(action==='step'){const input=$('#'+el.dataset.field);input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(el.dataset.step)));input.dispatchEvent(new Event('input',{bubbles:true}));}else if(action==='language'){void changeLanguage(el.dataset.value);}else if(action==='preference'){prefs[el.dataset.key]=el.dataset.key==='hour12'?el.dataset.value==='true':el.dataset.value;storePrefs();$$(`[data-key="${el.dataset.key}"]`).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===el.dataset.value)));paint();}else if(action==='export-start'||action==='export-end'){openCalendar(action==='export-start'?'exportStart':'exportEnd',action==='export-start'?model.exportStart:model.exportEnd);}else if(action==='calendar-day'){chooseCalendarDay(el.dataset.day);}else if(action==='month-prev'||action==='month-next'){const d=new Date(`${calendarState.month}-15T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+(action==='month-prev'?-1:1));calendarState.month=d.toISOString().slice(0,7);paintCalendar();}else if(action==='close-dialog'){dialog.close();}else if(['help','privacy'].includes(action)){helpDialog(action);}else if(action==='export'){void exportCSV();}else if(action==='reload-events'){void loadEvents();}});
 document.addEventListener('input',event=>{
   const input=event.target;
   if(input.id==='record-search'||input.id==='event-search'){
@@ -1651,7 +1683,7 @@ document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clea
 addEventListener('hashchange',()=>void route());
 void route().catch(error => {
   window.focusStartupError = error.message;
-  console.error('Focus Time 页面初始化失败', error);
+  console.error(focusText("Focus Time 页面初始化失败"), error);
 });
 void statusLoop();
 reportTimer=setTimeout(reportLoop,15000);

@@ -14,7 +14,7 @@ git switch dev
 
 ## Windows 桌面开发
 
-需要 Rust MSVC x64 工具链、Visual Studio C++ Build Tools、Windows SDK 和 WebView2。Tauri CLI 版本锁在 `desktop/build-windows.ps1`，Rust 依赖锁在 `desktop/Cargo.lock`。静态网页无需安装前端运行时依赖。
+需要 Rust MSVC x64 工具链、Visual Studio C++ Build Tools、Windows SDK、WebView2 和系统 .NET Framework 的 C# 编译器。Tauri CLI 版本锁在 `desktop/build-windows.ps1`，Rust 依赖锁在 `desktop/Cargo.lock`。静态网页无需安装前端运行时依赖。
 
 | 位置 | 职责 |
 | --- | --- |
@@ -105,7 +105,7 @@ Windows PowerShell 可用 `Invoke-RestMethod http://127.0.0.1:8766/api/stop -Met
 
 ## 页面读取与响应
 
-Windows 主窗和截图编辑窗在首次应用导航前配置 WebView2 菜单和错误处理。主窗在主题、首屏和操作监听器就绪后显示，统计数据随后独立更新。打开「截图」导航后才加载时间轴、Markdown 和截图编辑脚本。截图快捷键打开的编辑窗独立加载编辑脚本。Windows 窗口加载与 WebView2 进程错误记录在实例数据目录的 `desktop.log`。
+Windows 主窗在首次应用导航前配置 WebView2 菜单和错误处理，在主题、首屏和操作监听器就绪后显示。统计数据随后独立更新。打开「截图」导航后才加载时间轴、Markdown 和编辑脚本。桌面启动时在后台初始化原生截图组件，快捷键触发后才读取屏幕。截图组件与托盘进程一起退出。Windows 窗口加载、截图组件和 WebView2 进程错误记录在实例数据目录的 `desktop.log`。
 
 活动页分别读取所选范围的三个键鼠计数和最新 100 条事件。事件类型在 SQL 中筛选，按时间倒序读取，表内搜索在当前结果中进行。时长报表默认只计算时间段。分析页选日只读取所选范围和上期范围，半年热力图按当前半年单独加载。各区块独立显示结果，相同 URL 的在途报表请求共享。换范围取消过期前端请求并丢弃旧结果，已经开始的 SQLite 查询可能继续执行。
 
