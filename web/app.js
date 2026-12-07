@@ -161,7 +161,7 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
         <div class="focus-actions">${button('today-detail',focusText("查看时间片段"),'chevron','soft','aria-controls="today-segments" aria-expanded="false"')}<a class="button quiet" href="#settings">${focusText("{0}调整目标", (icon('target')))}</a></div>
       </div>
     </section>`:`<section class="panel history-metrics" aria-label="${focusText("当日专注指标")}"><div id="day-metrics" class="metrics-four"></div></section>`}
-    <section class="panel rhythm-panel">${panelHead(model.range==='1'?focusText("当天的节奏"):focusText("最近的节奏"),rangeTabs({chart:true}))}<div class="chart" id="daily-chart"></div>${model.range!=='1'?`<details class="disclosure"><summary>${focusText("统计摘要 {0}", (icon('chevron')))}</summary><div id="statistics"></div></details>`:''}<div class="stale-note" id="statistics-note"></div></section>
+    <section class="panel rhythm-panel">${panelHead(model.range==='1'?focusText("当天的节奏"):focusText("最近的节奏"),rangeTabs({chart:true}))}<div class="chart" id="daily-chart"></div><div class="stale-note" id="statistics-note"></div></section>
     <section class="panel day-preview" id="day-records">${panelHead(focusText("当天记录"),timelineLegend())}<div id="timeline"></div><details class="disclosure record-disclosure" id="today-segments"><summary>${focusText("时间片段")} <span id="interval-count"></span>${icon('chevron')}</summary>${collectionToolbar('record')}<div id="interval-table" class="table-scroll"></div></details><details class="disclosure"><summary>${focusText("当日输入与计时说明 {0}", (icon('chevron')))}</summary><div id="input-counts"></div><div class="notice-box" id="detail-notice"></div></details></section>
   </div>`;}
 function timelineLegend(){return `<div class="timeline-legend">${[['active',focusText("专注工作")],['away',focusText("离开/锁屏")],['paused',focusText("手动暂停")],['offline',focusText("未记录")]].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
@@ -1257,7 +1257,7 @@ function paintTimeline(){if(!$('#timeline'))return;if(!model.day){markup('#timel
 }
 function paintSegment(){if(!$('#segment-detail')||!model.day)return;const rows=model.day?.intervals||[];if(model.selectedSegment==null||!rows[model.selectedSegment])model.selectedSegment=Math.max(0,rows.findIndex(r=>r.kind==='active'));const r=rows[model.selectedSegment];markup('#segment-detail',r?`<div class="segment-detail"><div class="segment-summary">${dot(r.kind)}${labels[r.kind]}<span class="subtle">${timeText(r.start)} – ${intervalEndText(r.end)}</span></div><div class="segment-duration">${duration(r.end-r.start)}</div><div class="segment-description">${icon('computer')}<div><strong>${focusText("状态说明")}</strong>${descriptions[r.kind]}</div></div></div>`:emptyState(focusText("尚无片段"),focusText("请选择一个有记录的日期。")));$('[data-action="segment-prev"]').disabled=!r||model.selectedSegment===0;$('[data-action="segment-next"]').disabled=!r||model.selectedSegment>=rows.length-1;$$('#interval-table tr[data-index]').forEach(el=>el.classList.toggle('selected',Number(el.dataset.index)===model.selectedSegment));}
 function paintDayMetrics(){if(!$('#day-metrics'))return;const r=model.dayReport?.days[0];const goal=model.status?.settings.daily_goal_minutes;const pc=r&&goal?Math.round(r.active_seconds/(goal*60)*100):null;markup('#day-metrics',[[icon('clock')+ focusText("专注总时长"),duration(r?.active_seconds),focusText("目标 {0}", (goal?fmt(goal*60):'—'))],[icon('chart')+ focusText("最长连续专注"),duration(r?.longest_seconds),focusText("当日最长连续时间段")],[icon('calendar')+ focusText("专注时段"),`<span class="duration">${r?r.sessions:'—'}<small>${focusText("个")}</small></span>`,focusText("按连续活跃区间统计")],[icon('target')+ focusText("日目标达成"),`<span class="duration">${pc==null?'—':pc}<small>${pc==null?'':'%'}</small></span>`,pc==null?'':pc>=100?focusText("当日目标已达成"):focusText("距离目标 {0}", (fmt(goal*60-r.active_seconds)))]].map(([name,value,sub])=>`<div class="stat"><div class="stat-name">${name}</div>${value}<div class="stat-bottom">${sub}</div></div>`).join(''));$('[data-action="day-next"]').disabled=model.selectedDay>=model.today;}
-function paint(){paintStatus();markup('#statistics',stats());if($('#statistics-note'))$('#statistics-note').textContent=model.reportError?focusText("部分报表未更新，当前显示上次获取的数据。"):'';paintCharts();paintHeatmap();paintTimeline();if(dialog.open)paintSegment();paintDayMetrics();if($('#input-counts'))markup('#input-counts',inputs(model.view==='behavior'?model.inputSummary:dayInputMetrics(model.day?.input_counts)));markup('#period-label',periodDates());}
+function paint(){paintStatus();if($('#statistics'))markup('#statistics',stats());if($('#statistics-note'))$('#statistics-note').textContent=model.reportError?focusText("部分报表未更新，当前显示上次获取的数据。"):'';paintCharts();paintHeatmap();paintTimeline();if(dialog.open)paintSegment();paintDayMetrics();if($('#input-counts'))markup('#input-counts',inputs(model.view==='behavior'?model.inputSummary:dayInputMetrics(model.day?.input_counts)));markup('#period-label',periodDates());}
 
 // The view owns the read plan. One in-flight request per URL; results render
 // independently, and an obsolete range never commits over a newer selection.
@@ -1271,12 +1271,12 @@ function dataPlan(){
     jobs.dayReport=reportURL(model.selectedDay,model.selectedDay);
   }
   if(model.view==='analysis'||model.view==='overview'&&model.range!=='1'){
-    const count=Math.round((dayDate(model.end)-dayDate(model.start))/86400000)+1;
-    const previousEnd=addDays(model.start,-1);
     jobs.summary=reportURL(model.start,model.end);
-    jobs.prior=reportURL(addDays(previousEnd,1-count),previousEnd);
   }
   if(model.view==='analysis'){
+    const count=Math.round((dayDate(model.end)-dayDate(model.start))/86400000)+1;
+    const previousEnd=addDays(model.start,-1);
+    jobs.prior=reportURL(addDays(previousEnd,1-count),previousEnd);
     const {first,last}=halfYearRange(model.year,model.half);
     jobs.annual=reportURL(first,last<model.today?last:model.today);
   }
