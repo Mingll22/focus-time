@@ -13,7 +13,8 @@ Focus Time is a local Windows app that tracks computer activity, helps you revie
 | Focus tracking | Estimate active time from keyboard and mouse activity, idle time, screen locks, and manual pauses. Check your daily goal, activity timeline, and time-of-day breakdown. |
 | Historical analysis | Review total and average focus time, active days, and your longest uninterrupted session. Use the six-month heatmap to explore individual days and trends. |
 | Input activity | View keyboard, mouse click, and scroll counts. Filter and search recent input events. |
-| Screenshots and annotations | Capture a screen region with a global shortcut. Add freehand marks, shapes, arrows, text, and notes. Copy the result to the clipboard or pin it temporarily. |
+| App language | Switch between Simplified Chinese and English. The tray menu and screenshot toolbar follow the app language. |
+| Screenshots and annotations | Capture a window or custom region with a global shortcut. Add freehand marks, shapes, arrows, text, and notes directly in the selection. Copy the result to the clipboard or pin it temporarily. |
 | Screenshot timeline | Search saved screenshots and notes by keyword, date, or tag. Edit notes and annotations, copy multiple records, or export them as an offline HTML page. |
 | Data and integrations | Export statistics as CSV, back up your data, and import records from the earlier Python version. Enable the local web service and MCP independently. Use MCP to read and manage the screenshot timeline. |
 
@@ -37,7 +38,7 @@ These Windows app screenshots use sample records from an isolated preview.
 
 1. Download the Windows x64 installer, `Focus.Time_*_x64-setup.exe`, from [GitHub Releases](https://github.com/Mingll22/focus-time/releases). If the repository is private, sign in with an authorized GitHub account.
 2. Run the installer and open **Focus Time** from the Start menu. If WebView2 is missing, setup installs it using the Microsoft Evergreen installer.
-3. Open **Today** to review your activity. Use the system tray to open the main window, take a screenshot, or quit. The app settings control whether Focus Time starts with Windows and what happens when you close the main window.
+3. Open **Today** to review your activity. Use the system tray to open the main window, take a screenshot, or quit. In **Settings → App & window**, choose whether Focus Time starts with Windows and what happens when you close the main window. Change the app language under **Appearance**.
 4. Press `Ctrl+Alt+Shift+S` to take a screenshot. Change the shortcut in the keyboard settings. See [how to import records from the earlier Python version](docs/USAGE.md#迁移旧数据).
 
 ## Data and privacy
