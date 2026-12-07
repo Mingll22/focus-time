@@ -1,8 +1,7 @@
 use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
-    process::{Command, Stdio},
-    sync::atomic::Ordering,
+    process::{ChildStdin, Command, Stdio},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -46,32 +45,53 @@ fn send(input: &mut impl Write, message: Value) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn start(app: &AppHandle, pin: bool) -> Result<()> {
-    let state = app.state::<State>();
-    if state.capture_active.swap(true, Ordering::AcqRel) {
-        return Ok(());
-    }
+pub(super) struct Worker {
+    input: ChildStdin,
+    active: bool,
+}
+
+pub(super) fn warm_up(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut owns_capture = true;
-        let outcome = run(&app, pin, &mut owns_capture);
-        if owns_capture {
-            app.state::<State>()
-                .capture_active
-                .store(false, Ordering::Release);
+        if let Err(error) = with_worker(&app, |_| Ok(())) {
+            log(&app.state::<State>().root, &format!("预启动截图组件失败：{error:#}"));
         }
-        if let Err(error) = outcome {
-            log(
-                &app.state::<State>().root,
-                &format!("原生截图失败：{error:#}"),
-            );
-            windows::show_error(&format!("打开原生截图失败：{error:#}"));
+    });
+}
+
+pub(super) fn start(app: &AppHandle, pin: bool) -> Result<()> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = with_worker(&app, |worker| {
+            if !worker.active {
+                send(&mut worker.input, json!({"Kind":"capture","Pin":pin}))?;
+                worker.active = true;
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            report_failure(&app, &error);
         }
     });
     Ok(())
 }
 
-fn run(app: &AppHandle, pin: bool, owns_capture: &mut bool) -> Result<()> {
+fn report_failure(app: &AppHandle, error: &anyhow::Error) {
+    let message = format!("原生截图失败：{error:#}");
+    log(&app.state::<State>().root, &message);
+    windows::show_error(&message);
+}
+
+fn with_worker(app: &AppHandle, action: impl FnOnce(&mut Worker) -> Result<()>) -> Result<()> {
+    let state = app.state::<State>();
+    let mut worker = state.capture_worker.lock().unwrap();
+    if worker.is_none() {
+        *worker = Some(launch(app)?);
+    }
+    action(worker.as_mut().unwrap())
+}
+
+fn launch(app: &AppHandle) -> Result<Worker> {
     let executable = env::current_exe()?.with_file_name("focus-time-capture.exe");
     let mut child = Command::new(executable)
         .stdin(Stdio::piped())
@@ -81,27 +101,46 @@ fn run(app: &AppHandle, pin: bool, owns_capture: &mut bool) -> Result<()> {
         .context("无法启动原生截图组件")?;
     let mut input = child.stdin.take().context("无法写入截图请求")?;
     let output = child.stdout.take().context("无法读取截图结果")?;
-    let outcome = receive(app, &mut input, BufReader::new(output), pin, owns_capture);
-    // EOF lets the native component close its active overlay or pinned window
-    // when this connection stops unexpectedly.
-    drop(input);
-    let status = child.wait()?;
-    outcome?;
-    ensure!(status.success(), "截图组件异常退出：{status}");
-    Ok(())
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let outcome = receive(&app, BufReader::new(output));
+        // Closing stdin lets the native component end its message loop on disconnect.
+        let active = app
+            .state::<State>()
+            .capture_worker
+            .lock()
+            .unwrap()
+            .take()
+            .is_some_and(|worker| worker.active);
+        let status = child.wait();
+        let outcome = outcome.and_then(|()| -> Result<()> {
+            anyhow::bail!("截图组件已退出（{}）", status?);
+        });
+        if let Err(error) = outcome {
+            if active {
+                report_failure(&app, &error);
+            } else {
+                log(&app.state::<State>().root, &format!("{error:#}"));
+            }
+        }
+    });
+    send(&mut input, json!({"Kind":"prepare"}))?;
+    Ok(Worker {
+        input,
+        active: false,
+    })
 }
 
-fn receive(
-    app: &AppHandle,
-    input: &mut impl Write,
-    mut output: impl BufRead,
-    pin: bool,
-    owns_capture: &mut bool,
-) -> Result<()> {
+fn send_reply(state: &State, reply: Value) -> Result<()> {
+    let mut worker = state.capture_worker.lock().unwrap();
+    let worker = worker.as_mut().context("截图组件未连接")?;
+    send(&mut worker.input, reply)
+}
+
+fn receive(app: &AppHandle, mut output: impl BufRead) -> Result<()> {
     let state = app.state::<State>();
-    let mut line = Vec::new();
     loop {
-        line.clear();
+        let mut line = Vec::new();
         if (&mut output)
             .take(MAX_MESSAGE_BYTES + 1)
             .read_until(b'\n', &mut line)?
@@ -114,10 +153,7 @@ fn receive(
             "原生截图数据超过大小限制"
         );
         match serde_json::from_slice(&line).context("截图组件返回无效数据")? {
-            CaptureEvent::Ready => send(
-                input,
-                json!({"Kind":"capture","Pin":pin,"OwnerPid":std::process::id()}),
-            )?,
+            CaptureEvent::Ready => {}
             CaptureEvent::CaptureTags { request_id } => {
                 let reply = match state.timeline.tags("", None) {
                     Ok(tags) => json!({"Kind":"capture_tags","RequestId":request_id,"Tags":tags}),
@@ -125,7 +161,7 @@ fn receive(
                         json!({"Kind":"capture_tags","RequestId":request_id,"Error":error.to_string()})
                     }
                 };
-                send(input, reply)?;
+                send_reply(&state, reply)?;
             }
             CaptureEvent::CreateCaptureTag { request_id, name } => {
                 let reply = match state.timeline.save_tag(None, Some(&name), None) {
@@ -136,7 +172,7 @@ fn receive(
                         json!({"Kind":"create_capture_tag","RequestId":request_id,"Error":error.to_string()})
                     }
                 };
-                send(input, reply)?;
+                send_reply(&state, reply)?;
             }
             CaptureEvent::Screenshot {
                 png,
@@ -146,15 +182,14 @@ fn receive(
                 marks,
             } => {
                 let outcome = save(app, &png, &note, tag_id, base_png.as_deref(), &marks);
-                send(
-                    input,
+                send_reply(
+                    &state,
                     json!({"Kind":"finish_capture","Error":outcome.err().map(|error|format!("{error:#}"))}),
                 )?;
             }
             CaptureEvent::CapturePinned | CaptureEvent::CaptureResult => {
-                if *owns_capture {
-                    state.capture_active.store(false, Ordering::Release);
-                    *owns_capture = false;
+                if let Some(worker) = state.capture_worker.lock().unwrap().as_mut() {
+                    worker.active = false;
                 }
             }
         }

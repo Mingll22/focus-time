@@ -27,7 +27,6 @@ namespace FocusTimeDraft
         private readonly string keyIndicatorPath;
         private readonly KeyIndicator keyIndicator;
         private readonly bool nativeCapture;
-        private string pinOwnerProperty;
         private int activeHotkeyId;
         private string activeHotkey;
         private bool capturePending;
@@ -190,11 +189,17 @@ namespace FocusTimeDraft
 
         private void HandleCommand(Command command)
         {
-            if (command.Kind == "capture" && nativeCapture && !capturePending)
+            if (command.Kind == "prepare" && nativeCapture)
             {
-                pinOwnerProperty = "FocusTime.ScreenshotPin." + command.OwnerPid.ToString(CultureInfo.InvariantCulture);
-                CaptureSelection(command.Pin);
+                // Initialize the editor and GDI surfaces without capturing the screen.
+                Rectangle screen = Screen.FromPoint(Cursor.Position).Bounds;
+                var sample = new Rectangle(screen.Location, new Size(16, 16));
+                using (var bitmap = new Bitmap(sample.Width, sample.Height))
+                using (var selection = new SelectionOverlay(sample, bitmap, new List<Rectangle>()))
+                    selection.CreateControl();
             }
+            else if (command.Kind == "capture" && nativeCapture && !capturePending)
+                CaptureSelection(command.Pin);
             else if (command.Kind == "copy")
             {
                 string error = null;
@@ -267,18 +272,11 @@ namespace FocusTimeDraft
                 }
                 Send(new { type = "capture_result", error = error });
                 if (error != null)
-                {
                     ShowWarning(error);
-                    CloseNativeWhenIdle();
-                }
                 else if (screen != null)
                 {
                     clipboardConfirmation = new ClipboardConfirmation(screen.WorkingArea);
-                    clipboardConfirmation.FormClosed += (sender, args) =>
-                    {
-                        clipboardConfirmation = null;
-                        CloseNativeWhenIdle();
-                    };
+                    clipboardConfirmation.FormClosed += (sender, args) => clipboardConfirmation = null;
                     clipboardConfirmation.Show();
                 }
             }
@@ -313,7 +311,8 @@ namespace FocusTimeDraft
                         if (selection.ShowDialog() != DialogResult.OK)
                         {
                             capturePending = false;
-                            CloseNativeWhenIdle();
+                            if (nativeCapture)
+                                Send(new { type = "capture_result" });
                             return;
                         }
                     }
@@ -333,14 +332,7 @@ namespace FocusTimeDraft
                 string error = "截图失败。" + failure.Message;
                 Send(new { type = "capture_result", error = error });
                 ShowWarning(error);
-                CloseNativeWhenIdle();
             }
-        }
-
-        private void CloseNativeWhenIdle()
-        {
-            if (nativeCapture && !capturePending && pinned.Count == 0 && clipboardConfirmation == null)
-                Application.ExitThread();
         }
 
         private void CreateSelectionTag(int requestId, string name)
@@ -395,14 +387,8 @@ namespace FocusTimeDraft
             {
                 window = new PinnedScreenshot(image, position);
                 OffsetOverlappingPin(window, Screen.FromPoint(position).WorkingArea);
-                window.FormClosed += (sender, args) =>
-                {
-                    pinned.Remove(window);
-                    CloseNativeWhenIdle();
-                };
+                window.FormClosed += (sender, args) => pinned.Remove(window);
                 pinned.Add(window);
-                if (nativeCapture)
-                    SetProp(window.Handle, pinOwnerProperty, new IntPtr(1));
                 window.Show();
             }
             catch
@@ -425,20 +411,7 @@ namespace FocusTimeDraft
             int bottom = Math.Max(area.Top, area.Bottom - window.Height);
             int dx = right - window.Left >= window.Left - area.Left ? offset : -offset;
             int dy = bottom - window.Top >= window.Top - area.Top ? offset : -offset;
-            var occupied = new HashSet<Point>();
-            foreach (PinnedScreenshot other in pinned)
-                occupied.Add(other.Location);
-            // Keep the old offset across pins opened by separate capture processes.
-            if (nativeCapture)
-                EnumWindows((handle, unused) =>
-                {
-                    PinBounds bounds;
-                    if (GetProp(handle, pinOwnerProperty) != IntPtr.Zero && GetWindowRect(handle, out bounds))
-                        occupied.Add(new Point(bounds.Left, bounds.Top));
-                    return true;
-                }, IntPtr.Zero);
-
-            while (occupied.Contains(window.Location))
+            while (pinned.Exists(other => other.Location == window.Location))
             {
                 var next = new Point(Math.Max(area.Left, Math.Min(right, window.Left + dx)),
                     Math.Max(area.Top, Math.Min(bottom, window.Top + dy)));
@@ -458,23 +431,6 @@ namespace FocusTimeDraft
             // MB_TOPMOST | MB_SETFOREGROUND | MB_ICONWARNING
             MessageBox(Handle, message, "Focus Time", 0x00050030);
         }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct PinBounds
-        {
-            public int Left, Top, Right, Bottom;
-        }
-
-        private delegate bool EnumWindowProc(IntPtr window, IntPtr data);
-
-        [DllImport("user32.dll")]
-        private static extern bool EnumWindows(EnumWindowProc callback, IntPtr data);
-        [DllImport("user32.dll")]
-        private static extern bool GetWindowRect(IntPtr window, out PinBounds bounds);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern IntPtr GetProp(IntPtr window, string name);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern bool SetProp(IntPtr window, string name, IntPtr value);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
@@ -497,7 +453,6 @@ namespace FocusTimeDraft
         public uint Modifiers { get; set; }
         public uint VirtualKey { get; set; }
         public bool Pin { get; set; }
-        public uint OwnerPid { get; set; }
         public DraftBlock[] Blocks { get; set; }
         public CaptureTag[] Tags { get; set; }
         public CaptureTag Tag { get; set; }

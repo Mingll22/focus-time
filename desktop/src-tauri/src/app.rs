@@ -226,7 +226,7 @@ struct State {
     isolated: bool,
     port: u16,
     network: Mutex<network::Network>,
-    capture_active: std::sync::atomic::AtomicBool,
+    capture_worker: Mutex<Option<native_capture::Worker>>,
     main_opening: std::sync::atomic::AtomicBool,
     close_behavior: Mutex<CloseBehavior>,
     indicator: Mutex<windows::indicator::Indicator>,
@@ -450,7 +450,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         isolated,
         port: options.port,
         network: Mutex::new(network),
-        capture_active: false.into(),
+        capture_worker: Mutex::new(None),
         main_opening: false.into(),
         close_behavior: Mutex::new(close_behavior),
         indicator: Mutex::new(indicator),
@@ -518,6 +518,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         }
     })
     .build(app)?;
+    native_capture::warm_up(app.handle());
     if !options.background {
         show_main(app.handle())?;
     }
