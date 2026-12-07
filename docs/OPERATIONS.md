@@ -27,7 +27,7 @@ Start-Process .\focus-time.exe -Wait -ArgumentList ('--replay --source "{0}" --o
 
 ### GitHub 发布
 
-任务 PR 先合入 `dev`。核对发布范围与已验收提交，再用发布 PR 推广到 `main`。从实际合入 `main` 的提交按[开发与验收](DEVELOPMENT.md#windows-桌面开发)构建。使用对应版本标签发布 Windows x64 NSIS 安装程序，核对标签的提交、Release 状态、安装文件及下载权限。电脑上的客户端使用已发布安装包升级，安装后核对实际进程和采样状态。
+任务 PR 先合入 `dev`。同步 `desktop/Cargo.toml`、`desktop/Cargo.lock` 和 `desktop/src-tauri/tauri.conf.json` 中的应用版本。核对发布范围与已验收提交，再用发布 PR 推广到 `main`。从实际合入 `main` 的提交按[开发与验收](DEVELOPMENT.md#windows-桌面开发)构建。使用对应版本标签发布 Windows x64 NSIS 安装程序，核对标签的提交、Release 状态、安装文件及下载权限。电脑上的客户端使用已发布安装包升级，安装后核对实际进程和采样状态。
 
 ## 旧版 Python 的源码和数据位置
 
