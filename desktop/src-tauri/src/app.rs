@@ -21,7 +21,7 @@ use focus_time_core::{
     timeline::Timeline,
     tracker::{Changes, InputEvent, Sample, Tracker},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Manager, RunEvent, WindowEvent,
     menu::{MenuBuilder, MenuItemBuilder},
@@ -208,6 +208,14 @@ struct Hotkey {
     error: Option<String>,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum CloseBehavior {
+    #[default]
+    Tray,
+    Exit,
+}
+
 struct State {
     root: PathBuf,
     database: PathBuf,
@@ -221,6 +229,7 @@ struct State {
     capture: Mutex<Option<Vec<u8>>>,
     capture_encoding: std::sync::atomic::AtomicBool,
     main_opening: std::sync::atomic::AtomicBool,
+    close_behavior: Mutex<CloseBehavior>,
     indicator: Mutex<windows::indicator::Indicator>,
     _lock: File,
 }
@@ -473,6 +482,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         Some(Worker::start(collector.clone(), root.clone())?)
     };
     let network = network::Network::new(&timeline)?;
+    let close_behavior = timeline.option("close_behavior")?.unwrap_or_default();
     app.manage(State {
         root: root.clone(),
         database,
@@ -492,6 +502,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
         capture: Mutex::new(None),
         capture_encoding: false.into(),
         main_opening: false.into(),
+        close_behavior: Mutex::new(close_behavior),
         indicator: Mutex::new(indicator),
         _lock: lock,
     });
@@ -591,14 +602,13 @@ pub fn run() -> Result<()> {
         .on_window_event(|window, event| {
             if window.label() == MAIN
                 && let WindowEvent::CloseRequested { api, .. } = event
+                && matches!(
+                    *window.state::<State>().close_behavior.lock().unwrap(),
+                    CloseBehavior::Exit
+                )
             {
                 api.prevent_close();
-                if let Err(error) = window.minimize() {
-                    log(
-                        &window.app_handle().state::<State>().root,
-                        &format!("无法将主窗口最小化到任务栏：{error}"),
-                    );
-                }
+                window.app_handle().exit(0);
             }
         })
         .setup(move |app| setup(app, options).map_err(Into::into))

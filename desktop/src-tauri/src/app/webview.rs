@@ -4,7 +4,9 @@ use std::sync::{
 };
 
 use anyhow::{Context, Result};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, webview::ScrollBarStyle,
+};
 use webview2_com::{
     ContextMenuRequestedEventHandler,
     Microsoft::Web::WebView2::Win32::{
@@ -70,6 +72,7 @@ pub(super) fn build(app: &AppHandle, label: &str) -> Result<WebviewWindow> {
     .visible(false)
     .background_color(background(dark))
     .browser_accelerator_keys(false)
+    .scroll_bar_style(ScrollBarStyle::FluentOverlay)
     .initialization_script(STARTUP_GUARD)
     .on_navigation(move |url| {
         url.as_str() == "about:blank"

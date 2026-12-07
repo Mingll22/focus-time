@@ -10,6 +10,8 @@ const paths = {
   settings:'m10 3-1 3-3 1-2-1-2 4 2 2v3l-2 2 2 4 3-1 3 1 1 2h4l1-3 3-1 2 1 2-4-2-2v-3l2-2-2-4-3 1-3-1-1-2zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   pause:'M8 5v14M16 5v14', play:'m8 4 12 8-12 8z', chevron:'m9 5 7 7-7 7', left:'m15 5-7 7 7 7',
   computer:'M3 4h18v13H3zM8 21h8M12 17v4', info:'M12 11v6M12 7v.1M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  palette:'M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 1.4-3.4 1.5 1.5 0 0 1 1-2.6H19c2 0 2-2 2-3a9 9 0 0 0-9-9zM7.5 11h.1M10 7h.1M15 7.5h.1M17.5 11h.1',
+  window:'M3 5h18v14H3zM3 9h18M6 7h.1M9 7h.1',
   calendar:'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 18h2',
   keyboard:'M2 6h20v13H2zM5 10h1M9 10h1M13 10h1M17 10h1M5 13h1M9 13h1M13 13h1M17 13h1M7 16h10',
   wheel:'M7 9a5 5 0 0 1 10 0v7a5 5 0 0 1-10 0zM12 7v5', fire:'M12 2c2 7 8 8 8 14a8 8 0 0 1-16 0c0-4 3-6 4-8 0 4 2 5 3 4 2-3 1-6 1-10z',
@@ -49,6 +51,7 @@ prefs={
   trendStyle:prefs?.trendStyle==='bar'?'bar':'line',
   hourStyle:prefs?.hourStyle==='line'?'line':'bar',
 };
+if(typeof focusDesktop!=='undefined' && focusDesktop) document.documentElement.dataset.desktop='';
 const media=matchMedia('(prefers-color-scheme: dark)');
 function applyPrefs(){
   const root=document.documentElement;
@@ -71,8 +74,8 @@ const arrow = (action,label,symbol='chevron',extra='') => `<button type="button"
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
 const settingsSections = [
   ['focus','专注','target'], ['keyboard','键盘','keyboard'], ['mcp','MCP','link'],
-  ['export','导出','download'], ['display','显示','computer'],
-  ...(typeof focusDesktop !== 'undefined' && focusDesktop ? [['desktop','桌面','computer']] : []),
+  ['export','导出','download'], ['display','外观','palette'],
+  ...(typeof focusDesktop !== 'undefined' && focusDesktop ? [['desktop','应用与窗口','window']] : []),
   ['about','关于','info'],
 ];
 
@@ -284,7 +287,7 @@ function settingsLayout(){
         `)}
       </section>
       <section data-settings-panel="display" hidden>
-        ${settingsGroup('display-appearance','界面外观','调整当前浏览器里的主题和界面配色。',`
+        ${settingsGroup('display-appearance','界面外观','调整主题和界面配色。',`
           ${settingsRow('主题模式',appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']]))}
           ${settingsRow('配色',appearanceOptions('palette',[['soft','柔和'],['clear','清亮']]))}
         `)}
@@ -293,12 +296,20 @@ function settingsLayout(){
         `)}
       </section>
       <section data-settings-panel="desktop" hidden>
-        ${settingsGroup('desktop-runtime','Windows 桌面','关闭统计窗口后，Focus Time 会继续在托盘记录。',`
+        ${settingsGroup('desktop-runtime','启动与窗口','管理登录自启、关闭按钮和本机浏览器访问。',`
           ${settingsRow('登录后自动启动', `
             <button type="button" class="switch" id="desktop-startup" role="switch" aria-checked="false"
               aria-labelledby="desktop-startup-label" disabled></button>
           `,{labelId:'desktop-startup-label'})}
-          ${settingsRow('浏览器访问', `
+          ${settingsRow('关闭主窗口时', `
+            <div class="segmented" role="group" aria-labelledby="desktop-close-label" aria-describedby="desktop-close-help">
+              <button type="button" data-close-behavior="tray" aria-pressed="false" disabled>继续在托盘记录</button>
+              <button type="button" data-close-behavior="exit" aria-pressed="false" disabled>退出应用</button>
+            </div>
+          `,{labelId:'desktop-close-label',className:'desktop-close-row'})}
+          <p class="subtle desktop-close-help" id="desktop-close-help">退出应用会停止记录和截图快捷键。</p>
+          <p class="save-feedback" id="desktop-close-feedback" role="status"></p>
+          ${settingsRow('本机浏览器访问', `
             <button type="button" class="switch" id="desktop-browser" role="switch" aria-checked="false"
               aria-labelledby="desktop-browser-label" disabled></button>
           `,{labelId:'desktop-browser-label'})}
@@ -369,6 +380,29 @@ function mountDesktopSettings(panel){
     }catch(error){backupFeedback.textContent=error.message;}
     finally{backup.disabled=false;}
   });
+  const closeButtons=$$('[data-close-behavior]',panel);
+  const closeFeedback=$('#desktop-close-feedback',panel);
+  async function updateCloseBehavior(behavior){
+    for(const control of closeButtons) control.disabled=true;
+    closeFeedback.textContent='';
+    try{
+      const options=behavior?{method:'POST',body:JSON.stringify({behavior})}:{};
+      const current=await request('/api/desktop/close-behavior',options);
+      for(const control of closeButtons){
+        control.setAttribute('aria-pressed',String(control.dataset.closeBehavior===current.behavior));
+        control.disabled=false;
+      }
+    }catch(error){
+      closeFeedback.textContent=error.message;
+      if(behavior) for(const control of closeButtons) control.disabled=false;
+    }
+  }
+  for(const control of closeButtons){
+    control.addEventListener('click',()=>{
+      if(control.getAttribute('aria-pressed')!=='true') void updateCloseBehavior(control.dataset.closeBehavior);
+    });
+  }
+  void updateCloseBehavior();
   for(const key of ['startup','browser']){
     const control=$('#desktop-'+key,panel);
     const endpoint='/api/desktop/'+key;
