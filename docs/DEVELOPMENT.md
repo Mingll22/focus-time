@@ -56,7 +56,7 @@ $focusPreview = Join-Path $env:TEMP ('focus-time-preview-' + [guid]::NewGuid())
 | `Start.ps1`、`Stop.ps1` | Windows 默认端口服务的运维入口，启动脚本在自身检出加载 Python 模块 |
 | `tests/` | Python `unittest` 测试及 Node.js 前端逻辑测试 |
 
-运行时使用 Python 3.10+ 标准库。Windows 桌面功能需要当前登录会话与系统自带的 Windows PowerShell 5.1。网页直接提供源文件，无需 npm 安装或构建。Node.js 22+ 用于下方带引号的测试文件通配符。当前 PR 验证在本地执行，仓库没有 GitHub Actions 工作流。
+旧版使用 Python 3.10+ 标准库。其 Windows 截图桥接需要当前登录会话与系统自带的 Windows PowerShell 5.1。网页直接提供源文件，无需 npm 安装或构建。Node.js 22+ 用于下方带引号的测试文件通配符。当前 PR 验证在本地执行，仓库没有 GitHub Actions 工作流。
 
 ## 测试
 
