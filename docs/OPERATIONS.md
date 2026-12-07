@@ -4,7 +4,7 @@
 
 Windows 客户端负责日常采集、截图和统计，通过桌面或开始菜单快捷方式启动。客户端转入后台后继续采集，可在「设置 → 应用与窗口」开启开机自启动。同一个 Windows 会话通常只保留一个日常采集实例。
 
-Windows x64 桌面安装程序从[私有 GitHub Releases](https://github.com/Mingll22/focus-time/releases)下载，当前用户安装。应用和安装程序的 Authenticode 状态以该 Release 的发布说明及 `Get-AuthenticodeSignature` 为准。WebView2 缺失时由安装程序运行 Microsoft Evergreen bootstrapper。
+Windows x64 桌面安装程序从 [GitHub Releases](https://github.com/Mingll22/focus-time/releases) 下载，当前用户安装。应用和安装程序的 Authenticode 状态以该 Release 的发布说明及 `Get-AuthenticodeSignature` 为准。WebView2 缺失时由安装程序运行 Microsoft Evergreen bootstrapper。
 
 应用默认使用 `%LOCALAPPDATA%\com.mingll.focus-time`。更新前从托盘退出并准备完整备份。卸载时保留应用数据可在重装后继续使用。同一用户下安装可以复用目录中的数据库、截图和设置。
 

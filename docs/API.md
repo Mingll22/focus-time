@@ -24,7 +24,7 @@
 | `GET /api/events?...&type=observations` | 同样分页查看原始状态观测 |
 | `POST /api/settings` | `{"idle_minutes":5,"daily_goal_minutes":240}`，允许仅传一项 |
 | `POST /api/pause` / `POST /api/resume` | `{}`，暂停状态跨重启保留 |
-| `POST /api/stop` | 提交 `{}` 请求落盘退出，停止后核对进程和监听端口 |
+| `POST /api/stop` | 旧版 Python 服务接口。提交 `{}` 请求落盘退出，停止后核对进程和监听端口 |
 
 ### 截图时间轴与设置
 

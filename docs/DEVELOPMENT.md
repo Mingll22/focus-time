@@ -2,16 +2,15 @@
 
 ## 工作区和 Git
 
-日常从 WSL 进入实际的 `dev/` 检出。路径名表示用途，开始工作时用 Git 核对当前分支与提交。有并行任务、未提交改动或正在使用的预览时，把独立检出放在同一项目容器下的 `tasks/`。
+在 Windows PowerShell 中克隆仓库，切到开发分支：
 
-```bash
-cd -- "$HOME/data/focus-time/dev"
-git status --short --branch
-git worktree list
-code -C "$PWD"
+```powershell
+git clone https://github.com/Mingll22/focus-time.git
+Set-Location focus-time
+git switch dev
 ```
 
-从确认的 `dev` 基线建任务分支，完成本地验证后向私有 `origin` 提交以 `dev` 为目标的 PR。经授权合入后完成验收并关闭本任务预览。发布与正式运行加载见[正式运行与维护](OPERATIONS.md)。
+以 `dev` 为基线建立任务分支，本地验证后提交 PR。独立预览使用单独的数据目录，验收完成后退出预览。反馈与提交要求见[参与开发](../CONTRIBUTING.md)，发布见[正式运行与维护](OPERATIONS.md)。
 
 ## Windows 桌面开发
 
@@ -40,7 +39,7 @@ $focusPreview = Join-Path $env:TEMP ('focus-time-preview-' + [guid]::NewGuid())
 .\target\x86_64-pc-windows-msvc\release\focus-time.exe --data-dir $focusPreview --port 18765 --hotkey Ctrl+Alt+Shift+F8
 ```
 
-可加 `--no-focus-collector` 验收已有数据，可加 `--background` 验收直接启动托盘。默认无 TCP 监听。启用浏览器或 MCP 时只检查候选端口。采样增长、锁屏和休眠、自启、剪贴板、安装升级卸载及性能须在 Windows 交互会话验收。点击主窗「×」会最小化到任务栏，保留 WebView2 和当前页面。恢复验收分别使用任务栏和托盘。结束时从候选托盘退出并复查候选端口。
+可加 `--no-focus-collector` 验收示例数据，可加 `--background` 验收直接启动托盘。默认无 TCP 监听。启用浏览器或 MCP 时只检查候选端口。采样增长、锁屏和休眠、自启、剪贴板、安装升级卸载及性能须在 Windows 交互会话验收。系统最小化按钮保留当前页面，可通过任务栏或托盘恢复。主窗「×」默认关闭主窗并留在托盘，设置中可改为退出。结束时从候选托盘退出并复查候选端口。
 
 ## Python 版源码与对照
 
@@ -85,7 +84,7 @@ focus_preview=$(mktemp -d)
 python3 -B -m focus.server --port 8766 --data "$focus_preview/focus.sqlite3" --no-focus-collector
 ```
 
-在 Windows PowerShell 启动预览后访问 [预览网页](http://127.0.0.1:8766/)，可覆盖原生截图桥接与剪贴板。默认关闭预览的全局快捷键，避免与正式实例竞争。
+需要对照旧版 Python 截图桥接和剪贴板时，可在 Windows PowerShell 启动隔离服务并访问 [预览网页](http://127.0.0.1:8766/)。下例关闭预览的全局快捷键。
 
 ```powershell
 $focusPreview = Join-Path $env:TEMP ('focus-time-preview-' + [guid]::NewGuid())
