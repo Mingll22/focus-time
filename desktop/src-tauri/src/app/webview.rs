@@ -1,31 +1,46 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
 use tauri::{
-    AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, webview::ScrollBarStyle,
+    AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    async_runtime::{self, JoinHandle},
+    webview::ScrollBarStyle,
 };
 use webview2_com::{
     ContextMenuRequestedEventHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
         COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
-        ICoreWebView2, ICoreWebView2_11, ICoreWebView2_19,
-        ICoreWebView2ContextMenuRequestedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
-        ICoreWebView2ProcessFailedEventArgs2,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_KIND,
+        COREWEBVIEW2_PROCESS_KIND_BROWSER, COREWEBVIEW2_PROCESS_KIND_GPU,
+        COREWEBVIEW2_PROCESS_KIND_UTILITY, COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2,
+        ICoreWebView2_2, ICoreWebView2_11, ICoreWebView2_19,
+        ICoreWebView2ContextMenuRequestedEventArgs, ICoreWebView2Environment8,
+        ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2ProcessFailedEventArgs2,
     },
     NavigationCompletedEventHandler, ProcessFailedEventHandler, take_pwstr,
 };
 use windows_core::{BOOL, HSTRING, Interface, PWSTR};
-use windows_sys::Win32::UI::WindowsAndMessaging::IsIconic;
+use windows_sys::Win32::{
+    Foundation::CloseHandle,
+    System::{
+        ProcessStatus::K32EmptyWorkingSet,
+        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA},
+    },
+    UI::WindowsAndMessaging::IsIconic,
+};
 
 use super::{MAIN, State, log, windows};
 
 pub(super) const CAPTURE: &str = "capture";
+
+const MINIMIZED_TRIM_DELAY: Duration = Duration::from_secs(8);
 
 const STARTUP_GUARD: &str = r#"
 (() => {
@@ -85,37 +100,116 @@ pub(super) fn build(app: &AppHandle, label: &str) -> Result<WebviewWindow> {
                 && url.path() == page
     })
     .build()?;
+    if label == MAIN {
+        watch_minimization(&window);
+    }
     Ok(window)
 }
 
-pub(super) fn sync_memory_target(window: &WebviewWindow) {
+fn is_minimized(window: &WebviewWindow) -> bool {
+    window
+        .hwnd()
+        .is_ok_and(|hwnd| unsafe { IsIconic(hwnd.0 as _) } != 0)
+}
+
+fn watch_minimization(window: &WebviewWindow) {
+    let owner = window.clone();
+    let scheduled = Mutex::new(None::<JoinHandle<()>>);
+    window.on_window_event(move |event| match event {
+        WindowEvent::Resized(_) | WindowEvent::Focused(true) => {
+            let mut pending = scheduled.lock().unwrap();
+            if is_minimized(&owner) {
+                if pending.is_none() {
+                    set_low_memory_target(&owner, true);
+                    let owner = owner.clone();
+                    *pending = Some(async_runtime::spawn(async move {
+                        tokio::time::sleep(MINIMIZED_TRIM_DELAY).await;
+                        trim_background_processes(&owner);
+                    }));
+                }
+            } else if let Some(job) = pending.take() {
+                job.abort();
+                set_low_memory_target(&owner, false);
+            }
+        }
+        WindowEvent::Destroyed => {
+            if let Some(job) = scheduled.lock().unwrap().take() {
+                job.abort();
+            }
+        }
+        _ => {}
+    });
+}
+
+fn set_low_memory_target(window: &WebviewWindow, minimized: bool) {
     let owner = window.clone();
     let _ = window.with_webview(move |webview| {
-        let Ok(hwnd) = owner.hwnd() else { return };
-        let target = if unsafe { IsIconic(hwnd.0 as _) } != 0 {
-            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-        } else {
-            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
-        };
         let Ok(core) = (unsafe { webview.controller().CoreWebView2() })
             .and_then(|core| core.cast::<ICoreWebView2_19>())
         else {
             return;
         };
-        let mut current = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL::default();
-        let result = unsafe {
-            core.MemoryUsageTargetLevel(&mut current).and_then(|()| {
-                if target == current {
-                    Ok(())
-                } else {
-                    core.SetMemoryUsageTargetLevel(target)
-                }
-            })
+        let target = if minimized {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
         };
-        if let Err(error) = result {
+        if let Err(error) = unsafe { core.SetMemoryUsageTargetLevel(target) } {
             log(
                 &owner.state::<State>().root,
                 &format!("调整 WebView2 工作集目标失败：{error}"),
+            );
+        }
+    });
+}
+
+fn trim_background_processes(window: &WebviewWindow) {
+    let owner = window.clone();
+    let _ = window.with_webview(move |webview| {
+        // The capture editor shares this environment and can still be interactive.
+        if !is_minimized(&owner) || owner.app_handle().get_webview_window(CAPTURE).is_some() {
+            return;
+        }
+        let result = (|| -> windows_core::Result<()> {
+            let core = unsafe { webview.controller().CoreWebView2() }?;
+            let environment = unsafe { core.cast::<ICoreWebView2_2>()?.Environment() }?
+                .cast::<ICoreWebView2Environment8>()?;
+            let processes = unsafe { environment.GetProcessInfos() }?;
+            let mut count = 0;
+            unsafe { processes.Count(&mut count) }?;
+            for index in 0..count {
+                let process = unsafe { processes.GetValueAtIndex(index) }?;
+                let mut kind = COREWEBVIEW2_PROCESS_KIND::default();
+                unsafe { process.Kind(&mut kind) }?;
+                if matches!(
+                    kind,
+                    COREWEBVIEW2_PROCESS_KIND_BROWSER
+                        | COREWEBVIEW2_PROCESS_KIND_GPU
+                        | COREWEBVIEW2_PROCESS_KIND_UTILITY
+                ) {
+                    let mut pid = 0;
+                    unsafe { process.ProcessId(&mut pid) }?;
+                    if pid > 0 {
+                        unsafe {
+                            let handle = OpenProcess(
+                                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
+                                0,
+                                pid as u32,
+                            );
+                            if !handle.is_null() {
+                                K32EmptyWorkingSet(handle);
+                                CloseHandle(handle);
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            log(
+                &owner.state::<State>().root,
+                &format!("回收后台 WebView2 工作集失败：{error}"),
             );
         }
     });

@@ -613,11 +613,6 @@ pub fn run() -> Result<()> {
                     api.prevent_close();
                     window.app_handle().exit(0);
                 }
-                WindowEvent::Resized(_) | WindowEvent::Focused(true) => {
-                    if let Some(main) = window.app_handle().get_webview_window(MAIN) {
-                        webview::sync_memory_target(&main);
-                    }
-                }
                 _ => {}
             }
         })
