@@ -619,9 +619,9 @@ function mountMcpSettings(panel){
 
 function screenshotLayout(){return `
   ${pageHeading(focusText("截图时间轴"),`<div class="date-toolbar">
+    <span id="screenshot-native-status" class="subtle" hidden></span>
     <kbd id="screenshot-shortcut" hidden></kbd>
     ${toolbarDialogButton('screenshot-tags','tag',focusText("标签"),'id="screenshot-tag-manage"')}
-    <span id="screenshot-native-status" class="subtle" hidden></span>
   </div>`)}
   <div class="panel screenshot-workspace workspace-fill">
     <section class="screenshot-history" id="screenshot-history" aria-label="${focusText("截图记录")}">
