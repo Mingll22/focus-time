@@ -365,21 +365,18 @@ fn key_toggle(app: &AppHandle, key: u32) {
         let _ = app.run_on_main_thread(move || {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
             let on = unsafe { GetKeyState(key as i32) } & 1 != 0;
-            let name = match key {
-                0x14 => "Caps Lock",
-                0x90 => "Num Lock",
-                _ => "Scroll Lock",
+            let key = match key {
+                0x14 => lock_toast::LockKey::Caps,
+                0x90 => lock_toast::LockKey::Num,
+                _ => lock_toast::LockKey::Scroll,
             };
             let language = *app_for_log.state::<State>().ui_language.lock().unwrap();
-            let text = format!(
-                "{name} · {}",
-                if on {
-                    language.text("开启", "On")
-                } else {
-                    language.text("关闭", "Off")
-                }
-            );
-            if let Err(error) = lock_toast::show(text, settings) {
+            let status = if on {
+                language.text("开启", "On")
+            } else {
+                language.text("关闭", "Off")
+            };
+            if let Err(error) = lock_toast::show(key, status, settings) {
                 log(&app_for_log.state::<State>().root, &format!("{error:#}"));
             }
         });
