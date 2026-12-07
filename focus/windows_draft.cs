@@ -195,7 +195,8 @@ namespace FocusTimeDraft
                 Rectangle screen = Screen.FromPoint(Cursor.Position).Bounds;
                 var sample = new Rectangle(screen.Location, new Size(16, 16));
                 using (var bitmap = new Bitmap(sample.Width, sample.Height))
-                using (var selection = new SelectionOverlay(sample, bitmap, new List<Rectangle>()))
+                using (var snapshot = new PreviewSurface(bitmap))
+                using (var selection = new SelectionOverlay(sample, snapshot, new List<Rectangle>()))
                     selection.CreateControl();
             }
             else if (command.Kind == "capture" && nativeCapture && !capturePending)
@@ -300,7 +301,7 @@ namespace FocusTimeDraft
                 Rectangle desktop = SystemInformation.VirtualScreen;
                 List<Rectangle> windows = DesktopImage.CaptureWindowBounds();
                 int requestId = ++captureNumber;
-                using (Bitmap snapshot = DesktopImage.Capture(desktop))
+                using (PreviewSurface snapshot = PreviewSurface.CaptureDesktop(desktop))
                 using (var selection = new SelectionOverlay(desktop, snapshot, windows,
                     name => CreateSelectionTag(requestId, name)))
                 {
@@ -539,44 +540,6 @@ namespace FocusTimeDraft
         [DllImport("dwmapi.dll")]
         private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
 
-        public static Bitmap Capture(Rectangle desktop)
-        {
-            var snapshot = new Bitmap(desktop.Width, desktop.Height, PixelFormat.Format24bppRgb);
-            try
-            {
-                IntPtr screen = GetDC(IntPtr.Zero);
-                if (screen == IntPtr.Zero)
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
-                try
-                {
-                    using (Graphics destination = Graphics.FromImage(snapshot))
-                    {
-                        IntPtr hdc = destination.GetHdc();
-                        try
-                        {
-                            // SRCCOPY | CAPTUREBLT includes layered desktop windows.
-                            if (!BitBlt(hdc, 0, 0, desktop.Width, desktop.Height, screen, desktop.X, desktop.Y, 0x40CC0020))
-                                throw new Win32Exception(Marshal.GetLastWin32Error());
-                        }
-                        finally
-                        {
-                            destination.ReleaseHdc(hdc);
-                        }
-                    }
-                }
-                finally
-                {
-                    ReleaseDC(IntPtr.Zero, screen);
-                }
-                return snapshot;
-            }
-            catch
-            {
-                snapshot.Dispose();
-                throw;
-            }
-        }
-
         public static byte[] PngBytes(Image image)
         {
             using (var stream = new MemoryStream())
@@ -586,13 +549,6 @@ namespace FocusTimeDraft
             }
         }
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr GetDC(IntPtr window);
-        [DllImport("user32.dll")]
-        private static extern int ReleaseDC(IntPtr window, IntPtr context);
-        [DllImport("gdi32.dll", SetLastError = true)]
-        private static extern bool BitBlt(IntPtr destination, int x, int y, int width, int height,
-            IntPtr source, int sourceX, int sourceY, uint rasterOperation);
     }
 
     internal static class NativeClipboard
