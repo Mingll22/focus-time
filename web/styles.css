@@ -7,6 +7,9 @@
 :root[data-desktop] .app-header {
   grid-template-columns:minmax(0,1fr) auto;
   padding-block:6px;
+  background:color-mix(in srgb,var(--panel) 90%,var(--bg));
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
 }
 :root[data-desktop] .app-header .brand {display:none}
 :root[data-desktop] .floating-nav {justify-content:start}
@@ -1017,15 +1020,22 @@
 .capture-fields textarea {resize:vertical;max-height:90px}
 .capture-fields [hidden] {display:none}
 
-.desktop-data-path {overflow-wrap:anywhere;margin:4px 0 12px}
 [data-settings-panel=desktop] .setting-row > :is(.switch,.segmented,.button) {justify-self:end}
-[data-settings-panel=desktop] .setting-row > :is(.segmented,.button) {inline-size:auto}
-[data-settings-panel=desktop] .desktop-close-row {grid-template-columns:minmax(0,1fr) auto}
-.desktop-close-row .segmented button {flex:none;padding-inline:12px}
-.desktop-close-help {margin-top:2px;text-align:end}
-#desktop-close-feedback:empty {display:none}
+[data-settings-panel=desktop] .setting-row > .button {inline-size:auto}
+[data-settings-panel=desktop] .desktop-close-row {grid-template-columns:minmax(0,1fr) minmax(0,252px)}
+.desktop-close-row > .segmented {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  inline-size:100%;
+}
+.desktop-close-row .segmented button {padding-inline:8px;white-space:nowrap}
+[data-settings-panel=desktop] .desktop-value-row {
+  grid-template-columns:max-content minmax(0,1fr) auto;
+}
+.desktop-field-value {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.desktop-service-row .desktop-field-value {text-align:end}
 @container settings-body (max-width:480px) {
   [data-settings-panel=desktop] .desktop-close-row {grid-template-columns:minmax(0,1fr)}
-  [data-settings-panel=desktop] .desktop-close-row > .segmented {justify-self:start}
-  .desktop-close-help {text-align:start}
+  [data-settings-panel=desktop] .desktop-close-row > .segmented {justify-self:start;inline-size:min(100%,252px)}
+  [data-settings-panel=desktop] .desktop-value-row {gap:6px 10px}
 }

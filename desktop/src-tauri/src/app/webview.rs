@@ -10,14 +10,18 @@ use tauri::{
 use webview2_com::{
     ContextMenuRequestedEventHandler,
     Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
         COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
-        ICoreWebView2, ICoreWebView2_11, ICoreWebView2ContextMenuRequestedEventArgs,
-        ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2ProcessFailedEventArgs2,
+        ICoreWebView2, ICoreWebView2_11, ICoreWebView2_19,
+        ICoreWebView2ContextMenuRequestedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
+        ICoreWebView2ProcessFailedEventArgs2,
     },
     NavigationCompletedEventHandler, ProcessFailedEventHandler, take_pwstr,
 };
 use windows_core::{BOOL, HSTRING, Interface, PWSTR};
+use windows_sys::Win32::UI::WindowsAndMessaging::IsIconic;
 
 use super::{MAIN, State, log, windows};
 
@@ -82,6 +86,39 @@ pub(super) fn build(app: &AppHandle, label: &str) -> Result<WebviewWindow> {
     })
     .build()?;
     Ok(window)
+}
+
+pub(super) fn sync_memory_target(window: &WebviewWindow) {
+    let owner = window.clone();
+    let _ = window.with_webview(move |webview| {
+        let Ok(hwnd) = owner.hwnd() else { return };
+        let target = if unsafe { IsIconic(hwnd.0 as _) } != 0 {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+        let Ok(core) = (unsafe { webview.controller().CoreWebView2() })
+            .and_then(|core| core.cast::<ICoreWebView2_19>())
+        else {
+            return;
+        };
+        let mut current = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL::default();
+        let result = unsafe {
+            core.MemoryUsageTargetLevel(&mut current).and_then(|()| {
+                if target == current {
+                    Ok(())
+                } else {
+                    core.SetMemoryUsageTargetLevel(target)
+                }
+            })
+        };
+        if let Err(error) = result {
+            log(
+                &owner.state::<State>().root,
+                &format!("调整 WebView2 工作集目标失败：{error}"),
+            );
+        }
+    });
 }
 
 pub(super) fn load(window: &WebviewWindow) -> Result<()> {

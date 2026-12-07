@@ -600,15 +600,25 @@ pub fn run() -> Result<()> {
         ])
         .register_asynchronous_uri_scheme_protocol("focus-image", api::image_protocol)
         .on_window_event(|window, event| {
-            if window.label() == MAIN
-                && let WindowEvent::CloseRequested { api, .. } = event
-                && matches!(
-                    *window.state::<State>().close_behavior.lock().unwrap(),
-                    CloseBehavior::Exit
-                )
-            {
-                api.prevent_close();
-                window.app_handle().exit(0);
+            if window.label() != MAIN {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested { api, .. }
+                    if matches!(
+                        *window.state::<State>().close_behavior.lock().unwrap(),
+                        CloseBehavior::Exit
+                    ) =>
+                {
+                    api.prevent_close();
+                    window.app_handle().exit(0);
+                }
+                WindowEvent::Resized(_) | WindowEvent::Focused(true) => {
+                    if let Some(main) = window.app_handle().get_webview_window(MAIN) {
+                        webview::sync_memory_target(&main);
+                    }
+                }
+                _ => {}
             }
         })
         .setup(move |app| setup(app, options).map_err(Into::into))
