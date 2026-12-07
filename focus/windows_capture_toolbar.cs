@@ -401,9 +401,10 @@ namespace FocusTimeDraft
 
     internal sealed class CaptureToolbar : CapturePanel
     {
-        private const int PaddingX = 6;
-        private const int PaddingY = 5;
-        private const int SeparatorWidth = 13;
+        private const int PaddingX = 8;
+        private const int PaddingY = 6;
+        private const int ButtonGap = 5;
+        private const int SeparatorWidth = 16;
         private readonly int buttonHeight;
         private readonly List<int> separators = new List<int>();
         private readonly ToolTip help = new ToolTip
@@ -413,6 +414,7 @@ namespace FocusTimeDraft
         private readonly Timer focusDelay = new Timer { Interval = 550 };
         private IconButton helpTarget;
         private int nextX = PaddingX;
+        private bool followsButton;
 
         internal static void DrawCheck(Graphics graphics, Pen pen)
         {
@@ -449,6 +451,8 @@ namespace FocusTimeDraft
         public IconButton AddButton(CaptureIcon icon, string label, Action action,
             int width = 42, Color swatch = default(Color), float strokeWidth = 0)
         {
+            if (followsButton)
+                nextX += ButtonGap;
             var button = new IconButton(icon, label, swatch, strokeWidth)
             {
                 Size = new Size(width, buttonHeight),
@@ -476,6 +480,7 @@ namespace FocusTimeDraft
             Controls.Add(button);
             help.SetToolTip(button, label);
             nextX += button.Width;
+            followsButton = true;
             Width = nextX + PaddingX;
             return button;
         }
@@ -490,6 +495,7 @@ namespace FocusTimeDraft
         {
             separators.Add(nextX + SeparatorWidth / 2);
             nextX += SeparatorWidth;
+            followsButton = false;
         }
 
         protected override void OnPaint(PaintEventArgs args)
