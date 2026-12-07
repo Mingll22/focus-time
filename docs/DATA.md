@@ -18,7 +18,7 @@
 
 ## 数据与隐私
 
-主库由 `focus.server --data` 指定，`service.log` 写在其所在目录。正式环境和开发预览的目录分别见[正式运行与维护](OPERATIONS.md)和[开发与验收](DEVELOPMENT.md)。
+Windows 客户端默认将主库 `focus.sqlite3` 和截图数据保存在 `%LOCALAPPDATA%\com.mingll.focus-time`，桌面预览可用 `--data-dir` 指定独立目录。旧版 Python 的主库由 `focus.server --data` 指定，`service.log` 写在其所在目录。安装、迁移和预览入口见[正式运行与维护](OPERATIONS.md)和[开发与验收](DEVELOPMENT.md)。
 
 | 数据 | 保存内容 |
 | --- | --- |
@@ -38,4 +38,4 @@
 
 ### 截图和备注
 
-受管图片在主库相邻的 `focus-sqlite3-draft/images/`，时间、备注和图片元数据在同级 `draft.sqlite3`，快捷键和锁定键提示设置分别在 `screenshot-hotkey.txt` 和 `key-indicator.json`。草稿目录按 `--data` 指定的主数据库路径定位，不同数据库有各自的截图目录。升级时程序将旧截图目录整体重命名，时间轴和图片版本保留原记录。旧草稿附件会进入时间轴，原有图文关联迁移为备注，未关联的旧文字可以从时间轴下载。备份截图和备注时需要完整保留该目录。操作步骤见[导出、备份和重算](OPERATIONS.md#导出备份和重算)。
+受管图片在主库相邻的 `focus-sqlite3-draft/images/`，时间、备注和图片元数据在同级 `draft.sqlite3`，Windows 客户端的截图快捷键和锁定键提示设置保存在截图子库，也可从旧版的 `screenshot-hotkey.txt` 和 `key-indicator.json` 读取。草稿目录随所用主库定位，不同数据库有各自的截图目录。升级时程序将旧截图目录整体重命名，时间轴和图片版本保留原记录。旧草稿附件会进入时间轴，原有图文关联迁移为备注，未关联的旧文字可以从时间轴下载。备份截图和备注时需要完整保留该目录。操作步骤见[导出、备份和重算](OPERATIONS.md#导出备份和重算)。
