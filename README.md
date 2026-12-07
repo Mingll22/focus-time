@@ -1,5 +1,7 @@
 # Focus Time
 
+简体中文 · [English](README.en.md)
+
 Focus Time 是一个 Windows 本地应用，用于自动记录电脑活动、回顾专注时间，以及整理截图和备注。它可以在托盘后台运行，随时打开统计窗口查看当天进度。
 
 [下载安装包](https://github.com/Mingll22/focus-time/releases) · [使用指南](docs/USAGE.md) · [参与开发](CONTRIBUTING.md)
