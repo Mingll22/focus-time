@@ -36,9 +36,7 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::IsIconic,
 };
 
-use super::{MAIN, State, log, windows};
-
-pub(super) const CAPTURE: &str = "capture";
+use super::{State, log, windows};
 
 const MINIMIZED_TRIM_DELAY: Duration = Duration::from_secs(8);
 
@@ -69,40 +67,28 @@ const STARTUP_GUARD: &str = r#"
 pub(super) fn build(app: &AppHandle, label: &str) -> Result<WebviewWindow> {
     let state = app.state::<State>();
     let dark = state.timeline.option("dark_frame")?.unwrap_or(false);
-    let (title, width, height, min_width, min_height) = if label == MAIN {
-        ("Focus Time", 1200.0, 820.0, 860.0, 640.0)
-    } else {
-        ("Focus Time 截图", 1040.0, 760.0, 580.0, 440.0)
-    };
-    let page = if label == MAIN {
-        "/index.html"
-    } else {
-        "/capture.html"
-    };
     let window = WebviewWindowBuilder::new(
         app,
         label,
         WebviewUrl::CustomProtocol("about:blank".parse()?),
     )
-    .title(title)
-    .inner_size(width, height)
-    .min_inner_size(min_width, min_height)
+    .title("Focus Time")
+    .inner_size(1200.0, 820.0)
+    .min_inner_size(860.0, 640.0)
     .data_directory(state.root.join("webview"))
     .visible(false)
     .background_color(background(dark))
     .browser_accelerator_keys(false)
     .scroll_bar_style(ScrollBarStyle::FluentOverlay)
     .initialization_script(STARTUP_GUARD)
-    .on_navigation(move |url| {
+    .on_navigation(|url| {
         url.as_str() == "about:blank"
             || url.scheme() == "http"
                 && url.host_str() == Some("tauri.localhost")
-                && url.path() == page
+                && url.path() == "/index.html"
     })
     .build()?;
-    if label == MAIN {
-        watch_minimization(&window);
-    }
+    watch_minimization(&window);
     Ok(window)
 }
 
@@ -166,8 +152,7 @@ fn set_low_memory_target(window: &WebviewWindow, minimized: bool) {
 fn trim_background_processes(window: &WebviewWindow) {
     let owner = window.clone();
     let _ = window.with_webview(move |webview| {
-        // The capture editor shares this environment and can still be interactive.
-        if !is_minimized(&owner) || owner.app_handle().get_webview_window(CAPTURE).is_some() {
+        if !is_minimized(&owner) {
             return;
         }
         let result = (|| -> windows_core::Result<()> {
@@ -222,11 +207,11 @@ pub(super) fn load(window: &WebviewWindow) -> Result<()> {
         let result = (|| -> Result<()> {
             let core = unsafe { webview.controller().CoreWebView2() }?;
             configure(&core, &owner)?;
-            let url = if owner.label() == MAIN {
-                "http://tauri.localhost/index.html"
-            } else {
-                "http://tauri.localhost/capture.html"
-            };
+            let locale = *owner.state::<State>().ui_language.lock().unwrap();
+            let url = format!(
+                "http://tauri.localhost/index.html?language={}",
+                locale.code()
+            );
             unsafe { core.Navigate(&HSTRING::from(url)) }?;
             Ok(())
         })();
@@ -395,21 +380,15 @@ fn fail(window: WebviewWindow, cause: String) {
         if let Err(error) = window.destroy() {
             log(root, &format!("关闭失败窗口：{error}"));
         }
-        report_failure(app, window.label(), &cause);
+        report_failure(app, &cause);
     });
 }
 
-pub(super) fn report_failure(app: &AppHandle, label: &str, cause: &str) {
-    log(&app.state::<State>().root, &format!("{label}：{cause}"));
-    if label == MAIN {
-        if windows::retry_window(cause)
-            && let Err(error) = super::show_main(app)
-        {
-            windows::show_error(&format!("重新打开主窗口失败：{error:#}"));
-        }
-    } else {
-        windows::show_error(&format!(
-            "截图编辑无法打开。{cause}\n\n请再次按截图快捷键。"
-        ));
+pub(super) fn report_failure(app: &AppHandle, cause: &str) {
+    log(&app.state::<State>().root, &format!("主窗口：{cause}"));
+    if windows::retry_window(cause)
+        && let Err(error) = super::show_main(app)
+    {
+        windows::show_error(&format!("重新打开主窗口失败：{error:#}"));
     }
 }

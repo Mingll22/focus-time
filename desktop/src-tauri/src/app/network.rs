@@ -369,6 +369,10 @@ fn asset(path: &str) -> Response {
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/desktop-transport.js"),
         ),
+        "/locale.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../../../web/locale.js"),
+        ),
         "/app.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../../../../web/app.js"),

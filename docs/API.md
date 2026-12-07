@@ -24,7 +24,9 @@
 | `GET /api/events?...&type=observations` | 同样分页查看原始状态观测 |
 | `POST /api/settings` | `{"idle_minutes":5,"daily_goal_minutes":240}`，允许仅传一项 |
 | `POST /api/pause` / `POST /api/resume` | `{}`，暂停状态跨重启保留 |
-| `POST /api/stop` | 提交 `{}` 请求落盘退出，停止后核对进程和监听端口 |
+| `POST /api/stop` | 旧版 Python 服务接口。提交 `{}` 请求落盘退出，停止后核对进程和监听端口 |
+
+Windows 主窗口通过 Tauri 内部调用 `POST /api/desktop/language`，请求体传入 `{"language":"zh-CN"}` 或 `{"language":"en"}`。语言随本机数据目录保存。本机 Web 服务的浏览器语言由浏览器单独保存。
 
 ### 截图时间轴与设置
 

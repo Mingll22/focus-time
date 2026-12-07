@@ -51,27 +51,27 @@ impl Indicator {
         }
     }
 
-    pub fn colors(self) -> (u32, u32) {
+    pub fn colors(self) -> (u32, u32, u32) {
         match self.style {
-            Style::Dark => (0x292e25, 0xf6f8f5),
-            Style::Light => (0xf2f6f3, 0x2a3320),
-            Style::Green => (0x506b23, 0xffffff),
+            Style::Dark => (0x111111, 0x323232, 0xf6f8f5),
+            Style::Light => (0xf2f6f3, 0xdde8df, 0x2a3320),
+            Style::Green => (0x506b23, 0x607e32, 0xffffff),
         }
     }
 
     pub fn dimensions(self) -> (i32, i32) {
         match self.size {
-            Size::Small => (174, 32),
-            Size::Medium => (208, 42),
-            Size::Large => (248, 54),
+            Size::Small => (240, 46),
+            Size::Medium => (320, 60),
+            Size::Large => (384, 72),
         }
     }
 
     pub fn font_size(self) -> i32 {
         match self.size {
-            Size::Small => 13,
-            Size::Medium => 16,
-            Size::Large => 19,
+            Size::Small => 20,
+            Size::Medium => 27,
+            Size::Large => 33,
         }
     }
 

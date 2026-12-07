@@ -3,7 +3,7 @@ use std::{
     fs,
     io::{Cursor, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
     time::Duration,
 };
 
@@ -248,7 +248,8 @@ pub enum ImageChange<'a> {
 pub struct Timeline {
     root: PathBuf,
     images: PathBuf,
-    wsl_images: Option<String>,
+    wsl_images: OnceLock<Option<String>>,
+    resolve_wsl_path: Option<fn(&Path) -> Option<String>>,
     media: Mutex<()>,
 }
 
@@ -261,7 +262,8 @@ impl Timeline {
         let store = Self {
             root: root.to_owned(),
             images,
-            wsl_images: None,
+            wsl_images: OnceLock::new(),
+            resolve_wsl_path: None,
             media: Mutex::new(()),
         };
         let db = store.connect()?;
@@ -276,8 +278,16 @@ impl Timeline {
         crate::data::backup_dataset(source, output)
     }
 
-    pub fn set_wsl_images(&mut self, images: Option<String>) {
-        self.wsl_images = images;
+    pub fn with_wsl_path_resolver(mut self, resolve: fn(&Path) -> Option<String>) -> Self {
+        self.resolve_wsl_path = Some(resolve);
+        self
+    }
+
+    pub fn resolve_wsl_images(&self) -> Option<&str> {
+        let resolve = self.resolve_wsl_path?;
+        self.wsl_images
+            .get_or_init(|| resolve(&self.images))
+            .as_deref()
     }
 
     pub fn root(&self) -> &Path {
@@ -345,11 +355,7 @@ impl Timeline {
             if cfg!(windows) {
                 node.windows_path = Some(path.clone());
             }
-            node.path = Some(
-                self.wsl_images
-                    .as_ref()
-                    .map_or(path, |root| format!("{root}/{filename}")),
-            );
+            node.path = Some(path);
             node.url = Some(if node.version == "0" {
                 format!("/api/draft/images/{}", node.id)
             } else {
@@ -357,6 +363,19 @@ impl Timeline {
             });
         }
         Ok(node)
+    }
+
+    // Resolving WSL can launch a distro. Keep it outside write transactions.
+    fn with_wsl_path(&self, mut node: Node) -> Node {
+        if let Some(filename) = node
+            .path
+            .as_deref()
+            .and_then(|path| Path::new(path).file_name())
+            && let Some(root) = self.resolve_wsl_images()
+        {
+            node.path = Some(format!("{root}/{}", filename.to_string_lossy()));
+        }
+        node
     }
 
     pub fn list(&self, filter: Filter<'_>) -> Result<Value> {
@@ -483,7 +502,9 @@ impl Timeline {
                 );
             } else {
                 node.annotation_match = row.get(10)?;
-                page.push(serde_json::to_value(self.metadata(&tx, node)?)?);
+                page.push(serde_json::to_value(
+                    self.with_wsl_path(self.metadata(&tx, node)?),
+                )?);
             }
         }
         let mut result = json!({"items":page,"next_before":if more { cursor } else { None }});
@@ -505,7 +526,7 @@ impl Timeline {
     pub fn get(&self, id: &str) -> Result<Node> {
         check_id(id)?;
         let db = self.connect()?;
-        self.metadata(&db, get_node(&db, id)?)
+        Ok(self.with_wsl_path(self.metadata(&db, get_node(&db, id)?)?))
     }
 
     pub fn by_sequence(&self, sequence: i64) -> Result<Node> {
@@ -519,7 +540,7 @@ impl Timeline {
             )
             .optional()?
             .ok_or_else(|| missing("找不到这条记录"))?;
-        self.metadata(&db, node)
+        Ok(self.with_wsl_path(self.metadata(&db, node)?))
     }
 
     pub fn create(&self, input: Creation<'_>) -> Result<Node> {
@@ -619,7 +640,8 @@ impl Timeline {
         if let Some(asset) = &mut rendered {
             asset.committed = true;
         }
-        Ok(node)
+        drop(_media);
+        Ok(self.with_wsl_path(node))
     }
 
     pub fn update(&self, id: &str, fields: Fields<'_>, image: ImageChange<'_>) -> Result<Node> {
@@ -734,7 +756,8 @@ impl Timeline {
             asset.committed = true;
         }
         self.cleanup(&db)?;
-        Ok(node)
+        drop(_media);
+        Ok(self.with_wsl_path(node))
     }
 
     pub fn delete(&self, id: &str, expected_revision: Option<i64>) -> Result<()> {
@@ -841,7 +864,7 @@ impl Timeline {
         )?;
         let node = self.metadata(&tx, get_node(&tx, id)?)?;
         tx.commit()?;
-        Ok(node)
+        Ok(self.with_wsl_path(node))
     }
 
     pub fn select(&self, ids: &[String]) -> Result<Vec<Node>> {
@@ -853,7 +876,7 @@ impl Timeline {
             .filter(|id| seen.insert(*id))
             .map(|id| {
                 check_id(id)?;
-                self.metadata(&tx, get_node(&tx, id)?)
+                Ok(self.with_wsl_path(self.metadata(&tx, get_node(&tx, id)?)?))
             })
             .collect()
     }
