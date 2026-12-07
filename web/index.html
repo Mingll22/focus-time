@@ -7,19 +7,20 @@
   <title>Focus Time</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
+  <script src="/locale.js" defer></script>
   <script src="/desktop-transport.js" defer></script>
   <script src="/hotkey-settings.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <a class="skip-link" href="#main">跳到内容</a>
+  <a class="skip-link" href="#main" data-focus-text="跳到内容">跳到内容</a>
   <div class="header-region">
     <header class="app-header">
-      <a href="#overview" class="brand" aria-label="Focus Time 首页"><img src="/favicon.svg" alt=""><span lang="en">Focus Time</span></a>
-      <nav class="floating-nav" id="navigation" aria-label="主导航"></nav>
+      <a href="#overview" class="brand" aria-label="Focus Time 首页" data-focus-label="Focus Time 首页"><img src="/favicon.svg" alt=""><span lang="en">Focus Time</span></a>
+      <nav class="floating-nav" id="navigation" aria-label="主导航" data-focus-label="主导航"></nav>
       <div class="recording-tools">
-        <button type="button" id="global-action" class="icon-button recording-control" aria-label="正在连接采集服务" disabled></button>
-        <span id="recording-state" class="recording-state" aria-hidden="true">正在连接</span>
+        <button type="button" id="global-action" class="icon-button recording-control" aria-label="正在连接采集服务" data-focus-label="正在连接采集服务" disabled></button>
+        <span id="recording-state" class="recording-state" aria-hidden="true" data-focus-text="正在连接">正在连接</span>
       </div>
     </header>
   </div>

@@ -5,7 +5,8 @@ const vm=require('node:vm');
 const source=fs.readFileSync('web/app.js','utf8');
 const model={view:'analysis',range:'7',start:'2026-10-17',end:'2026-10-23',today:'2026-10-23',year:2026,half:2};
 const requests=[],painted=[];
-const context=vm.createContext({model,AbortController,Date,Map,Set,Promise,
+const {focusText, focusLanguage}=require("../web/locale.js");
+const context=vm.createContext({focusText,focusLanguage,model,AbortController,Date,Map,Set,Promise,
   paint:()=>painted.push(model.summary?.tag),
   requestAnimationFrame:setImmediate,cancelAnimationFrame:clearImmediate,
   paintEvents:()=>{},paintStatus:()=>{},notify:()=>{},$:()=>null,

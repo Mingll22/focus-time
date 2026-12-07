@@ -1,5 +1,7 @@
 'use strict';
 
+const draftText = typeof module !== 'undefined' ? require('./locale.js').focusText : focusText;
+
 const draftImageTypes = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp',
 };
@@ -21,7 +23,7 @@ function draftPath(line) {
 const screenshotDay = new Intl.DateTimeFormat('en-CA', {
   timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
 });
-const screenshotWeekday = new Intl.DateTimeFormat('zh-CN', {
+const screenshotWeekday = new Intl.DateTimeFormat(typeof focusLanguage==='undefined'?'zh-CN':focusLanguage, {
   timeZone:'Asia/Shanghai', weekday:'long',
 });
 
@@ -57,7 +59,7 @@ function screenshotDraftTransaction(database, mode, operation) {
     const transaction = database.transaction('drafts', mode);
     const request = operation(transaction.objectStore('drafts'));
     transaction.oncomplete = () => resolve(request.result);
-    transaction.onabort = () => reject(transaction.error ?? request.error ?? new Error('草稿写入中断'));
+    transaction.onabort = () => reject(transaction.error ?? request.error ?? new Error(draftText("草稿写入中断")));
   });
 }
 
@@ -75,7 +77,7 @@ function mountScreenshotNote(get, escapeHTML) {
   // Keep note viewing local. An image URL is opened only when the reader follows the link.
   markdown.renderer.rules.image = (tokens, index, options, _env, renderer) => {
     const token = tokens[index];
-    const label = escapeHTML(renderer.renderInlineAsText(token.children, options, {}).trim() || '查看图片');
+    const label = escapeHTML(renderer.renderInlineAsText(token.children, options, {}).trim() || draftText("查看图片"));
     return '<a href="' + escapeHTML(token.attrGet('src')) + '" rel="noreferrer noopener" target="_blank">' + label + '</a>';
   };
   markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
@@ -94,7 +96,7 @@ function mountScreenshotNote(get, escapeHTML) {
     const open = available && outlineOpen;
     outlineFloat.hidden = !available;
     outlineToggle.setAttribute('aria-expanded', String(open));
-    const label = open ? '收起备注大纲' : '展开备注大纲';
+    const label = open ? draftText("收起备注大纲") : draftText("展开备注大纲");
     outlineToggle.setAttribute('aria-label', label);
     outlineToggle.dataset.tip = label;
     outline.inert = !open;
@@ -111,13 +113,13 @@ function mountScreenshotNote(get, escapeHTML) {
       if (lastRecord !== record) reader.scrollTop = 0;
       lastRecord = record;
       lastValue = value;
-      reader.innerHTML = value.trim() ? markdown.render(value) : '<p class="subtle">暂无备注</p>';
+      reader.innerHTML = value.trim() ? markdown.render(value) : `<p class="subtle">${draftText("暂无备注")}</p>`;
       headings = [...reader.querySelectorAll('h1,h2,h3,h4,h5,h6')];
       links.replaceChildren(...headings.map(heading => {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.level = heading.tagName.slice(1);
-        button.textContent = heading.textContent || '无标题';
+        button.textContent = heading.textContent || draftText("无标题");
         button.addEventListener('click', () => {
           if (matchMedia('(max-width:760px)').matches) {
             outlineOpen = false;
@@ -341,7 +343,7 @@ function mountScreenshotTagColorEditor(get, {apply, close}) {
       const option = document.createElement('button');
       option.type = 'button';
       option.dataset.tagColor = value;
-      option.setAttribute('aria-label', `选择颜色 ${value.toUpperCase()}`);
+      option.setAttribute('aria-label', draftText("选择颜色 {0}", (value.toUpperCase())));
       option.style.setProperty('--picker-color', value);
       return option;
     }));
@@ -434,21 +436,21 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
           <span class="screenshot-tag-mark" aria-hidden="true">${icon('check')}</span>${screenshotTagChip(tag, escapeHTML)}
         </label>`
         : `<div class="screenshot-tag-row"><span>${label}</span>
-          <button type="button" class="screenshot-tag-color" data-color-id="${tag.id}" aria-label="修改 ${label} 的颜色"
-            aria-controls="screenshot-tag-color-form" aria-expanded="${colorTag === tag.id}" data-tip="修改标签颜色">
+          <button type="button" class="screenshot-tag-color" data-color-id="${tag.id}" aria-label="${draftText("修改 {0} 的颜色", (label))}"
+            aria-controls="screenshot-tag-color-form" aria-expanded="${colorTag === tag.id}" data-tip="${draftText("修改标签颜色")}">
             <span class="screenshot-tag-color-swatch" data-tag-color="${screenshotTagColor(tag.color)}" aria-hidden="true"></span>
           </button>
-          <button class="icon-button" type="button" data-rename="${tag.id}" aria-label="重命名 ${label}">${icon('pencil')}</button>
-          <button class="icon-button" type="button" data-remove="${tag.id}" aria-label="删除 ${label}">${icon('trash')}</button></div>`;
-    }).join('') || `<p class="subtle tag-empty">${!loaded ? '正在读取标签…' : query ? '没有匹配的标签' : '暂无标签'}</p>`;
+          <button class="icon-button" type="button" data-rename="${tag.id}" aria-label="${draftText("重命名 {0}", (label))}">${icon('pencil')}</button>
+          <button class="icon-button" type="button" data-remove="${tag.id}" aria-label="${draftText("删除 {0}", (label))}">${icon('trash')}</button></div>`;
+    }).join('') || `<p class="subtle tag-empty">${!loaded ? draftText("正在读取标签…") : query ? draftText("没有匹配的标签") : draftText("暂无标签")}</p>`;
     paintScreenshotTagColors(existing);
   }
 
   function editTag(tag) {
     editing = tag?.id;
     name.value = tag?.name ?? '';
-    name.placeholder = tag ? '标签名称' : '新标签名称';
-    submit.textContent = tag ? '保存' : '新建';
+    name.placeholder = tag ? draftText("标签名称") : draftText("新标签名称");
+    submit.textContent = tag ? draftText("保存") : draftText("新建");
     cancelEdit.hidden = !tag;
   }
 
@@ -474,7 +476,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     selected = new Set(node?.tags?.map(tag => tag.id));
     tags = [];
     loaded = false;
-    dialog.setAttribute('aria-label', item ? '记录标签' : '标签管理');
+    dialog.setAttribute('aria-label', item ? draftText("记录标签") : draftText("标签管理"));
     form.hidden = Boolean(item);
     newRow.hidden = !item;
     newName.value = '';
@@ -582,7 +584,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
       name.focus();
       name.select();
     } else {
-      confirmAction(`删除标签「${escapeHTML(tag.name)}」？`, '删除标签', async () => {
+      confirmAction(draftText("删除标签「{0}」？", (escapeHTML(tag.name))), draftText("删除标签"), async () => {
         if (await mutate('/api/draft/tags/delete', {id:tag.id})) {
           if (editing === tag.id) editTag();
           search.focus();
@@ -593,7 +595,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!name.value.trim()) {
-      message('请输入标签名称', true);
+      message(draftText("请输入标签名称"), true);
       name.focus();
       return;
     }
@@ -744,7 +746,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const hint = get('shortcut'), state = get('native-status');
     hint.hidden = !native.hotkey_registered;
     hint.textContent = native.hotkey || '';
-    hint.title = 'Windows 截图快捷键';
+    hint.title = draftText("Windows 截图快捷键");
     state.hidden = !native.error;
     state.textContent = native.error || '';
     paintActions();
@@ -773,7 +775,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         });
       }
     } catch (error) {
-      draftError = '草稿无法保留。' + error.message;
+      draftError = draftText("草稿无法保留。") + error.message;
     } finally {
       draftReady = true;
       selectDefaultRecord();
@@ -814,8 +816,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         }
       }
     } catch (error) {
-      draftError = '草稿无法保留。' + error.message;
-      if (!hasNewDraft() && draftRevision) notify('无法清除之前的草稿。' + error.message, true);
+      draftError = draftText("草稿无法保留。") + error.message;
+      if (!hasNewDraft() && draftRevision) notify(draftText("无法清除之前的草稿。") + error.message, true);
     } finally {
       draftWrite = null;
       if (active === newNode) paintDetail();
@@ -843,14 +845,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (dateRange) {
       const {start, end} = dateRange;
       const sameYear = start.slice(0, 4) === end.slice(0, 4);
-      rangeValue.textContent = start === end ? start : start + ' 至 ' + (sameYear ? end.slice(5) : end);
-      rangeButton.setAttribute('aria-label', start === end ? '日期，' + start : '日期范围，' + start + ' 至 ' + end);
+      rangeValue.textContent = start === end ? start : start +  draftText("至")  + (sameYear ? end.slice(5) : end);
+      rangeButton.setAttribute('aria-label', start === end ? draftText("日期，") + start : draftText("日期范围，") + start +  draftText("至")  + end);
     } else {
-      rangeValue.textContent = '全部日期';
+      rangeValue.textContent = draftText("全部日期");
       rangeButton.removeAttribute('aria-label');
     }
     get('range-clear').hidden = !dateRange;
-    let filterLabel = dateRange ? '筛选，已选日期范围' : '筛选';
+    let filterLabel = dateRange ? draftText("筛选，已选日期范围") : draftText("筛选");
     for (const option of noteFilters) {
       const selected = option.dataset.hasNote === noteFilter;
       option.setAttribute('aria-pressed', String(selected));
@@ -863,7 +865,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     const toggle = get('filter-toggle');
     get('tag-filter-clear').hidden = !tagFilterInput.value;
-    if (tagFilter) filterLabel += '，标签 ' + tagFilter;
+    if (tagFilter) filterLabel += draftText("，标签")  + tagFilter;
     const hasFilters = Boolean(dateRange || noteFilter || unreadFilter || tagFilter);
     get('filter-reset').disabled = !(hasFilters || query || search.value.trim() || tagFilterInput.value.trim());
     toggle.toggleAttribute('data-active', hasFilters);
@@ -877,7 +879,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintRefresh();
     get('picked').hidden = !selecting;
     get('copy-batch').hidden = get('export').hidden = !selecting;
-    get('picked').textContent = picked.size + ' 条';
+    get('picked').textContent = picked.size +  draftText("条");
     get('copy-batch').disabled = !picked.size || !native.available || selectionBusy;
     get('export').disabled = !picked.size || selectionBusy;
     const isNew = active === newNode;
@@ -910,10 +912,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('pagination').hidden = nextBefore == null && !retryList;
     get('retry').hidden = !olderPageFailed && !retryList;
     get('retry').disabled = Boolean(pendingPage);
-    get('retry').setAttribute('aria-label', retryList ? '重试加载记录' : '重试加载更早记录');
+    get('retry').setAttribute('aria-label', retryList ? draftText("重试加载记录") : draftText("重试加载更早记录"));
     paintFilters();
     const pageStatus = get('page-status');
-    const message = loadingOlder ? '正在加载更早记录…' : olderPageFailed ? '更早记录加载失败' : '';
+    const message = loadingOlder ? draftText("正在加载更早记录…") : olderPageFailed ? draftText("更早记录加载失败") : '';
     if (pageStatus.textContent !== message) pageStatus.textContent = message;
   }
 
@@ -927,15 +929,15 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       <button type="button" id="screenshot-create" class="screenshot-record" data-node="${newNode}" data-focus="node-new"
         ${selecting||!draftReady?'disabled':creating?'aria-current="true"':''}>
         <span class="screenshot-text-thumb" aria-hidden="true">${icon('plus')}</span>
-        <span class="screenshot-row-text"><strong>新建记录</strong>
-          ${hasNewDraft()?'<span class="screenshot-summary">有草稿</span>':''}</span>
+        <span class="screenshot-row-text"><strong>${draftText("新建记录")}</strong>
+          ${hasNewDraft()?`<span class="screenshot-summary">${draftText("有草稿")}</span>`:''}</span>
       </button>
     </li></ul>`;
     for (const item of ordered()) {
       const currentDay = dayName(item);
       if (currentDay !== date) {
         if (date) markup += '</ul></section>';
-        const weekday = currentDay === today ? '今天' : screenshotWeekday.format(item.created_at * 1000);
+        const weekday = currentDay === today ? draftText("今天") : screenshotWeekday.format(item.created_at * 1000);
         const day = escapeHTML(currentDay);
         markup += `<section class="screenshot-day"><h2><time datetime="${day}">${day}</time>
           <span>${escapeHTML(weekday)}</span></h2><ul>`;
@@ -961,7 +963,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
             <span class="screenshot-record-heading">
               <time datetime="${new Date(item.created_at*1000).toISOString()}">${time}</time>
               <span class="screenshot-sequence" title="#${sequence}">#${sequence}</span>
-              ${item.unread ? '<span class="screenshot-unread">未读</span>' : ''}
+              ${item.unread ? `<span class="screenshot-unread">${draftText("未读")}</span>` : ''}
             </span>
             <span class="screenshot-summary" title="${escapeHTML(summary)}">${escapeHTML(summary)}</span>
             ${screenshotRecordTagLine(item.tags ?? [], escapeHTML)}
@@ -971,7 +973,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     if (date) markup += '</ul></section>';
     else if (!pendingPage && !listReadFailed) {
-      markup += emptyState(dateRange || query || noteFilter || unreadFilter || tagFilter ? '没有匹配的记录' : '暂无记录','','camera');
+      markup += emptyState(dateRange || query || noteFilter || unreadFilter || tagFilter ? draftText("没有匹配的记录") : draftText("暂无记录"),'','camera');
     }
     if (renderedList === markup) return;
     renderedList = markup;
@@ -1026,9 +1028,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const error = edit?.noteError || edit?.error || (isNew && hasNewDraft() ? draftError : '');
     state.classList.toggle('error', Boolean(error));
     let status = '';
-    if (edit?.attachmentWriting) status = '正在保存图片…';
-    else if (saving === active || (!isNew && edit?.note !== undefined)) status = '正在保存…';
-    else if (isNew && hasNewDraft()) status = draftWrite ? '正在保留草稿…' : '草稿已保留';
+    if (edit?.attachmentWriting) status = draftText("正在保存图片…");
+    else if (saving === active || (!isNew && edit?.note !== undefined)) status = draftText("正在保存…");
+    else if (isNew && hasNewDraft()) status = draftWrite ? draftText("正在保留草稿…") : draftText("草稿已保留");
     state.textContent = error || status;
     state.title = state.textContent;
   }
@@ -1091,9 +1093,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       clearEdit(newNode);
       if (active === newNode) active = item.id;
       storeSavedRecord(item);
-      notify('记录已保存');
+      notify(draftText("记录已保存"));
     } catch (error) {
-      edit.error = '保存失败。' + error.message;
+      edit.error = draftText("保存失败。") + error.message;
       notify(edit.error, true);
     } finally {
       saving = null;
@@ -1115,9 +1117,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       const item = await savePicture(edit.attachment, id);
       setAttachment(id, undefined);
       updateMedia(item);
-      notify('图片已保存');
+      notify(draftText("图片已保存"));
     } catch (error) {
-      edit.error = '图片保存失败。' + error.message;
+      edit.error = draftText("图片保存失败。") + error.message;
       notify(edit.error, true);
     } finally {
       delete edit.attachmentWriting;
@@ -1151,7 +1153,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       if (edit.note === saved.note) delete edit.note;
     } catch (error) {
       if (edits.get(id) === edit && edit.note === value) {
-        edit.noteError = '备注保存失败。' + error.message;
+        edit.noteError = draftText("备注保存失败。") + error.message;
         if (active !== id) notify(edit.noteError, true);
       }
     } finally {
@@ -1198,7 +1200,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (pendingPage) return pendingPage;
     if (more && nextBefore == null) return Promise.resolve();
     const listState = get('list-state');
-    if (!more && !records.size) listState.textContent = '正在读取记录…';
+    if (!more && !records.size) listState.textContent = draftText("正在读取记录…");
     loadingOlder = more;
     const params = new URLSearchParams();
     if (dateRange) {
@@ -1236,7 +1238,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
           event.preventDefault();
           try {
             const response = await focusFetch(data.legacy_text_url);
-            if (!response.ok) throw new Error('无法读取旧草稿文字');
+            if (!response.ok) throw new Error(draftText("无法读取旧草稿文字"));
             const link = document.createElement('a');
             link.download = 'focus-time-legacy-draft.txt';
             link.href = URL.createObjectURL(await response.blob());
@@ -1257,7 +1259,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       if (more) olderPageFailed = true;
       else {
         listReadFailed = true;
-        listState.textContent = '记录读取失败。' + error.message;
+        listState.textContent = draftText("记录读取失败。") + error.message;
       }
     }).finally(() => {
       if (pageController !== controller) return;
@@ -1280,7 +1282,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         for (const id of ids) {
           let edit;
           while ((edit = edits.get(id))?.note !== undefined) {
-            if (edit.composing) throw new Error('请先完成备注输入');
+            if (edit.composing) throw new Error(draftText("请先完成备注输入"));
             await saveNote(id);
             if (edit.noteError) throw new Error(edit.noteError);
           }
@@ -1292,7 +1294,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
           if (item?.unread && item.note_revision === revisions[id]) storeSavedRecord({...item, unread:false});
         }
         paint();
-        notify(ids.length===1?'已复制记录':'已按勾选顺序复制 ' + ids.length + ' 条记录');
+        notify(ids.length===1?draftText("已复制记录"):draftText("已按勾选顺序复制")  + ids.length +  draftText("条记录"));
       } else {
         const response = await (typeof focusFetch === 'function' ? focusFetch : fetch)('/api/draft/timeline/export', {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ids}),
@@ -1300,7 +1302,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         });
         if (!response.ok) {
           const error = await response.json().catch(() => ({}));
-          throw new Error(error.error || '导出失败');
+          throw new Error(error.error || draftText("导出失败"));
         }
         const url = URL.createObjectURL(await response.blob());
         const link = document.createElement('a');
@@ -1308,10 +1310,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         link.download = 'focus-time-screenshots.html';
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        notify('已导出 ' + ids.length + ' 条记录');
+        notify(draftText("已导出")  + ids.length +  draftText("条记录"));
       }
     } catch (error) {
-      notify((operation==='copy'?'复制失败。':'导出失败。') + error.message, true);
+      notify((operation==='copy'?draftText("复制失败。"):draftText("导出失败。")) + error.message, true);
     } finally {
       selectionBusy = false;
       paintActions();
@@ -1319,9 +1321,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   }
 
   function pictureType(file) {
-    if (file.size > draftImageMaxBytes) throw new Error('单张图片不能超过 24 MiB');
+    if (file.size > draftImageMaxBytes) throw new Error(draftText("单张图片不能超过 24 MiB"));
     const type = draftImageTypes[file.name.split('.').pop().toLowerCase()] || file.type;
-    if (!Object.values(draftImageTypes).includes(type)) throw new Error('不支持的图片类型');
+    if (!Object.values(draftImageTypes).includes(type)) throw new Error(draftText("不支持的图片类型"));
     return type;
   }
 
@@ -1363,8 +1365,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       const last = imported.at(-1);
       if (records.has(last.id)) openRecord(last.id);
     }
-    if (errors.length) notify('图片导入失败。' + errors.join('；'), true);
-    else notify('已导入 ' + imported.length + ' 张图片');
+    if (errors.length) notify(draftText("图片导入失败。") + errors.join('；'), true);
+    else notify(draftText("已导入")  + imported.length +  draftText("张图片"));
     importBusy = false;
     paintActions();
   }
@@ -1395,7 +1397,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       if (id === newNode) paint();
       else void saveAttachment(id);
     } catch (error) {
-      notify('添加图片失败。' + error.message, true);
+      notify(draftText("添加图片失败。") + error.message, true);
     }
   }
 
@@ -1409,7 +1411,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     if (picked.has(id)) picked.delete(id);
     else if (picked.size >= 256) {
-      notify('单次最多勾选 256 条记录', true);
+      notify(draftText("单次最多勾选 256 条记录"), true);
       return;
     } else picked.add(id);
     paintList();
@@ -1469,9 +1471,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       picked.delete(id);
       clearEdit(id);
       if (active === id) active = visible[index + 1]?.id ?? visible[index - 1]?.id ?? null;
-      notify('记录已删除');
+      notify(draftText("记录已删除"));
     } catch (error) {
-      notify('删除失败。' + error.message, true);
+      notify(draftText("删除失败。") + error.message, true);
     } finally {
       deleting = null;
       paint();
@@ -1482,7 +1484,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   get('delete').addEventListener('click', () => {
     const id = active;
     if (get('delete').disabled) return;
-    confirmAction('删除这条记录？', '删除', () => void deleteRecord(id));
+    confirmAction(draftText("删除这条记录？"), draftText("删除"), () => void deleteRecord(id));
   });
 
   get('copy').addEventListener('click', () => void runSelection([active], 'copy'));
@@ -1590,7 +1592,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const typed = tagFilterInput.value.trim();
     const search = tagId && typed === tagFilter ? '' : foldSearchText(typed);
     const matches = (tagChoices ?? []).filter(tag => foldSearchText(tag.name).includes(search));
-    const choices = search ? matches : [{id:'', name:'全部标签'}, ...matches];
+    const choices = search ? matches : [{id:'', name:draftText("全部标签")}, ...matches];
     tagFilterInput.removeAttribute('aria-activedescendant');
     activeTagOption = -1;
     tagOptions.replaceChildren(...choices.map(({id, name}, index) => {
@@ -1602,7 +1604,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       option.textContent = name;
       return option;
     }));
-    const status = tagLoad ? '正在读取标签…' : tagError || (search && !matches.length ? '没有匹配的标签' : '');
+    const status = tagLoad ? draftText("正在读取标签…") : tagError || (search && !matches.length ? draftText("没有匹配的标签") : '');
     if (status) {
       const message = document.createElement('p');
       message.setAttribute('role', 'status');
@@ -1616,7 +1618,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     tagOptions.hidden = !open;
     tagFilterInput.setAttribute('aria-expanded', String(open));
     tagToggle.setAttribute('aria-expanded', String(open));
-    tagToggle.setAttribute('aria-label', open ? '收起标签选项' : '展开标签选项');
+    tagToggle.setAttribute('aria-label', open ? draftText("收起标签选项") : draftText("展开标签选项"));
     if (!open) {
       tagFilterInput.removeAttribute('aria-activedescendant');
       return;
@@ -1786,7 +1788,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (!canAddPicture(active)) return;
     const files = event.dataTransfer.files;
     if (files.length === 1) stagePicture(active, files[0]);
-    else if (files.length > 1) notify('每条记录可添加一张图片。', true);
+    else if (files.length > 1) notify(draftText("每条记录可添加一张图片。"), true);
   });
 
   document.addEventListener('paste', event => {

@@ -7,6 +7,17 @@ using System.Windows.Forms;
 
 namespace FocusTimeDraft
 {
+    internal static class CaptureLanguage
+    {
+        // Each capture command sets the language on the native UI thread.
+        public static bool English { get; set; }
+
+        public static string Text(string chinese, string english)
+        {
+            return English ? english : chinese;
+        }
+    }
+
     internal enum CaptureIcon { Select, Brush, Rectangle, Ellipse, Line, Arrow, Text, Swatch, StrokeWidth, Undo, Remove, Note, Pin, Cancel, Confirm, Plus }
 
     internal class CapturePanel : Panel
@@ -76,7 +87,7 @@ namespace FocusTimeDraft
         private static readonly Color FieldColor = Color.FromArgb(243, 248, 245);
         private static readonly Color Border = Color.FromArgb(117, 157, 139);
         private static readonly Color Highlight = Color.FromArgb(225, 240, 232);
-        private static readonly CaptureTag NoTag = new CaptureTag { Name = "无标签" };
+        private readonly CaptureTag noTag = new CaptureTag { Name = CaptureLanguage.Text("无标签", "No tag") };
         private const int Gap = 8;
         private readonly Control overlay;
         private readonly TextBox input;
@@ -85,7 +96,7 @@ namespace FocusTimeDraft
         private readonly CaptureToolbar.IconButton add;
         private readonly Action<string> createTag;
         private CaptureTag[] tags = new CaptureTag[0];
-        private CaptureTag selected = NoTag;
+        private CaptureTag selected;
         private string status, creationError;
         private bool canCreate;
         private bool expanded;
@@ -96,6 +107,7 @@ namespace FocusTimeDraft
 
         public CaptureTagPicker(Control overlay, Font font, Rectangle bounds, Action<string> createTag)
         {
+            selected = noTag;
             this.overlay = overlay;
             this.createTag = createTag;
             Bounds = bounds;
@@ -106,7 +118,7 @@ namespace FocusTimeDraft
             input = new TextBox
             {
                 BorderStyle = BorderStyle.None, Font = font, MaxLength = 64, BackColor = FieldColor,
-                ForeColor = CapturePanel.Ink, AccessibleName = "搜索截图标签",
+                ForeColor = CapturePanel.Ink, AccessibleName = CaptureLanguage.Text("搜索截图标签", "Search screenshot tags"),
                 Location = new Point(10, (Height - font.Height) / 2), Width = Width - 44,
             };
             input.Enter += delegate { if (status == null) Open(); };
@@ -127,7 +139,7 @@ namespace FocusTimeDraft
             input.KeyDown += HandleKeys;
             Controls.Add(input);
 
-            add = new CaptureToolbar.IconButton(CaptureIcon.Plus, "新建并选中标签", Color.Empty, 0)
+            add = new CaptureToolbar.IconButton(CaptureIcon.Plus, CaptureLanguage.Text("新建并选中标签", "Create and select tag"), Color.Empty, 0)
             {
                 Bounds = new Rectangle(Width - 64, 2, 30, Height - 4),
                 BackColor = FieldColor, Visible = false,
@@ -137,10 +149,10 @@ namespace FocusTimeDraft
             add.Leave += CloseAfterFocusChange;
             Controls.Add(add);
 
-            popup = new CapturePanel { AccessibleName = "可选标签", Visible = false };
+            popup = new CapturePanel { AccessibleName = CaptureLanguage.Text("可选标签", "Available tags"), Visible = false };
             options = new ListBox
             {
-                AccessibleName = "可选标签", BorderStyle = BorderStyle.None, Font = font, IntegralHeight = false,
+                AccessibleName = CaptureLanguage.Text("可选标签", "Available tags"), BorderStyle = BorderStyle.None, Font = font, IntegralHeight = false,
                 DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 28, BackColor = popup.BackColor,
                 ForeColor = CapturePanel.Ink, TabStop = false, Cursor = Cursors.Hand,
             };
@@ -161,7 +173,7 @@ namespace FocusTimeDraft
         public void SetTags(CaptureTag[] values, string error)
         {
             tags = values ?? new CaptureTag[0];
-            selected = Array.Find(tags, tag => tag.Id == selected.Id) ?? NoTag;
+            selected = Array.Find(tags, tag => tag.Id == selected.Id) ?? noTag;
             status = error;
             input.ReadOnly = status != null || IsCreating;
             Close();
@@ -204,7 +216,7 @@ namespace FocusTimeDraft
             options.BeginUpdate();
             options.Items.Clear();
             if (search.Length == 0)
-                options.Items.Add(NoTag);
+                options.Items.Add(noTag);
             foreach (CaptureTag tag in tags)
             {
                 string key = SearchKey(tag.Name);
@@ -215,8 +227,8 @@ namespace FocusTimeDraft
             }
             canCreate = createTag != null && search.Length != 0 && options.Items.Count == 0;
             if (options.Items.Count == 0)
-                options.Items.Add(IsCreating ? "正在新建标签…" : creationError ??
-                    (canCreate ? "没有匹配的标签，可点击 ＋ 新建" : "没有匹配的标签"));
+                options.Items.Add(IsCreating ? CaptureLanguage.Text("正在新建标签…", "Creating tag…") : creationError ??
+                    (canCreate ? CaptureLanguage.Text("没有匹配的标签，可点击 ＋ 新建", "No matching tags. Select + to create one.") : CaptureLanguage.Text("没有匹配的标签", "No matching tags")));
             else
                 options.SelectedIndex = search.Length == 0 ? options.Items.IndexOf(selected) : 0;
             options.EndUpdate();
@@ -540,7 +552,7 @@ namespace FocusTimeDraft
                 if (value == active)
                     return;
                 active = value;
-                AccessibleDescription = value ? "已选中" : null;
+                AccessibleDescription = value ? CaptureLanguage.Text("已选中", "Selected") : null;
                 Invalidate();
             }
 

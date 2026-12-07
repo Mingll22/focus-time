@@ -25,19 +25,25 @@ namespace FocusTimeDraft
         private static readonly Color PanelColor = Color.FromArgb(241, 247, 244);
         private static readonly Color PanelInk = Color.FromArgb(25, 58, 44);
         private static readonly Color DefaultInk = Color.FromArgb(235, 78, 69);
-        private static readonly KeyValuePair<string, Color>[] InkColors =
+        private readonly KeyValuePair<string, Color>[] inkColors =
         {
-            new KeyValuePair<string, Color>("红色", DefaultInk),
-            new KeyValuePair<string, Color>("黄色", Color.FromArgb(230, 165, 42)),
-            new KeyValuePair<string, Color>("绿色", Color.FromArgb(41, 154, 106)),
-            new KeyValuePair<string, Color>("蓝色", Color.FromArgb(53, 123, 223)),
-            new KeyValuePair<string, Color>("白色", Color.White),
-            new KeyValuePair<string, Color>("黑色", Color.FromArgb(36, 42, 39)),
+            new KeyValuePair<string, Color>(CaptureLanguage.Text("红色", "Red"), DefaultInk),
+            new KeyValuePair<string, Color>(CaptureLanguage.Text("黄色", "Yellow"), Color.FromArgb(230, 165, 42)),
+            new KeyValuePair<string, Color>(CaptureLanguage.Text("绿色", "Green"), Color.FromArgb(41, 154, 106)),
+            new KeyValuePair<string, Color>(CaptureLanguage.Text("蓝色", "Blue"), Color.FromArgb(53, 123, 223)),
+            new KeyValuePair<string, Color>(CaptureLanguage.Text("白色", "White"), Color.White),
+            new KeyValuePair<string, Color>(CaptureLanguage.Text("黑色", "Black"), Color.FromArgb(36, 42, 39)),
         };
 
         private static readonly float[] InkWidths = { 2f, DefaultInkWidth, 6f };
         private static readonly float[] TextSizes = { 10f, 13f, 21f };
-        private static readonly string[] TextLabels = { "小", "中", "大" };
+        private readonly string[] textSizesLabels = {
+            CaptureLanguage.Text("小", "S"), CaptureLanguage.Text("中", "M"), CaptureLanguage.Text("大", "L"),
+        };
+        private readonly string[] textSizesDescriptions = {
+            CaptureLanguage.Text("小字号", "Small text"), CaptureLanguage.Text("中字号", "Medium text"),
+            CaptureLanguage.Text("大字号", "Large text"),
+        };
         private const string AnnotationFont = "Microsoft YaHei UI";
 
         [Flags]
@@ -134,8 +140,8 @@ namespace FocusTimeDraft
             Selection = PreviewAt(Cursor.Position);
             clearSurface = snapshot;
 
-            Text = "Focus Time 截图";
-            AccessibleName = "截图选区";
+            Text = CaptureLanguage.Text("Focus Time 截图", "Focus Time Screenshot");
+            AccessibleName = CaptureLanguage.Text("截图选区", "Screenshot selection");
             StartPosition = FormStartPosition.Manual;
             FormBorderStyle = FormBorderStyle.None;
             AutoScaleMode = AutoScaleMode.None;
@@ -149,30 +155,30 @@ namespace FocusTimeDraft
             using (var arrowhead = new AdjustableArrowCap(4, 5))
                 arrowPen.CustomEndCap = arrowhead;
 
-            toolbar = new CaptureToolbar("截图工具栏", 44);
-            AddTool(Tool.Selection, CaptureIcon.Select, "选择图形");
+            toolbar = new CaptureToolbar(CaptureLanguage.Text("截图工具栏", "Screenshot toolbar"), 44);
+            AddTool(Tool.Selection, CaptureIcon.Select, CaptureLanguage.Text("选择图形", "Select shapes"));
             toolButtons[Tool.Selection].SetActive(true);
             toolbar.AddSeparator();
-            AddTool(Tool.Brush, CaptureIcon.Brush, "画笔");
-            AddTool(Tool.Rectangle, CaptureIcon.Rectangle, "矩形");
-            AddTool(Tool.Ellipse, CaptureIcon.Ellipse, "椭圆");
-            AddTool(Tool.Line, CaptureIcon.Line, "直线");
-            AddTool(Tool.Arrow, CaptureIcon.Arrow, "箭头");
-            AddTool(Tool.Text, CaptureIcon.Text, "文字");
+            AddTool(Tool.Brush, CaptureIcon.Brush, CaptureLanguage.Text("画笔", "Brush"));
+            AddTool(Tool.Rectangle, CaptureIcon.Rectangle, CaptureLanguage.Text("矩形", "Rectangle"));
+            AddTool(Tool.Ellipse, CaptureIcon.Ellipse, CaptureLanguage.Text("椭圆", "Ellipse"));
+            AddTool(Tool.Line, CaptureIcon.Line, CaptureLanguage.Text("直线", "Line"));
+            AddTool(Tool.Arrow, CaptureIcon.Arrow, CaptureLanguage.Text("箭头", "Arrow"));
+            AddTool(Tool.Text, CaptureIcon.Text, CaptureLanguage.Text("文字", "Text"));
             toolbar.AddSeparator();
-            undoButton = toolbar.AddButton(CaptureIcon.Undo, "撤销", Undo);
+            undoButton = toolbar.AddButton(CaptureIcon.Undo, CaptureLanguage.Text("撤销", "Undo"), Undo);
             undoButton.Enabled = false;
-            removeButton = toolbar.AddButton(CaptureIcon.Remove, "删除当前标注（Delete）", RemoveSelectedAnnotation);
+            removeButton = toolbar.AddButton(CaptureIcon.Remove, CaptureLanguage.Text("删除当前标注（Delete）", "Delete annotation (Delete)"), RemoveSelectedAnnotation);
             removeButton.Enabled = false;
-            noteButton = toolbar.AddButton(CaptureIcon.Note, "截图备注和标签", ToggleNote);
-            toolbar.AddButton(CaptureIcon.Pin, "置顶截图", () => CompleteCapture(pin: true));
+            noteButton = toolbar.AddButton(CaptureIcon.Note, CaptureLanguage.Text("截图备注和标签", "Screenshot note and tags"), ToggleNote);
+            toolbar.AddButton(CaptureIcon.Pin, CaptureLanguage.Text("置顶截图", "Pin screenshot"), () => CompleteCapture(pin: true));
             toolbar.AddSeparator();
-            toolbar.AddButton(CaptureIcon.Cancel, "取消（Esc）", CancelCapture);
-            toolbar.AddButton(CaptureIcon.Confirm, "完成（Enter）", () => CompleteCapture(pin: false));
+            toolbar.AddButton(CaptureIcon.Cancel, CaptureLanguage.Text("取消（Esc）", "Cancel (Esc)"), CancelCapture);
+            toolbar.AddButton(CaptureIcon.Confirm, CaptureLanguage.Text("完成（Enter）", "Done (Enter)"), () => CompleteCapture(pin: false));
             Controls.Add(toolbar);
 
-            annotationPanel = new CaptureToolbar("标注颜色和笔画粗细", 34);
-            foreach (var entry in InkColors)
+            annotationPanel = new CaptureToolbar(CaptureLanguage.Text("标注颜色和笔画粗细", "Annotation color and thickness"), 34);
+            foreach (var entry in inkColors)
             {
                 Color color = entry.Value;
                 swatches.Add(color, annotationPanel.AddButton(CaptureIcon.Swatch, entry.Key,
@@ -191,25 +197,25 @@ namespace FocusTimeDraft
 
             notePanel = new CapturePanel
             {
-                AccessibleName = "截图备注", Size = new Size(toolbar.Width, 152), Visible = false,
+                AccessibleName = CaptureLanguage.Text("截图备注", "Screenshot note"), Size = new Size(toolbar.Width, 152), Visible = false,
             };
             var noteLabel = new Label
             {
-                Text = "截图备注", Font = noteLabelFont, AutoSize = true, Location = new Point(12, 9),
+                Text = CaptureLanguage.Text("截图备注", "Screenshot note"), Font = noteLabelFont, AutoSize = true, Location = new Point(12, 9),
             };
             noteInput = new TextBox
             {
                 Location = new Point(12, 32), Size = new Size(notePanel.Width - 24, 71),
                 Font = noteFont, BackColor = notePanel.BackColor, ForeColor = CapturePanel.Ink,
                 Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical,
-                BorderStyle = BorderStyle.None, MaxLength = 2000, AccessibleName = "截图备注",
+                BorderStyle = BorderStyle.None, MaxLength = 2000, AccessibleName = CaptureLanguage.Text("截图备注", "Screenshot note"),
             };
             var tagLabel = new Label
             {
-                Text = "标签", Font = noteLabelFont, AutoSize = true, Location = new Point(12, 118),
+                Text = CaptureLanguage.Text("标签", "Tags"), Font = noteLabelFont, AutoSize = true, Location = new Point(12, 118),
             };
             tagPicker = new CaptureTagPicker(this, noteFont, new Rectangle(62, 110, notePanel.Width - 74, 30), createTag);
-            SetTags(null, "正在读取标签…");
+            SetTags(null, CaptureLanguage.Text("正在读取标签…", "Loading tags…"));
             notePanel.Controls.Add(noteLabel);
             notePanel.Controls.Add(tagLabel);
             notePanel.Controls.Add(tagPicker);
@@ -899,12 +905,13 @@ namespace FocusTimeDraft
         private void RefreshAnnotationOptions()
         {
             bool text = tool == Tool.Text;
-            annotationPanel.AccessibleName = text ? "文字颜色和字号" : "标注颜色和笔画粗细";
+            annotationPanel.AccessibleName = text ? CaptureLanguage.Text("文字颜色和字号", "Text color and size") : CaptureLanguage.Text("标注颜色和笔画粗细", "Annotation color and thickness");
             for (int i = 0; i < optionButtons.Length; i++)
             {
-                string label = text ? TextLabels[i] + "字号" : "笔画粗细 " +
-                    InkWidths[i].ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " 像素";
-                annotationPanel.SetOption(optionButtons[i], label, text ? TextLabels[i] : null);
+                string label = text ? textSizesDescriptions[i] : string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    CaptureLanguage.Text("笔画粗细 {0:0.#} 像素", "Stroke width {0:0.#} px"), InkWidths[i]);
+                annotationPanel.SetOption(optionButtons[i], label, text ? textSizesLabels[i] : null);
                 optionButtons[i].SetActive(text ? TextSizes[i] == textSize : InkWidths[i] == inkWidth);
             }
         }
@@ -958,7 +965,7 @@ namespace FocusTimeDraft
             {
                 MaxLength = 1024, ForeColor = original == null ? inkColor : original.Ink,
                 Multiline = true, WordWrap = true, AcceptsReturn = true,
-                BorderStyle = BorderStyle.None, AccessibleName = "截图文字",
+                BorderStyle = BorderStyle.None, AccessibleName = CaptureLanguage.Text("截图文字", "Screenshot text"),
                 Text = original == null ? "" : original.Value,
             };
             Controls.Add(textInput);
@@ -1778,7 +1785,7 @@ namespace FocusTimeDraft
         {
             this.image = image;
             Rectangle area = Screen.FromPoint(position).WorkingArea;
-            Text = "置顶截图";
+            Text = CaptureLanguage.Text("置顶截图", "Pin screenshot");
             FormBorderStyle = FormBorderStyle.Sizable;
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
@@ -1795,7 +1802,7 @@ namespace FocusTimeDraft
                 Math.Max(area.Top, Math.Min(position.Y, area.Bottom - Height)));
             Controls.Add(new PictureBox
             {
-                AccessibleName = "置顶的截图", Dock = DockStyle.Fill,
+                AccessibleName = CaptureLanguage.Text("置顶的截图", "Pinned screenshot"), Dock = DockStyle.Fill,
                 Image = image, SizeMode = PictureBoxSizeMode.Zoom,
             });
         }

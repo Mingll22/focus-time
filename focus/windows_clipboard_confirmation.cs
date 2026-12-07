@@ -7,7 +7,7 @@ namespace FocusTimeDraft
 {
     internal sealed class ClipboardConfirmation : Form
     {
-        private const string Message = "已添加到剪贴板";
+        private readonly string message = CaptureLanguage.Text("已添加到剪贴板", "Copied to clipboard");
         private const int WsExTransparent = 0x20;
         private const int WsExToolWindow = 0x80;
         private const int WsExNoActivate = 0x08000000;
@@ -16,8 +16,8 @@ namespace FocusTimeDraft
 
         public ClipboardConfirmation(Rectangle area)
         {
-            Text = Message;
-            AccessibleName = Message;
+            Text = message;
+            AccessibleName = message;
             AccessibleRole = AccessibleRole.Alert;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -28,7 +28,7 @@ namespace FocusTimeDraft
             Opacity = 0.98;
             BackColor = SystemInformation.HighContrast ? SystemColors.Window : Color.FromArgb(62, 62, 62);
             ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : Color.White;
-            ClientSize = new Size(160, 150);
+            ClientSize = new Size(CaptureLanguage.English ? 210 : 160, 150);
             Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
             DoubleBuffered = true;
             using (GraphicsPath shape = CapturePanel.RoundedRectangle(ClientRectangle, 12))
@@ -61,12 +61,12 @@ namespace FocusTimeDraft
             Graphics graphics = args.Graphics;
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             GraphicsState state = graphics.Save();
-            graphics.TranslateTransform(52, 20);
+            graphics.TranslateTransform((Width - 56) / 2, 20);
             graphics.ScaleTransform(3.5f, 3.5f);
             using (var pen = new Pen(ForeColor, 0.9f) { LineJoin = LineJoin.Round })
                 CaptureToolbar.DrawCheck(graphics, pen);
             graphics.Restore(state);
-            TextRenderer.DrawText(graphics, Message, messageFont, new Rectangle(0, 96, Width, 32), ForeColor,
+            TextRenderer.DrawText(graphics, message, messageFont, new Rectangle(0, 96, Width, 32), ForeColor,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         }
 

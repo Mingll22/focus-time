@@ -54,7 +54,10 @@ pub(super) fn warm_up(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if let Err(error) = with_worker(&app, |_| Ok(())) {
-            log(&app.state::<State>().root, &format!("预启动截图组件失败：{error:#}"));
+            log(
+                &app.state::<State>().root,
+                &format!("预启动截图组件失败：{error:#}"),
+            );
         }
     });
 }
@@ -62,9 +65,13 @@ pub(super) fn warm_up(app: &AppHandle) {
 pub(super) fn start(app: &AppHandle, pin: bool) -> Result<()> {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let locale = *app.state::<State>().ui_language.lock().unwrap();
         let result = with_worker(&app, |worker| {
             if !worker.active {
-                send(&mut worker.input, json!({"Kind":"capture","Pin":pin}))?;
+                send(
+                    &mut worker.input,
+                    json!({"Kind":"capture","Pin":pin,"Language":locale.code()}),
+                )?;
                 worker.active = true;
             }
             Ok(())

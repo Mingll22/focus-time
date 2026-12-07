@@ -200,7 +200,10 @@ namespace FocusTimeDraft
                     selection.CreateControl();
             }
             else if (command.Kind == "capture" && nativeCapture && !capturePending)
+            {
+                CaptureLanguage.English = command.Language == "en";
                 CaptureSelection(command.Pin);
+            }
             else if (command.Kind == "copy")
             {
                 string error = null;
@@ -330,7 +333,7 @@ namespace FocusTimeDraft
             {
                 capturePending = false;
                 confirmationScreen = null;
-                string error = "截图失败。" + failure.Message;
+                string error = CaptureLanguage.Text("截图失败。", "Screenshot failed. ") + failure.Message;
                 Send(new { type = "capture_result", error = error });
                 ShowWarning(error);
             }
@@ -454,6 +457,7 @@ namespace FocusTimeDraft
         public uint Modifiers { get; set; }
         public uint VirtualKey { get; set; }
         public bool Pin { get; set; }
+        public string Language { get; set; }
         public DraftBlock[] Blocks { get; set; }
         public CaptureTag[] Tags { get; set; }
         public CaptureTag Tag { get; set; }

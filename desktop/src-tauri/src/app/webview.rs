@@ -207,7 +207,12 @@ pub(super) fn load(window: &WebviewWindow) -> Result<()> {
         let result = (|| -> Result<()> {
             let core = unsafe { webview.controller().CoreWebView2() }?;
             configure(&core, &owner)?;
-            unsafe { core.Navigate(&HSTRING::from("http://tauri.localhost/index.html")) }?;
+            let locale = *owner.state::<State>().ui_language.lock().unwrap();
+            let url = format!(
+                "http://tauri.localhost/index.html?language={}",
+                locale.code()
+            );
+            unsafe { core.Navigate(&HSTRING::from(url)) }?;
             Ok(())
         })();
         if let Err(error) = result {

@@ -1,7 +1,9 @@
 'use strict';
 
+const editorText = typeof module !== 'undefined' ? require('./locale.js').focusText : focusText;
+
 const screenshotTools = [
-  ['select', '选择图形'], ['brush', '画笔'], ['rectangle', '矩形'], ['ellipse', '椭圆'], ['line', '直线'], ['arrow', '箭头'], ['text', '文字'],
+  ['select', editorText("选择图形")], ['brush', editorText("画笔")], ['rectangle', editorText("矩形")], ['ellipse', editorText("椭圆")], ['line', editorText("直线")], ['arrow', editorText("箭头")], ['text', editorText("文字")],
 ];
 const screenshotGlyphs = {
   select:'M3 2l10 7-5 1-3 4z',
@@ -13,10 +15,10 @@ const screenshotGlyphs = {
   close:'m2.5 2.5 11 11m0-11-11 11', save:'m2 8 4 4 8-8',
 };
 const screenshotColors = [
-  ['红色', '#eb4e45'], ['黄色', '#e6a62a'], ['绿色', '#299a6a'],
-  ['蓝色', '#357bdf'], ['白色', '#ffffff'], ['黑色', '#242a27'],
+  [editorText("红色"), '#eb4e45'], [editorText("黄色"), '#e6a62a'], [editorText("绿色"), '#299a6a'],
+  [editorText("蓝色"), '#357bdf'], [editorText("白色"), '#ffffff'], [editorText("黑色"), '#242a27'],
 ];
-const screenshotWeights = [['细', 2], ['中', 3.5], ['粗', 6]];
+const screenshotWeights = [[editorText("细"), 2], [editorText("中"), 3.5], [editorText("粗"), 6]];
 const screenshotLineSnapRatio = 0.099;
 
 function snapScreenshotLine(start, end) {
@@ -155,7 +157,7 @@ function hitScreenshotShape(mark, point, scale, interior) {
 }
 
 const screenshotTextFont = '"Microsoft YaHei UI", sans-serif';
-const screenshotTextSizes = [['小', 14], ['中', 18], ['大', 28]];
+const screenshotTextSizes = [[editorText("小"), 14], [editorText("中"), 18], [editorText("大"), 28]];
 const screenshotCharacters = new Intl.Segmenter(undefined, {granularity:'grapheme'});
 const screenshotTextLineHeight = 1.2;
 
@@ -255,37 +257,37 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
     <div class="screenshot-viewer-head">
       <span data-viewer="name"></span>
       <div class="screenshot-actions">
-        ${control('close','关闭',icon('close'))}
-        ${control('save','保存涂鸦',icon('save'),'disabled hidden','editor-confirm')}
+        ${control('close',editorText("关闭"),icon('close'))}
+        ${control('save',editorText("保存涂鸦"),icon('save'),'disabled hidden','editor-confirm')}
       </div>
     </div>
     <div class="screenshot-editor-stage">
       <div class="screenshot-image-stack">
         <img alt="" draggable="false">
         <canvas class="screenshot-editor-base" aria-hidden="true" hidden></canvas>
-        <canvas class="screenshot-editor-ink" aria-label="截图涂鸦画布" hidden></canvas>
-        <textarea aria-label="图内文字" maxlength="1024" spellcheck="false" autocomplete="off" hidden></textarea>
+        <canvas class="screenshot-editor-ink" aria-label="${editorText("截图涂鸦画布")}" hidden></canvas>
+        <textarea aria-label="${editorText("图内文字")}" maxlength="1024" spellcheck="false" autocomplete="off" hidden></textarea>
       </div>
     </div>
     <div class="screenshot-editor-toolbar" hidden>
-      <div class="screenshot-editor-tools" role="group" aria-label="标注工具">
+      <div class="screenshot-editor-tools" role="group" aria-label="${editorText("标注工具")}">
         ${screenshotTools.map(([tool,title]) =>
           control(tool, title, icon(tool), tool === 'select' ? 'aria-pressed="false"' :
             'aria-pressed="false" aria-expanded="false" aria-controls="editor-options"')).join('')}
         <div class="screenshot-editor-history-actions">
           <span class="editor-divider" aria-hidden="true"></span>
-          ${control('undo','撤销标注',icon('undo'),'disabled')}
-          ${control('remove','删除当前标注',icon('remove'),'disabled')}
+          ${control('undo',editorText("撤销标注"),icon('undo'),'disabled')}
+          ${control('remove',editorText("删除当前标注"),icon('remove'),'disabled')}
         </div>
       </div>
       <div class="screenshot-editor-options-slot">
-        <div class="screenshot-editor-options" id="editor-options" aria-label="标注颜色与粗细" role="group" hidden>
+        <div class="screenshot-editor-options" id="editor-options" aria-label="${editorText("标注颜色与粗细")}" role="group" hidden>
           ${screenshotColors.map(([name,color]) => control('color-'+color,name,
             '<span class="editor-color"></span>','aria-pressed="false"')).join('')}
           <span class="editor-divider" aria-hidden="true"></span>
-          ${screenshotWeights.map(([label,weight]) => control('weight-'+weight,label+'线条',
+          ${screenshotWeights.map(([label,weight]) => control('weight-'+weight,label+editorText("线条"),
             '<span class="editor-weight"></span>','aria-pressed="false"')).join('')}
-          ${screenshotTextSizes.map(([label,size]) => control('size-'+size,label+'字号', label,
+          ${screenshotTextSizes.map(([label,size]) => control('size-'+size,label+editorText("字号"), label,
             'aria-pressed="false" hidden','editor-font-size')).join('')}
         </div>
       </div>
@@ -324,7 +326,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
     }
     const textOptions = (selectedShape?.tool ?? tool) === 'text';
     const selectedWeight = selectedShape?.weight ? selectedShape.weight / pointerGeometry().xScale : weight;
-    options.setAttribute('aria-label', textOptions ? '文字颜色与字号' : '标注颜色与粗细');
+    options.setAttribute('aria-label', textOptions ? editorText("文字颜色与字号") : editorText("标注颜色与粗细"));
     for (const [,value] of screenshotWeights) {
       get('weight-'+value).hidden = textOptions;
       get('weight-'+value).setAttribute('aria-pressed', Math.abs(value - selectedWeight) < 0.01);
@@ -648,7 +650,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
 
   function close() {
     if (busy) return;
-    if (hasChanges()) confirmAction('放弃这次涂鸦？', '放弃', () => dialog.close());
+    if (hasChanges()) confirmAction(editorText("放弃这次涂鸦？"), editorText("放弃"), () => dialog.close());
     else dialog.close();
   }
   function undo() {
@@ -673,12 +675,12 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
       context.drawImage(image, 0, 0);
       for (const mark of marks) drawScreenshotMark(context, mark);
       const png = await new Promise(resolve => output.toBlob(resolve, 'image/png'));
-      if (!png) throw new Error('无法导出图片');
+      if (!png) throw new Error(editorText("无法导出图片"));
       await onSave(item, png, marks);
       undoActions.length = 0;
       dialog.close();
     } catch (reason) {
-      error.textContent = '保存涂鸦失败。' + reason.message;
+      error.textContent = editorText("保存涂鸦失败。") + reason.message;
     } finally {
       output.width = output.height = 0;
       busy = false;
@@ -756,7 +758,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
     editing = annotate;
     ready = busy = false;
     error.textContent = '';
-    image.alt = '截图';
+    image.alt = editorText("截图");
     image.hidden = base.hidden = true;
     get('name').textContent = label;
     get('save').hidden = !annotate;
@@ -765,7 +767,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
     options.hidden = !annotate || tool === 'select';
     setCursor(null, null);
     paintTools();
-    dialog.setAttribute('aria-label', annotate ? '截图涂鸦' : '查看截图');
+    dialog.setAttribute('aria-label', annotate ? editorText("截图涂鸦") : editorText("查看截图"));
     dialog.showModal();
     try {
       let source = record.url, sourceMime;
@@ -791,7 +793,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
       layout();
       paintTools();
     } catch (reason) {
-      if (opening === session && dialog.open) error.textContent = '无法读取截图。' + reason.message;
+      if (opening === session && dialog.open) error.textContent = editorText("无法读取截图。") + reason.message;
     }
   }
   return {open, hasChanges};

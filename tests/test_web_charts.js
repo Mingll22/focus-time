@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('web/app.js', 'utf8');
-const context = vm.createContext({});
+const {focusText, focusLanguage} = require("../web/locale.js");
+const context = vm.createContext({focusText, focusLanguage});
 vm.runInContext(source.slice(source.indexOf('function dayPeriods('), source.indexOf('function paintBarChart(')), context);
 
 const hours = Array.from({length: 24}, (_, hour) => hour * 60);
