@@ -42,7 +42,7 @@
 
 ## Windows 锁定键提示
 
-在「设置 → 键盘」启用后，切换 Caps Lock、Num Lock 或 Scroll Lock 时，Focus Time 在当前前台窗口所在屏幕短暂显示新状态。开关默认关闭，提供三种样式、六个位置和三档大小。设置即时生效，关闭网页后仍可显示。「预览提示」按当前样式显示一次 Caps Lock 状态。
+在「设置 → 键盘」启用后，切换 Caps Lock、Num Lock 或 Scroll Lock 时，Focus Time 在当前前台窗口所在屏幕短暂显示新状态。开关默认关闭，提供三种样式、六个位置和三档大小。设置即时生效，关闭网页后仍可显示。Windows 客户端的提示统一使用英文 On / Off。「预览提示」按当前样式显示一次 Caps Lock 状态。
 
 ## Windows 截图与时间轴
 

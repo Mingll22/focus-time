@@ -370,13 +370,7 @@ fn key_toggle(app: &AppHandle, key: u32) {
                 0x90 => lock_toast::LockKey::Num,
                 _ => lock_toast::LockKey::Scroll,
             };
-            let language = *app_for_log.state::<State>().ui_language.lock().unwrap();
-            let status = if on {
-                language.text("开启", "On")
-            } else {
-                language.text("关闭", "Off")
-            };
-            if let Err(error) = lock_toast::show(key, status, settings) {
+            if let Err(error) = lock_toast::show(key, on, settings) {
                 log(&app_for_log.state::<State>().root, &format!("{error:#}"));
             }
         });

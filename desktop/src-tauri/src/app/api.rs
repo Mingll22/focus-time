@@ -521,12 +521,11 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
                 let body: Value = request.body()?;
                 if body == json!({"preview":true}) {
                     let settings = *state.indicator.lock().unwrap();
-                    let status = state.ui_language.lock().unwrap().text("开启", "On");
                     let handle = app.clone();
                     app.run_on_main_thread(move || {
                         use crate::windows::lock_toast::{self, LockKey};
 
-                        if let Err(error) = lock_toast::show(LockKey::Caps, status, settings) {
+                        if let Err(error) = lock_toast::show(LockKey::Caps, true, settings) {
                             super::log(&handle.state::<State>().root, &format!("{error:#}"));
                         }
                     })?;
