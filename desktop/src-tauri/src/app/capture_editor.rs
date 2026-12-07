@@ -3,57 +3,38 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use focus_time_core::timeline::{Creation, Fields, ImageData, MAX_IMAGE_BYTES, PALETTE};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
 
 use crate::windows::{capture, show_error};
 
 use super::{
     State,
     api::{Request, Response},
-    copy,
+    copy, webview,
 };
 
 pub fn show(app: &AppHandle, bytes: Vec<u8>) -> Result<()> {
     let state = app.state::<State>();
     *state.capture.lock().unwrap() = Some(bytes);
-    let dark = state.timeline.option("dark_frame")?.unwrap_or(false);
-    let result = WebviewWindowBuilder::new(app, "capture", WebviewUrl::App("capture.html".into()))
-        .title("Focus Time 截图")
-        .inner_size(1040.0, 760.0)
-        .min_inner_size(580.0, 440.0)
-        .data_directory(state.root.join("webview"))
-        .visible(false)
-        .background_color(super::window_background(dark))
-        .browser_accelerator_keys(false)
-        .on_page_load(move |window, payload| {
-            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                super::show_loaded(window, dark);
+    let result = (|| {
+        let window = webview::build(app, webview::CAPTURE)?;
+        let app = app.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                app.state::<State>().capture.lock().unwrap().take();
             }
-        })
-        .on_navigation(|url| {
-            matches!(url.scheme(), "tauri") || url.host_str() == Some("tauri.localhost")
-        })
-        .build();
-    match result {
-        Ok(window) => {
-            let app = app.clone();
-            window.on_window_event(move |event| {
-                if matches!(event, WindowEvent::Destroyed) {
-                    app.state::<State>().capture.lock().unwrap().take();
-                }
-            });
-            Ok(())
-        }
-        Err(error) => {
-            state.capture.lock().unwrap().take();
-            Err(error.into())
-        }
+        });
+        webview::load(&window)
+    })();
+    if result.is_err() {
+        state.capture.lock().unwrap().take();
     }
+    result
 }
 
 #[tauri::command]
 pub async fn close_capture(window: WebviewWindow) -> std::result::Result<(), String> {
-    if window.label() != "capture" {
+    if window.label() != webview::CAPTURE {
         return Err("请求窗口无效".into());
     }
     window.close().map_err(|error| error.to_string())

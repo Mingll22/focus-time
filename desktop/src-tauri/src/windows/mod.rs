@@ -8,7 +8,9 @@ pub mod startup;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 
-use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    IDRETRY, MB_ICONERROR, MB_OK, MB_RETRYCANCEL, MessageBoxW,
+};
 
 pub fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value
@@ -26,6 +28,17 @@ pub fn show_error(message: &str) {
             wide("Focus Time").as_ptr(),
             MB_OK | MB_ICONERROR,
         );
+    }
+}
+
+pub fn retry_window(cause: &str) -> bool {
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            wide(format!("无法打开主窗口。{cause}")).as_ptr(),
+            wide("Focus Time 窗口错误").as_ptr(),
+            MB_RETRYCANCEL | MB_ICONERROR,
+        ) == IDRETRY
     }
 }
 

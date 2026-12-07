@@ -10,6 +10,8 @@ const paths = {
   settings:'m10 3-1 3-3 1-2-1-2 4 2 2v3l-2 2 2 4 3-1 3 1 1 2h4l1-3 3-1 2 1 2-4-2-2v-3l2-2-2-4-3 1-3-1-1-2zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   pause:'M8 5v14M16 5v14', play:'m8 4 12 8-12 8z', chevron:'m9 5 7 7-7 7', left:'m15 5-7 7 7 7',
   computer:'M3 4h18v13H3zM8 21h8M12 17v4', info:'M12 11v6M12 7v.1M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  palette:'M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 1.4-3.4 1.5 1.5 0 0 1 1-2.6H19c2 0 2-2 2-3a9 9 0 0 0-9-9zM7.5 11h.1M10 7h.1M15 7.5h.1M17.5 11h.1',
+  window:'M3 5h18v14H3zM3 9h18M6 7h.1M9 7h.1',
   calendar:'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 18h2',
   keyboard:'M2 6h20v13H2zM5 10h1M9 10h1M13 10h1M17 10h1M5 13h1M9 13h1M13 13h1M17 13h1M7 16h10',
   wheel:'M7 9a5 5 0 0 1 10 0v7a5 5 0 0 1-10 0zM12 7v5', fire:'M12 2c2 7 8 8 8 14a8 8 0 0 1-16 0c0-4 3-6 4-8 0 4 2 5 3 4 2-3 1-6 1-10z',
@@ -49,6 +51,7 @@ prefs={
   trendStyle:prefs?.trendStyle==='bar'?'bar':'line',
   hourStyle:prefs?.hourStyle==='line'?'line':'bar',
 };
+if(typeof focusDesktop!=='undefined' && focusDesktop) document.documentElement.dataset.desktop='';
 const media=matchMedia('(prefers-color-scheme: dark)');
 function applyPrefs(){
   const root=document.documentElement;
@@ -63,7 +66,8 @@ function applyPrefs(){
 }
 function storePrefs(){try{localStorage.setItem('focus-appearance',JSON.stringify(prefs));}catch{notify('显示偏好无法持久保存，当前页面仍已应用。',true);}applyPrefs();}
 media.addEventListener('change',applyPrefs);applyPrefs();
-const timeText = timestamp => new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:prefs.hour12}).format(new Date(timestamp*1000));
+const timeFormats = [false,true].map(hour12=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12}));
+const timeText = timestamp => timeFormats[Number(prefs.hour12)].format(timestamp*1000);
 const intervalEndText=timestamp=>Math.abs(timestamp-dayDate(addDays(model.selectedDay,1)).getTime()/1000)<.01?(prefs.hour12?'次日凌晨12':'24:00'):timeText(timestamp);
 const tip = text => `data-tip="${escapeHTML(text)}"`;
 const button = (action,text,symbol='',type='soft',extra='') => `<button type="button" class="button ${type}" data-action="${action}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
@@ -71,8 +75,8 @@ const arrow = (action,label,symbol='chevron',extra='') => `<button type="button"
 const panelHead = (title,right='',subtitle='') => `<div class="panel-head"><div class="panel-title"><h2>${title}</h2>${subtitle?`<span class="subtle">${subtitle}</span>`:''}</div>${right}</div>`;
 const settingsSections = [
   ['focus','专注','target'], ['keyboard','键盘','keyboard'], ['mcp','MCP','link'],
-  ['export','导出','download'], ['display','显示','computer'],
-  ...(typeof focusDesktop !== 'undefined' && focusDesktop ? [['desktop','桌面','computer']] : []),
+  ['export','导出','download'], ['display','外观','palette'],
+  ...(typeof focusDesktop !== 'undefined' && focusDesktop ? [['desktop','应用与窗口','window']] : []),
   ['about','关于','info'],
 ];
 
@@ -158,9 +162,10 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
     <section class="panel day-preview" id="day-records">${panelHead('当天记录',timelineLegend())}<div id="timeline"></div><details class="disclosure record-disclosure"><summary>时间片段 <span id="interval-count"></span>${icon('chevron')}</summary>${collectionToolbar('record')}<div id="interval-table" class="table-scroll"></div></details><details class="disclosure"><summary>当日输入与计时说明 ${icon('chevron')}</summary><div id="input-counts"></div><div class="notice-box" id="detail-notice"></div></details></section>
   </div>`;}
 function timelineLegend(){return `<div class="timeline-legend">${[['active','专注工作'],['away','离开/锁屏'],['paused','手动暂停'],['offline','未记录']].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
-function settingsRow(label,control,{labelId='',className=''}={}){
+function settingsRow(label,control,{labelId='',className='',value=''}={}){
   return `<div class="setting-row${className?' '+className:''}">
     <h3${labelId?' id="'+labelId+'"':''}>${label}</h3>
+    ${value}
     ${control}
   </div>`;
 }
@@ -200,7 +205,7 @@ function keyIndicatorMenu(key,title,options){
 function settingsGroup(id,title,description,content,hidden=false){
   return `<section class="settings-group" id="${id}" aria-labelledby="${id}-heading"${hidden?' hidden':''}>
     <header class="settings-group-heading">
-      <h2 id="${id}-heading" tabindex="0" aria-description="${escapeHTML(description)}" ${tip(description)}>${title}</h2>
+      <h2 id="${id}-heading"${description?` tabindex="0" aria-description="${escapeHTML(description)}" ${tip(description)}`:''}>${title}</h2>
     </header>
     ${content}
   </section>`;
@@ -284,7 +289,7 @@ function settingsLayout(){
         `)}
       </section>
       <section data-settings-panel="display" hidden>
-        ${settingsGroup('display-appearance','界面外观','调整当前浏览器里的主题和界面配色。',`
+        ${settingsGroup('display-appearance','界面外观','调整主题和界面配色。',`
           ${settingsRow('主题模式',appearanceOptions('theme',[['system','跟随系统'],['light','浅色'],['dark','深色']]))}
           ${settingsRow('配色',appearanceOptions('palette',[['soft','柔和'],['clear','清亮']]))}
         `)}
@@ -293,20 +298,27 @@ function settingsLayout(){
         `)}
       </section>
       <section data-settings-panel="desktop" hidden>
-        ${settingsGroup('desktop-runtime','Windows 桌面','关闭统计窗口后，Focus Time 会继续在托盘记录。',`
-          ${settingsRow('登录后自动启动', `
+        ${settingsGroup('desktop-runtime','启动与窗口','',`
+          ${settingsRow('开机自启动', `
             <button type="button" class="switch" id="desktop-startup" role="switch" aria-checked="false"
               aria-labelledby="desktop-startup-label" disabled></button>
           `,{labelId:'desktop-startup-label'})}
-          ${settingsRow('浏览器访问', `
+          ${settingsRow('关闭主窗口时', `
+            <div class="segmented" role="group" aria-labelledby="desktop-close-label">
+              <button type="button" data-close-behavior="tray" aria-pressed="false" disabled>继续在托盘记录</button>
+              <button type="button" data-close-behavior="exit" aria-pressed="false" disabled>退出应用</button>
+            </div>
+          `,{labelId:'desktop-close-label',className:'desktop-close-row'})}
+          ${settingsRow('Web 服务', `
             <button type="button" class="switch" id="desktop-browser" role="switch" aria-checked="false"
               aria-labelledby="desktop-browser-label" disabled></button>
-          `,{labelId:'desktop-browser-label'})}
-          <p class="save-feedback" id="desktop-feedback" role="status"></p>
+          `,{labelId:'desktop-browser-label',className:'desktop-value-row desktop-service-row',
+            value:'<span class="subtle desktop-field-value" id="desktop-browser-address" role="status"></span>'})}
         `)}
         ${settingsGroup('desktop-storage','数据与备份','备份包含专注记录、时间轴和受管图片。',`
-          ${settingsRow('数据目录',`<button type="button" id="desktop-open-data" class="button outline">打开目录</button>`)}
-          <p class="subtle desktop-data-path" id="desktop-data-path"></p>
+          ${settingsRow('数据目录',`<button type="button" id="desktop-open-data" class="button outline">打开目录</button>`,{
+            className:'desktop-value-row',value:'<span class="subtle desktop-field-value" id="desktop-data-path"></span>',
+          })}
           ${settingsRow('完整备份',`<button type="button" id="desktop-backup" class="button outline">创建备份</button>`)}
           <p class="save-feedback" id="desktop-backup-feedback" role="status"></p>
         `)}
@@ -349,11 +361,13 @@ function paintSettingsSection(main){
 }
 
 function mountDesktopSettings(panel){
-  const feedback=$('#desktop-feedback',panel);
+  const browserAddress=$('#desktop-browser-address',panel);
   const dataPath=$('#desktop-data-path',panel);
   const backupFeedback=$('#desktop-backup-feedback',panel);
-  void request('/api/desktop/data').then(data=>{dataPath.textContent=data.path;})
-    .catch(error=>{dataPath.textContent=error.message;});
+  void request('/api/desktop/data').then(data=>{
+    dataPath.textContent=data.path;
+    dataPath.title=data.path;
+  }).catch(error=>notify(error.message,true));
   $('#desktop-open-data',panel).addEventListener('click',()=>void request('/api/desktop/data/open',{
     method:'POST',body:'{}',
   }).catch(error=>notify(error.message,true)));
@@ -369,6 +383,27 @@ function mountDesktopSettings(panel){
     }catch(error){backupFeedback.textContent=error.message;}
     finally{backup.disabled=false;}
   });
+  const closeButtons=$$('[data-close-behavior]',panel);
+  async function updateCloseBehavior(behavior){
+    for(const control of closeButtons) control.disabled=true;
+    try{
+      const options=behavior?{method:'POST',body:JSON.stringify({behavior})}:{};
+      const current=await request('/api/desktop/close-behavior',options);
+      for(const control of closeButtons){
+        control.setAttribute('aria-pressed',String(control.dataset.closeBehavior===current.behavior));
+        control.disabled=false;
+      }
+    }catch(error){
+      notify(error.message,true);
+      if(behavior) for(const control of closeButtons) control.disabled=false;
+    }
+  }
+  for(const control of closeButtons){
+    control.addEventListener('click',()=>{
+      if(control.getAttribute('aria-pressed')!=='true') void updateCloseBehavior(control.dataset.closeBehavior);
+    });
+  }
+  void updateCloseBehavior();
   for(const key of ['startup','browser']){
     const control=$('#desktop-'+key,panel);
     const endpoint='/api/desktop/'+key;
@@ -379,10 +414,9 @@ function mountDesktopSettings(panel){
         const data=await request(endpoint,options);
         control.setAttribute('aria-checked',String(data.enabled));
         control.disabled=data.available===false;
-        if(key==='browser' && data.enabled) feedback.textContent='浏览器地址 '+data.url;
-        else if(key==='browser') feedback.textContent='';
+        if(key==='browser') browserAddress.textContent=data.enabled?data.url:'';
       }catch(error){
-        feedback.textContent=error.message;
+        notify(error.message,true);
         if(enabled!==undefined)control.disabled=false;
       }
     }
@@ -766,6 +800,54 @@ function screenshotLayout(){return `
   </dialog>
   <dialog class="screenshot-viewer" id="screenshot-viewer" aria-label="查看截图"></dialog>`;}
 
+const screenshotScripts = new Map();
+function loadScreenshotScript(path, isAvailable) {
+  if (!screenshotScripts.has(path)) {
+    const script = document.createElement('script');
+    script.src = path;
+    const loaded = new Promise((resolve, reject) => {
+      const failed = () => {
+        script.remove();
+        screenshotScripts.delete(path);
+        reject(new Error(`无法加载 ${path}`));
+      };
+      script.onerror = failed;
+      script.onload = () => isAvailable() ? resolve() : failed();
+    });
+    screenshotScripts.set(path, loaded);
+    document.head.append(script);
+  }
+  return screenshotScripts.get(path);
+}
+
+async function loadScreenshotView(main) {
+  const showState = (title, message = '', retry = false) => {
+    main.innerHTML = pageHeading('截图') + `<section class="panel workspace-fill">${emptyState(title,message,'camera')}${retry?button('retry-screenshots','重试','refresh'):''}</section>`;
+    if (retry) $('[data-action="retry-screenshots"]',main).onclick = () => void loadScreenshotView(main);
+  };
+  showState('正在加载截图时间轴');
+  try {
+    await Promise.all([
+      loadScreenshotScript('/screenshot_editor.js', () => typeof mountScreenshotViewer === 'function'),
+      loadScreenshotScript('/vendor/markdown-it.js', () => typeof window.markdownit === 'function'),
+      loadScreenshotScript('/draft.js', () => typeof mountScreenshotTimeline === 'function'),
+    ]);
+    if (model.view !== 'draft' || screenshotNodes) return;
+    main.innerHTML = screenshotLayout();
+    screenshotTimeline = mountScreenshotTimeline(main,{
+      request,notify,escapeHTML,emptyState,timeText,icon,confirmAction,
+      openDateRange:(selected,onApply)=>openRange({
+        initial:selected??{start:model.today,end:model.today}, showPresets:false, maxDays:Infinity,
+        apply:(_range,start,end)=>onApply({start,end}),
+      }),
+    });
+    screenshotNodes = [...main.childNodes];
+  } catch (error) {
+    console.error('截图时间轴加载失败', error);
+    if (model.view === 'draft') showState('截图时间轴加载失败',error.message,true);
+  }
+}
+
 function renderShell(){
   hideTip();
   const main=$('#main');
@@ -773,15 +855,7 @@ function renderShell(){
   const rangeValue=document.activeElement.closest('[data-action=range]')?.dataset.value;
   if(model.view==='draft'){
     if(!screenshotNodes){
-      main.innerHTML=screenshotLayout();
-      screenshotNodes=[...main.childNodes];
-      screenshotTimeline=mountScreenshotTimeline(main,{
-        request,notify,escapeHTML,emptyState,timeText,icon,confirmAction,
-        openDateRange:(selected,onApply)=>openRange({
-          initial:selected??{start:model.today,end:model.today}, showPresets:false, maxDays:Infinity,
-          apply:(_range,start,end)=>onApply({start,end}),
-        }),
-      });
+      if(main.dataset.view!=='draft') void loadScreenshotView(main);
     }else if(main.dataset.view!=='draft'){
       main.replaceChildren(...screenshotNodes);
       void screenshotTimeline.refresh();
@@ -801,7 +875,7 @@ function renderShell(){
     if(selected)el.setAttribute('aria-current','page');
     else el.removeAttribute('aria-current');
   });
-  applyPrefs();paint();
+  paint();
   if(dateAction){
     const button=$(`.records-picker [data-action="${dateAction}"]:enabled`)||$('.records-picker .date-button');
     button?.focus({preventScroll:true});
@@ -1182,11 +1256,17 @@ function updateDataErrors(jobs){
   model.reportError=Object.keys(jobs).some(key=>dataErrors.get(key));
 }
 function cancelDataRequests(){
+  cancelDataPaint();
   loadGeneration++;
   for(const pending of dataRequests.values())pending.controller.abort();
   dataRequests.clear();
 }
-async function loadData({refresh=false,force=false}={}){
+let dataPaintFrame=0;
+function cancelDataPaint(){
+  if(dataPaintFrame) cancelAnimationFrame(dataPaintFrame);
+  dataPaintFrame=0;
+}
+async function loadData({refresh=false,force=false,rebuild=false}={}){
   const generation=++loadGeneration,jobs=dataPlan(),urls=new Set(Object.values(jobs));
   for(const [url,pending] of dataRequests){
     if(!urls.has(url)){pending.controller.abort();dataRequests.delete(url);}
@@ -1196,7 +1276,10 @@ async function loadData({refresh=false,force=false}={}){
     const live=url.includes(`end=${model.today}`)||url.includes(`date=${model.today}`);
     return force||!model[key]||dataErrors.get(key)||dataRequests.has(url)||refresh&&live;
   });
-  updateDataErrors(jobs);paint();
+  updateDataErrors(jobs);
+  cancelDataPaint();
+  if(rebuild) renderShell();
+  else paint();
   await Promise.allSettled(work.map(async([key,url])=>{
     let pending=dataRequests.get(url);
     if(!pending){
@@ -1213,7 +1296,11 @@ async function loadData({refresh=false,force=false}={}){
       if(generation!==loadGeneration||pending.controller.signal.aborted)return;
       dataErrors.set(key,true);
     }
-    updateDataErrors(jobs);paint();
+    updateDataErrors(jobs);
+    if(!dataPaintFrame) dataPaintFrame=requestAnimationFrame(()=>{
+      dataPaintFrame=0;
+      paint();
+    });
   }));
 }
 async function refreshStatus(){
@@ -1258,8 +1345,7 @@ async function route(){
   }
   cancelEventRequest();
   model.selectedSegment=null;model.events=[];model.day=null;model.dayReport=null;
-  renderShell();
-  await Promise.all([loadData(),model.view==='behavior'?loadEvents(true):null]);
+  await Promise.all([loadData({rebuild:true}),model.view==='behavior'?loadEvents(true):null]);
 }
 function selectDay(day){
   if(model.view==='analysis'){
@@ -1338,13 +1424,25 @@ function collectionToolbar(kind){
   return `<div class="collection-toolbar"><label class="search-field">${icon('search')}<input id="${kind}-search" type="search" value="${escapeHTML(model[kind+'Query'])}" placeholder="${isRecord?'搜索时间或状态':'搜索当前事件、按键'}" aria-label="${isRecord?'搜索时间片段':'搜索当前事件'}" autocomplete="off"></label><details class="filter-menu"><summary>${icon('filter')}<span id="${kind}-filter-label">${options.find(([v])=>v===model[kind+'Filter'])[1]}</span></summary><div class="filter-options" role="group" aria-label="${isRecord?'状态筛选':'事件筛选'}">${options.map(([value,label])=>`<button data-action="collection-filter" data-kind="${kind}" data-value="${value}" aria-pressed="${model[kind+'Filter']===value}">${label}${icon('check')}</button>`).join('')}</div></details></div>`;
 }
 function paintRecordTable(){
-  if(!$('#interval-table'))return;
-  if(!model.day){markup('#interval-table',emptyState(model.reportError?'记录未能加载':'正在读取记录',''));return;}
+  const disclosure=$('.record-disclosure');
+  if(!disclosure)return;
+  if(!model.day){
+    markup('#interval-count','');
+    if(disclosure.open) markup('#interval-table',emptyState(model.reportError?'记录未能加载':'正在读取记录',''));
+    return;
+  }
   const query=model.recordQuery.trim().toLowerCase();
   const rows=model.day.intervals.map((r,i)=>({...r,index:i})).filter(r=>(model.recordFilter==='all'||r.kind===model.recordFilter||(model.recordFilter==='away'&&r.kind==='locked'))&&(!query||`${labels[r.kind]} ${timeText(r.start)} ${intervalEndText(r.end)} ${fmt(r.end-r.start)}`.toLowerCase().includes(query)));
   markup('#interval-count',`${rows.length} / ${model.day.intervals.length} 个片段`);
+  if(!disclosure.open){
+    markup('#interval-table','');
+    return;
+  }
   markup('#interval-table',rows.length?`<table><thead><tr><th>状态</th><th>开始</th><th>结束</th><th>时长</th><th><span class="sr-only">操作</span></th></tr></thead><tbody>${rows.map(r=>`<tr class="${r.index===model.selectedSegment?'selected':''}" data-action="segment" data-index="${r.index}"><td>${dot(r.kind)}${labels[r.kind]}</td><td>${timeText(r.start)}</td><td>${intervalEndText(r.end)}</td><td>${fmt(r.end-r.start)}</td><td><button class="link-button" data-action="segment" data-index="${r.index}" data-focus="row-${r.index}" aria-label="查看第${r.index+1}段详情">详情 ${icon('chevron')}</button></td></tr>`).join('')}</tbody></table>`:emptyState('没有匹配的时间片段','试试其他时间、状态，或清空搜索条件。','search'));
 }
+document.addEventListener('toggle',event=>{
+  if(event.target.matches('.record-disclosure')) paintRecordTable();
+},true);
 function openSegment(){
   openDialog('片段详情',`<div id="segment-detail"></div><div class="dialog-actions">${button('segment-prev','上一片段','left','quiet')}${button('segment-next','下一片段','chevron','soft')}</div>`);paintSegment();
 }
@@ -1551,4 +1649,11 @@ async function statusLoop(){clearTimeout(statusTimer);if(document.hidden)return;
 async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();if(model.view==='behavior'&&model.range!=='custom')void loadEvents(true);}if(model.view==='draft')await screenshotTimeline?.refreshVisible();else if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
 document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clearTimeout(reportTimer);if(document.hidden){cancelDataRequests();}else{void statusLoop();void reportLoop();}});
 addEventListener('hashchange',()=>void route());
-void route();void statusLoop();reportTimer=setTimeout(reportLoop,15000);
+void route().catch(error => {
+  window.focusStartupError = error.message;
+  console.error('Focus Time 页面初始化失败', error);
+});
+void statusLoop();
+reportTimer=setTimeout(reportLoop,15000);
+window.focusWindowMounted = Boolean($('#main').dataset.view);
+if (window.focusWindowMounted) focusWindowReady();
