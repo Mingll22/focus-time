@@ -634,7 +634,7 @@ function screenshotLayout(){return `
           ${screenshotButton('copy-batch',focusText("复制所选"),'copy','disabled hidden')}
           ${screenshotButton('export',focusText("导出所选"),'download','disabled hidden')}
           <div id="screenshot-search-slot" class="screenshot-search-slot">
-            <div class="screenshot-search-control">
+            <div class="screenshot-search-control focus-field">
               <label id="screenshot-search-field" class="search-field" hidden>
                 <input id="screenshot-search" type="text" role="searchbox" inputmode="search" aria-label="${focusText("搜索备注或涂鸦文字")}" placeholder="${focusText("搜索备注或涂鸦文字")}" maxlength="2000">
               </label>
@@ -673,7 +673,7 @@ function screenshotLayout(){return `
                 </div>
               </div>
               <div id="screenshot-tag-filter-area" class="screenshot-tag-filter">
-                <div class="screenshot-tag-filter-field screenshot-search-control">
+                <div class="screenshot-tag-filter-field screenshot-search-control focus-field">
                   <label class="search-field">${icon('tag')}
                     <input id="screenshot-tag-filter" type="text" role="combobox" inputmode="search"
                       aria-label="${focusText("按标签筛选")}" aria-autocomplete="list" aria-expanded="false"
@@ -782,7 +782,7 @@ function screenshotLayout(){return `
   <input type="file" id="screenshot-files" accept="image/png,image/jpeg,image/gif,image/bmp,.bmp" hidden>
   <dialog class="screenshot-tag-dialog" id="screenshot-tag-dialog" aria-label="${focusText("标签管理")}">
     <div class="screenshot-tag-head">
-      <label class="search-field screenshot-tag-search">${icon('search')}
+      <label class="search-field screenshot-tag-search focus-field">${icon('search')}
         <input id="screenshot-tag-search" type="search" aria-label="${focusText("搜索标签")}" placeholder="${focusText("搜索标签")}" maxlength="64">
       </label>
       <div class="screenshot-actions screenshot-tag-head-actions">
@@ -791,7 +791,7 @@ function screenshotLayout(){return `
       </div>
     </div>
     <div class="screenshot-tag-list" id="screenshot-tag-list">
-      <div class="screenshot-tag-row screenshot-tag-option screenshot-tag-new-row" id="screenshot-tag-new-row" hidden>
+      <div class="screenshot-tag-row screenshot-tag-option screenshot-tag-new-row focus-field" id="screenshot-tag-new-row" hidden>
         <input type="checkbox" id="screenshot-tag-new-selected" class="sr-only" aria-label="${focusText("保存并关联新标签")}" disabled>
         <label class="screenshot-tag-mark" for="screenshot-tag-new-selected" aria-hidden="true">${icon('check')}</label>
         <input type="text" id="screenshot-tag-new-name" aria-label="${focusText("新标签名称")}" placeholder="${focusText("输入新标签名称")}" maxlength="64">
@@ -1452,7 +1452,7 @@ function paintEvents(){
 
 function collectionToolbar(kind){
   const isRecord=kind==='record',options=isRecord?[['all',focusText("全部状态")],['active',focusText("专注")],['away',focusText("离开 / 锁屏")],['paused',focusText("暂停")],['offline',focusText("未记录")],['unknown',focusText("采集异常")]]:[['all',focusText("全部事件")],['keyboard',focusText("键盘")],['mouse',focusText("鼠标")]];
-  return `<div class="collection-toolbar"><label class="search-field">${icon('search')}<input id="${kind}-search" type="search" value="${escapeHTML(model[kind+'Query'])}" placeholder="${isRecord?focusText("搜索时间或状态"):focusText("搜索当前事件、按键")}" aria-label="${isRecord?focusText("搜索时间片段"):focusText("搜索当前事件")}" autocomplete="off"></label><details class="filter-menu"><summary>${icon('filter')}<span id="${kind}-filter-label">${options.find(([v])=>v===model[kind+'Filter'])[1]}</span></summary><div class="filter-options" role="group" aria-label="${isRecord?focusText("状态筛选"):focusText("事件筛选")}">${options.map(([value,label])=>`<button data-action="collection-filter" data-kind="${kind}" data-value="${value}" aria-pressed="${model[kind+'Filter']===value}">${label}${icon('check')}</button>`).join('')}</div></details></div>`;
+  return `<div class="collection-toolbar"><label class="search-field focus-field">${icon('search')}<input id="${kind}-search" type="search" value="${escapeHTML(model[kind+'Query'])}" placeholder="${isRecord?focusText("搜索时间或状态"):focusText("搜索当前事件、按键")}" aria-label="${isRecord?focusText("搜索时间片段"):focusText("搜索当前事件")}" autocomplete="off"></label><details class="filter-menu"><summary>${icon('filter')}<span id="${kind}-filter-label">${options.find(([v])=>v===model[kind+'Filter'])[1]}</span></summary><div class="filter-options" role="group" aria-label="${isRecord?focusText("状态筛选"):focusText("事件筛选")}">${options.map(([value,label])=>`<button data-action="collection-filter" data-kind="${kind}" data-value="${value}" aria-pressed="${model[kind+'Filter']===value}">${label}${icon('check')}</button>`).join('')}</div></details></div>`;
 }
 function paintRecordTable(){
   const disclosure=$('.record-disclosure');
