@@ -29,6 +29,10 @@ from .windows_draft import HOTKEY_TEXT, KEY_INDICATOR_DEFAULTS, WindowsDrafts
 ROOT = Path(__file__).resolve().parent.parent
 
 
+class RequestTooLarge(ValueError):
+    pass
+
+
 class Collector:
     def __init__(self, tracker):
         self.tracker, self.native = tracker, WindowsActivity()
@@ -364,8 +368,10 @@ class Handler(BaseHTTPRequestHandler):
         if len(lengths) > 1 or self.headers.get("Transfer-Encoding"):
             raise ValueError("请求体长度无效")
         length = int(lengths[0]) if lengths else 0
-        if not 0 <= length <= limit:
-            raise ValueError("请求体过大")
+        if length < 0:
+            raise ValueError("请求体长度无效")
+        if length > limit:
+            raise RequestTooLarge("请求体过大")
         body = self.rfile.read(length)
         if len(body) != length:
             raise ValueError("请求体不完整")
@@ -400,8 +406,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.json(drafts.replace_image(node_id, data, expected_version=version, marks=marks))
             return
+        if path == "/api/draft/uploads":
+            if content_type not in UPLOAD_TYPES:
+                self.json({"error": "须使用支持的图片类型"}, 415)
+                return
+            filename = params.get("filename", [""])[0]
+            if not filename:
+                raise ValueError("缺少图片文件名")
+            upload_id = drafts.stage_upload(self.read_body(MAX_IMAGE_BYTES), filename, content_type)
+            self.json({"upload_id": upload_id})
+            return
         if path == "/api/draft/import" and content_type in UPLOAD_TYPES:
-            name = params.get("name", [""])[0]
+            name = params.get("filename", params.get("name", [""]))[0]
             note = self.headers.get("X-Focus-Note")
             self.json(drafts.import_bytes(self.read_body(MAX_IMAGE_BYTES), name, content_type, node_id=node_id,
                                           note=unquote(note, errors="strict") if note is not None else None))
@@ -410,7 +426,12 @@ class Handler(BaseHTTPRequestHandler):
             message = "仅接受 JSON 或支持的图片类型" if path == "/api/draft/import" else "仅接受 application/json"
             self.json({"error": message}, 415)
             return
-        body_limits = {"/api/draft/hotkey": 4096, "/api/draft/import": 1024 * 1024}
+        body_limits = {
+            "/api/draft/hotkey": 4096,
+            "/api/draft/import": 1024 * 1024,
+            "/api/draft/timeline/create": 512 * 1024,
+            "/api/draft/timeline/note": 512 * 1024,
+        }
         body = self.read_json(body_limits.get(path, 32 * 1024))
         if path == "/api/draft/mcp":
             if set(body) == {"enabled"} and type(body["enabled"]) is bool:
@@ -423,9 +444,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请求体须包含有效的 enabled 和工具名称")
             self.json(self.mcp_settings(drafts, token))
         elif path == "/api/draft/import":
-            self.json(drafts.import_path(body.get("path"), node_id=node_id, note=body.get("note")))
+            tags = {"tag_ids": body.get("tag_ids"), "new_tag_name": body.get("new_tag_name")}
+            if node_id is not None and any(value is not None for value in tags.values()):
+                raise ValueError("请通过记录标签接口修改已有记录的标签")
+            self.json(drafts.import_path(body.get("path"), node_id=node_id, note=body.get("note"), **tags))
         elif path == "/api/draft/timeline/create":
-            self.json(drafts.create_note(body.get("note", "")))
+            note = body.get("note", "")
+            tags = {"tag_ids": body.get("tag_ids"), "new_tag_name": body.get("new_tag_name")}
+            if body.get("upload_id") is not None:
+                self.json(drafts.create_from_upload(body["upload_id"], note, **tags))
+            else:
+                self.json(drafts.create_note(note, **tags))
         elif path == "/api/draft/tags":
             if (set(body) - {"id", "name", "color"} or
                     any(not isinstance(body[key], str) for key in body)):
@@ -498,16 +527,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": "仅接受 application/json"}, 415)
                 return
             body = self.read_json(4096)
-            if self.path == "/api/settings":
+            if path.path == "/api/settings":
                 self.json(self.server.collector.configure(body) if self.server.collector else self.server.tracker.configure(body))
-            elif self.path in ("/api/pause", "/api/resume"):
-                value = self.path == "/api/pause"
+            elif path.path in ("/api/pause", "/api/resume"):
+                value = path.path == "/api/pause"
                 if self.server.collector:
                     self.json(self.server.collector.pause(value))
                 else:
                     self.server.tracker.set_paused(value)
                     self.json(self.server.tracker.status(time.time()))
-            elif self.path == "/api/stop":
+            elif path.path == "/api/stop":
                 self.json({"stopping": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
             else:
@@ -519,6 +548,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": str(exc)}, 409)
         except DraftImageMissing as exc:
             self.json({"error": str(exc)}, 404)
+        except RequestTooLarge as exc:
+            self.json({"error": str(exc)}, 413)
         except (ValueError, TypeError) as exc:
             self.json({"error": str(exc)}, 400)
         except (BrokenPipeError, ConnectionResetError):

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 
 from .drafts import (
-    IMAGE_TYPES, MAX_NOTE_CHARS, MAX_TAG_CHARS, TAG_COLOR_PATTERN,
+    IMAGE_TYPES, MAX_KEYWORD_CHARS, MAX_NOTE_CHARS, MAX_TAG_CHARS, TAG_COLOR_PATTERN,
     DraftDeleteError, DraftImageConflict, DraftImageMissing, DraftNoteConflict,
 )
 from .tracker import TZ
@@ -68,7 +68,7 @@ TOOL = {
             "has_note": {"type": "boolean",
                          "description": "true 仅返回有非空白备注的记录，false 仅返回无备注或备注纯空白的记录。省略时不限。"},
             "unread": {"type": "boolean", "description": "筛选未读或已读节点。省略时不限。"},
-            "keyword": {"type": "string", "maxLength": MAX_NOTE_CHARS,
+            "keyword": {"type": "string", "maxLength": MAX_KEYWORD_CHARS,
                         "description": "匹配备注或任一文本涂鸦包含的文字，忽略关键词首尾空白和 ASCII 大小写。可与日期、编号及是否有备注组合。"},
             "tag": {"type": "string", "maxLength": MAX_TAG_CHARS, "description": "匹配包含该文字的任一标签名，忽略英文大小写与首尾空白。留空时查询全部标签和无标签记录。"},
             "before": {"type": "string", "description": "Cursor returned by a prior call with the same filters."},
@@ -87,7 +87,8 @@ CREATE = {
     "name": "create_screenshot_timeline_node", "title": "新建截图时间轴节点",
     "description": "新建备注或图片节点，可指定带时区的创建时间。",
     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-        "note": {"type": "string", "maxLength": MAX_NOTE_CHARS, "description": "备注文本，最多 2000 字符。"},
+        "note": {"type": "string", "maxLength": MAX_NOTE_CHARS,
+                 "description": f"备注文本，最多 {MAX_NOTE_CHARS:,} 字符。"},
         "created_at": {"type": "string", "description": "带明确时区偏移的 RFC3339 时间；省略时使用当前时间。"},
         "idempotency_key": {"type": "string", "minLength": 1, "maxLength": MAX_IDEMPOTENCY_KEY_CHARS,
                             "description": "为一次新建生成唯一键；只在以相同内容重试该请求时复用。"},
@@ -231,8 +232,8 @@ def list_timeline(drafts, arguments, url):
     if "sequence" in arguments:
         sequence = _sequence(sequence)
     keyword = arguments.get("keyword", "")
-    if not isinstance(keyword, str) or len(keyword) > MAX_NOTE_CHARS:
-        raise ValueError(f"keyword 须为不超过 {MAX_NOTE_CHARS} 个字符的文本")
+    if not isinstance(keyword, str) or len(keyword) > MAX_KEYWORD_CHARS:
+        raise ValueError(f"keyword 须为不超过 {MAX_KEYWORD_CHARS} 个字符的文本")
     tag = arguments.get("tag", "")
     if not isinstance(tag, str):
         raise ValueError("tag 须为文本")

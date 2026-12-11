@@ -91,7 +91,7 @@ let loadGeneration=0,statusGeneration=0,notifyTimer,statusTimer,reportTimer,acti
 const renderedMarkup = new WeakMap();
 function markup(selector,html){const el=$(selector);if(!el||renderedMarkup.get(el)===html)return;renderedMarkup.set(el,html);const active=document.activeElement;const key=el.contains(active)?active.dataset.focus:null;el.innerHTML=html;if(key){const target=$$('[data-focus]',el).find(n=>n.dataset.focus===key);target?.focus({preventScroll:true});}}
 function notify(message,error=false){clearTimeout(notifyTimer);const el=$('#notification');el.textContent=message;el.className=`notification${error?' error':''}`;el.hidden=false;notifyTimer=setTimeout(()=>el.hidden=true,error?8000:3500);}
-async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await (typeof focusFetch === 'function' ? focusFetch : fetch)(path,{...options,signal:controller.signal,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.error||focusText("请求失败 ({0})", (res.status)));}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
+async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await (typeof focusFetch === 'function' ? focusFetch : fetch)(path,{...options,signal:controller.signal,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});if(!res.ok){const body=await res.json().catch(()=>({}));throw Object.assign(new Error(body.error||focusText("请求失败 ({0})", (res.status))),{status:res.status});}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
 const reportURL=(a,b)=>`/api/report?start=${a}&end=${b}`;
 function comparison(field){if(!model.summary||!model.prior)return '';const before=model.prior[field],now=model.summary[field];if(!model.prior.days.some(d=>d.observed_seconds>0))return `<span>${focusText("上期无记录")}</span>`;if(field==='active_days'){const change=now-before;return `<span class="comparison ${change<0?'negative':''}">${focusText("{0}{1} 天", (change>0?'+':''), (change))}</span><span>${focusText("较上期")}</span>`;}if(!before)return `<span>${focusText("上期无专注")}</span>`;const pct=Math.round((now-before)/before*100);return `<span class="comparison ${pct<0?'negative':''}">${pct>0?'↑ +':pct<0?'↓ ':''}${pct}%</span><span>${focusText("较上期")}</span>`;}
 function pageHeading(title,controls=''){
@@ -754,7 +754,7 @@ function screenshotLayout(){return `
               aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" hidden></div>
             <div class="screenshot-note-field">
               <label for="screenshot-note" class="sr-only">${focusText("备注")}</label>
-              <textarea id="screenshot-note" maxlength="2000" rows="2" placeholder="${focusText("添加备注")}"
+              <textarea id="screenshot-note" rows="2" placeholder="${focusText("添加备注")}"
                 aria-describedby="screenshot-note-status"></textarea>
               <div class="screenshot-note-reading" id="screenshot-note-reading" hidden>
                 <article id="screenshot-note-reader" aria-label="${focusText("Markdown 备注")}" tabindex="0"></article>
@@ -787,7 +787,6 @@ function screenshotLayout(){return `
       </label>
       <div class="screenshot-actions screenshot-tag-head-actions">
         ${screenshotButton('tag-close',focusText("关闭标签窗口"),'close')}
-        ${screenshotButton('tag-save',focusText("保存标签"),'save','hidden')}
       </div>
     </div>
     <div class="screenshot-tag-list" id="screenshot-tag-list">
@@ -795,7 +794,7 @@ function screenshotLayout(){return `
         <input type="checkbox" id="screenshot-tag-new-selected" class="sr-only" aria-label="${focusText("保存并关联新标签")}" disabled>
         <label class="screenshot-tag-mark" for="screenshot-tag-new-selected" aria-hidden="true">${icon('check')}</label>
         <input type="text" id="screenshot-tag-new-name" aria-label="${focusText("新标签名称")}" placeholder="${focusText("输入新标签名称")}" maxlength="64">
-        ${icon('plus')}
+        ${screenshotButton('tag-add-new',focusText("添加标签"),'plus','disabled')}
       </div>
       <div id="screenshot-tag-existing"></div>
     </div>
@@ -999,7 +998,8 @@ function paintStatus(){
   const actionLabel=unavailable?focusText("重试连接"):paused?focusText("继续记录"):focusText("暂停记录");
   markup('#global-action',icon(unavailable?'refresh':paused?'play':'pause'));
   action.parentElement.dataset.state=state;
-  $('#recording-state').textContent=title;
+  const recordingState=$('#recording-state');
+  if(recordingState.textContent!==title)recordingState.textContent=title;
   action.dataset.action=unavailable?'retry':'toggle';
   action.dataset.tip=connecting?title:`${title} · ${actionLabel}`;
   action.setAttribute('aria-label',connecting?focusText("正在连接采集服务"):`${title}，${actionLabel}`);
@@ -1677,7 +1677,18 @@ document.addEventListener('keydown',e=>{
   if(el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();if(el.dataset.action)el.dispatchEvent(new MouseEvent('click',{bubbles:true}));else showTip(el);}
   if(el&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();const bars=$$('[role="button"]',el.closest('svg')),index=bars.indexOf(el);bars[Math.max(0,Math.min(bars.length-1,index+(e.key==='ArrowRight'?1:-1)))].focus();}
 });
-async function statusLoop(){clearTimeout(statusTimer);if(document.hidden)return;if(!actionBusy)await refreshStatus();statusTimer=setTimeout(statusLoop,2500);}
+let pollingStatus=false;
+async function statusLoop(){
+  clearTimeout(statusTimer);
+  if(document.hidden||pollingStatus)return;
+  pollingStatus=true;
+  try{
+    if(!actionBusy)await refreshStatus();
+  }finally{
+    pollingStatus=false;
+    if(!document.hidden)statusTimer=setTimeout(statusLoop,30000);
+  }
+}
 async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();if(model.view==='behavior'&&model.range!=='custom')void loadEvents(true);}if(model.view==='draft')await screenshotTimeline?.refreshVisible();else if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
 document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clearTimeout(reportTimer);if(document.hidden){cancelDataRequests();}else{void statusLoop();void reportLoop();}});
 addEventListener('hashchange',()=>void route());

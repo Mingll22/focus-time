@@ -28,6 +28,15 @@
 
 Windows 主窗口通过 Tauri 内部调用 `POST /api/desktop/language`，请求体传入 `{"language":"zh-CN"}` 或 `{"language":"en"}`。语言随本机数据目录保存。本机 Web 服务的浏览器语言由浏览器单独保存。
 
+| Windows 主窗口内部接口 | 作用 |
+| --- | --- |
+| `GET /api/desktop/browser` / `POST /api/desktop/browser` | 读取本机网页地址，或提交 `{"enabled":true}` 启用网页访问 |
+| `GET /api/desktop/startup` / `POST /api/desktop/startup` | 读取登录自启状态，或提交 `{"enabled":true}` 启用自启 |
+| `GET /api/desktop/close-behavior` / `POST /api/desktop/close-behavior` | 读取或更新关闭主窗时的行为 |
+| `POST /api/desktop/frame` | 提交 `{"dark":true}` 应用深色标题栏 |
+| `GET /api/desktop/data` | 查询当前实例的数据目录 |
+| `POST /api/desktop/data/open` / `POST /api/desktop/data/backup` | 在资源管理器中打开数据目录，或通过文件夹选择窗口备份 |
+
 ### 截图时间轴与设置
 
 | 接口 | 用途 |
@@ -35,11 +44,12 @@ Windows 主窗口通过 Tauri 内部调用 `POST /api/desktop/language`，请求
 | `GET /api/draft/timeline?before=...` | 读取时间倒序截图和备注，记录含持久递增的 `sequence`，同时返回 Windows 桌面桥接状态。用 `next_before` 继续翻页，`limit` 默认 30，最多 100。可同时传 `start`、`end`（含首尾的北京时间 `YYYY-MM-DD`）筛选日期，`q` 匹配备注或任一图片文字标注的字面子串（忽略 ASCII 大小写），`has_note=true` 或 `has_note=false` 筛选有无非空白备注。可传 `unread=true` 或 `unread=false` 筛选未读或已读，省略时不限。`tag` 筛选标签名子串，`tag_id` 匹配指定标签。记录返回 `unread`、`note_revision` 和 `tags`，标签对象含 `id`、`name` 和 `color` |
 | `GET /api/draft/tags` / `POST /api/draft/tags` | 列出标签及常用配色 `palette`，或提交 `name` 创建、带 `id` 更新名称或颜色。`color` 使用 `#RRGGBB`。新建时省略颜色会优先分配未使用的颜色，修改时省略会保留已存颜色 |
 | `POST /api/draft/tags/delete` / `POST /api/draft/timeline/tags` | 按 `id` 删除标签，或用记录 `id` 和 `tag_ids` 保存记录的完整标签集合。传空列表清除关联，可同时提供 `new_tag_name` 创建并关联标签 |
-| `POST /api/draft/timeline/create` | 接收 `{"note":"…"}`，新建可稍后附图的文字记录，备注须有非空白内容 |
-| `POST /api/draft/import` | 接收 `{"path":"…"}` 或原始图片字节，可在查询中提供 `name`。指定 `id` 时添加到已有文字记录。JSON 可包含 `note`，图片字节上传可用 `X-Focus-Note` 传递百分号编码的备注，随图片一并保存。新建图片记录可明确传空备注 |
+| `POST /api/draft/timeline/create` | 接收 `{"note":"…"}`，新建时间轴记录。可传 `tag_ids` 和 `new_tag_name`，有 `upload_id` 时与草稿图片一起保存。至少提供图片或非空白备注。同一临时编号与相同内容重试时返回原记录 |
+| `POST /api/draft/import` | 导入本机 `{"path":"…"}` 或原始图片字节。二进制请求可在查询中提供 `filename`，兼容旧 `name` 和 `X-Focus-Note`。指定 `id` 时为已有文字记录附图。用路径新建时，JSON 可附带 `note`、`tag_ids`、`new_tag_name` |
+| `POST /api/draft/uploads?filename=…` | 以 PNG、JPEG、GIF 或 BMP MIME 和原始图片字节上传至草稿区，单张最多 24 MiB。返回 `upload_id`，在新建记录时提交。临时编号有效期 15 分钟，不能作为图片地址使用。进程重启后，浏览器可从本地草稿重新上传 |
 | `GET /api/draft/images/<id>` | 读取受管图片 |
 | `GET /api/draft/hotkey` / `POST /api/draft/hotkey` | 查询截图快捷键状态，或提交 `{"hotkey":"Ctrl+Alt+S"}` 即时重新注册 |
-| `POST /api/draft/timeline/note` | 接收 `{"id":"…","note":"…"}`，保存节点备注 |
+| `POST /api/draft/timeline/note` | 接收 `{"id":"…","note":"…"}`，保存节点备注，上限 20,000 个字符。新建、图片备注及 MCP 写入使用相同上限 |
 | `GET /api/draft/timeline/editor?id=…&v=…` | 读取该版本的标注对象和底图 MIME。编辑器用 `GET /api/draft/images/<id>?editor=…` 读取对应底图 |
 | `POST /api/draft/timeline/image?id=…&v=…` | 接收 `image/png` 替换图片，或以 JSON 提交 Base64 `png` 和 `marks` 保存可编辑涂鸦。节点 ID、时间和备注保持原值。带 `v` 时校验版本，初始版本为 `0`，并发编辑返回 `409` |
 | `POST /api/draft/timeline/delete` | 接收 `{"id":"…"}`，删除节点及受管图片 |
@@ -48,6 +58,8 @@ Windows 主窗口通过 Tauri 内部调用 `POST /api/desktop/language`，请求
 | `GET /api/draft/key-indicator` / `POST /api/draft/key-indicator` | 查询或保存 Windows 锁定键提示设置，提交 `{"preview":true}` 显示预览 |
 | `GET /api/draft/mcp` / `POST /api/draft/mcp` | 查询本机 MCP 配置，提交 `{"enabled":true}` 或 `{"enabled":false}` 管理服务，带 `tool` 时切换指定工具。启用后响应包含授权值 |
 | `POST /mcp` | 已启用时接受带 Bearer 授权值的 Streamable HTTP 请求，见下方工具说明 |
+
+HTTP 请求格式不支持时返回 `415`，请求体超出容量时返回 `413`，响应提供 `error`。
 
 ## 截图时间轴 MCP
 

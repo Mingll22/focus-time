@@ -115,6 +115,35 @@ class DraftApiTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_new_draft_upload_commits_image_long_note_and_tags_together(self):
+        upload_path = "/api/draft/uploads?filename=fixture.png"
+        status, body, _ = self.request("POST", upload_path, png(), {"Content-Type": "image/png"})
+        self.assertEqual(status, 200, body)
+        upload_id = json.loads(body)["upload_id"]
+        self.assertEqual(self.timeline()["items"], [])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+        self.assertEqual(self.request("GET", f"/api/draft/images/{upload_id}")[0], 404)
+
+        note = "备注🙂" * 6666 + "完毕"
+        path = "/api/draft/timeline/create"
+        args = {"upload_id": upload_id, "note": note, "new_tag_name": "草稿标签"}
+        self.assertEqual(self.request("POST", path, {**args, "note": note + "超"})[0], 400)
+        self.assertEqual(self.request("POST", path, {**args, "tag_ids": ["0" * 32]})[0], 400)
+        self.assertEqual(self.timeline()["items"], [])
+        self.assertEqual(self.drafts.list_tags(), [])
+        self.assertEqual(list(self.drafts.images.iterdir()), [])
+
+        status, body, _ = self.request("POST", path, args)
+        self.assertEqual(status, 200, body)
+        saved = json.loads(body)
+        self.assertEqual(saved["note"], note)
+        self.assertEqual([tag["name"] for tag in saved["tags"]], ["草稿标签"])
+        self.assertEqual(saved["name"], "fixture.png")
+        self.assertEqual(self.request("GET", saved["url"])[:2], (200, png()))
+        self.assertEqual(json.loads(self.request("POST", path, args)[1])["id"], saved["id"])
+        self.assertEqual(self.request("POST", path, {**args, "note": "different"})[0], 400)
+        self.assertEqual(len(self.timeline()["items"]), 1)
+
     def test_tag_colors_are_unique_by_default_and_follow_all_linked_records(self):
         def post(path, data, expected=200):
             status, body, _ = self.request("POST", "/api/draft/" + path, data)
@@ -743,7 +772,7 @@ class DraftApiTests(unittest.TestCase):
             self.assertEqual(self.replace_image(image, data)[0], 400)
         self.assertEqual(self.request("POST", path, b"", {
             "Content-Type": "image/png", "Content-Length": str(MAX_IMAGE_BYTES + 1),
-        })[0], 400)
+        })[0], 413)
         self.assertEqual(self.replace_image(image, replacement, version="invalid")[0], 400)
         self.assertEqual(self.replace_image({"id": "f" * 32}, replacement)[0], 404)
         self.assertEqual(self.request("POST", path, replacement, {
@@ -1004,7 +1033,7 @@ class DraftApiTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/draft/import", b"<svg/>", {"Content-Type": "image/svg+xml"})[0], 415)
         self.assertEqual(self.request("POST", "/api/draft/import", b"", {
             "Content-Type": "image/png", "Content-Length": str(MAX_IMAGE_BYTES + 1),
-        })[0], 400)
+        })[0], 413)
         self.assertEqual(len(list(self.drafts.images.iterdir())), 4)
 
     def test_local_request_and_attachment_boundaries(self):

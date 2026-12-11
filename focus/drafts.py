@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import json
 import logging
@@ -10,6 +11,7 @@ import sqlite3
 import stat
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import unicodedata
@@ -28,7 +30,8 @@ MAX_IMAGE_BYTES = 24 * 1024 * 1024
 MAX_EDITOR_BYTES = 2 * 1024 * 1024
 MAX_SELECTION_NODES = 256
 MAX_EXPORT_IMAGE_BYTES = 32 * 1024 * 1024
-MAX_NOTE_CHARS = 2000
+MAX_NOTE_CHARS = 20_000
+MAX_KEYWORD_CHARS = 2000
 MAX_TAG_CHARS = 64
 TAG_COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"
 TAG_COLORS = (
@@ -406,6 +409,8 @@ class Drafts:
         self.database = root / "draft.sqlite3"
         self._mapping_lock = threading.Lock()
         self._media_lock = threading.Lock()
+        self._upload_lock = threading.Lock()
+        self._uploads = {}
         self._wsl_root = None
         self._wsl_retry_at = 0
         with closing(self._connect()) as db:
@@ -669,19 +674,14 @@ class Drafts:
 
     def set_node_tags(self, node_id, tag_ids, *, new_tag_name=None):
         node_id = _node_id(node_id)
+        if not isinstance(tag_ids, list):
+            raise ValueError("请提供标签编号列表")
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             node = self._get_node(db, node_id)
             if node is None:
                 raise DraftImageMissing("找不到这条记录")
-            if new_tag_name is not None:
-                name = _tag_text(new_tag_name)
-                if not isinstance(tag_ids, list):
-                    raise ValueError("请提供标签编号列表")
-                existing = db.execute("SELECT id FROM tags WHERE name_key = ?", (name.translate(_TAG_CASE),)).fetchone()
-                tag = existing if existing is not None else self._insert_tag(db, name)
-                tag_ids = [*tag_ids, tag["id"]]
-            self._set_tags(db, node_id, tag_ids)
+            self._apply_node_fields(db, node_id, tag_ids=tag_ids, new_tag_name=new_tag_name)
             tags = self._tags_for(db, [node_id]).get(node_id, [])
         return self._metadata(node, tags)
 
@@ -726,6 +726,10 @@ class Drafts:
         if idempotency is None:
             return None
         db.execute("BEGIN IMMEDIATE")
+        return self._previous_creation(db, idempotency)
+
+    @staticmethod
+    def _previous_creation(db, idempotency):
         key, fingerprint = idempotency
         previous = db.execute("SELECT fingerprint, sequence FROM mcp_timeline_creations WHERE key = ?", (key,)).fetchone()
         if previous is None:
@@ -750,7 +754,7 @@ class Drafts:
         if expected_revision is not None and node["note_revision"] != expected_revision:
             raise DraftNoteConflict(f"备注已更新，当前版本为 {node['note_revision']}，请重新读取")
 
-    def _apply_node_fields(self, db, node_id, *, note=None, tag_ids=None, unread=None):
+    def _apply_node_fields(self, db, node_id, *, note=None, tag_ids=None, unread=None, new_tag_name=None):
         if note is not None:
             db.execute("""
                 UPDATE timeline SET
@@ -758,6 +762,13 @@ class Drafts:
                     note_revision = note_revision + (note <> :note), note = :note
                 WHERE id = :id
             """, {"id": node_id, "note": note, "blank": not note.strip(_NOTE_WHITESPACE)})
+        if new_tag_name is not None:
+            name = _tag_text(new_tag_name)
+            if tag_ids is not None and not isinstance(tag_ids, list):
+                raise ValueError("请提供标签编号列表")
+            existing = db.execute("SELECT id FROM tags WHERE name_key = ?", (name.translate(_TAG_CASE),)).fetchone()
+            tag = existing if existing is not None else self._insert_tag(db, name)
+            tag_ids = [*(tag_ids or []), tag["id"]]
         if tag_ids is not None:
             self._set_tags(db, node_id, tag_ids)
         if unread is not None:
@@ -765,7 +776,7 @@ class Drafts:
             db.execute("UPDATE timeline SET read_revision = CASE WHEN ? THEN -1 ELSE note_revision END WHERE id = ?",
                        (unread, node_id))
 
-    def create_note(self, note, *, created_at=None, idempotency=None, tag_ids=None, unread=None):
+    def create_note(self, note, *, created_at=None, idempotency=None, tag_ids=None, unread=None, new_tag_name=None):
         note = _note(note)
         if not note.strip():
             raise ValueError("请先输入备注或添加图片")
@@ -776,13 +787,14 @@ class Drafts:
             if node is None:
                 db.execute("INSERT INTO timeline (id, created_at, note, note_revision) VALUES (?, ?, ?, 1)",
                            (node_id, created_at, note))
-                self._apply_node_fields(db, node_id, tag_ids=tag_ids, unread=unread)
+                self._apply_node_fields(db, node_id, tag_ids=tag_ids, unread=unread, new_tag_name=new_tag_name)
                 node = self._get_node(db, node_id)
                 self._record_timeline_create(db, idempotency, node["sequence"])
         return self._metadata(node)
 
     def _add_image(self, data, name, expected_mime=None, screenshot=False, reuse_upload=False, note=None, node_id=None,
-                   created_at=None, editor=None, tag_id=None, idempotency=None, tag_ids=None, unread=None):
+                   created_at=None, editor=None, tag_id=None, idempotency=None, tag_ids=None, unread=None,
+                   new_tag_name=None):
         mime = _image_mime(data)
         if expected_mime and mime != expected_mime:
             raise ValueError("图片内容与声明格式不一致")
@@ -790,7 +802,7 @@ class Drafts:
         name = "".join(char for char in name if ord(char) >= 32).strip()[:255]
         if node_id is not None:
             return self._attach_image(_node_id(node_id), data, name or "图片" + IMAGE_TYPES[mime], mime, note)
-        if reuse_upload:
+        if reuse_upload and tag_ids is None and new_tag_name is None:
             existing = self._matching_upload(name, mime, data)
             if existing is not None:
                 return self._metadata(existing)
@@ -818,7 +830,7 @@ class Drafts:
                     db.execute("INSERT INTO timeline (id, image_id, created_at, note, note_revision) VALUES (?, ?, ?, ?, ?)",
                                (image["id"], image["id"], image["created_at"], image["note"], bool(image["note"].strip())))
                     self._apply_node_fields(db, image["id"], tag_ids=[tag_id] if tag_id is not None else tag_ids,
-                                            unread=unread)
+                                            unread=unread, new_tag_name=new_tag_name)
                     if editor:
                         db.execute("INSERT INTO image_versions (node_id, version, active) VALUES (?, ?, 0), (?, ?, 1)",
                                    (image["id"], ORIGINAL_VERSION, image["id"], version))
@@ -882,10 +894,51 @@ class Drafts:
                                note=_note(note), editor=editor, tag_id=tag_id)
 
     def import_bytes(self, data, name, content_type, *, node_id=None, note=None, created_at=None,
-                     idempotency=None, tag_ids=None, unread=None):
+                     idempotency=None, tag_ids=None, unread=None, new_tag_name=None):
         return self._add_image(data, name, expected_mime=UPLOAD_TYPES[content_type], reuse_upload=note is None,
                                node_id=node_id, note=_note(note) if note is not None else None, created_at=created_at,
-                               idempotency=idempotency, tag_ids=tag_ids, unread=unread)
+                               idempotency=idempotency, tag_ids=tag_ids, unread=unread, new_tag_name=new_tag_name)
+
+    def stage_upload(self, data, filename, content_type):
+        if _image_mime(data) != UPLOAD_TYPES[content_type]:
+            raise ValueError("图片内容与声明格式不一致")
+        with self._upload_lock:
+            now = time.monotonic()
+            expired = [key for key, (_, _, _, added) in self._uploads.items() if now - added >= 900]
+            for key in expired:
+                self._uploads.pop(key)[0].close()
+            if len(self._uploads) >= 16:
+                self._uploads.pop(next(iter(self._uploads)))[0].close()
+            temporary = tempfile.TemporaryFile()
+            try:
+                temporary.write(data)
+                upload_id = uuid.uuid4().hex
+                self._uploads[upload_id] = (temporary, filename, content_type, now)
+            except Exception:
+                temporary.close()
+                raise
+        return upload_id
+
+    def create_from_upload(self, upload_id, note, *, tag_ids=None, new_tag_name=None):
+        upload_id = _node_id(upload_id)
+        fingerprint = hashlib.sha256(json.dumps([note, tag_ids, new_tag_name]).encode("utf-8")).hexdigest()
+        idempotency = (f"web-upload:{upload_id}", fingerprint)
+        with self._upload_lock:
+            with closing(self._connect()) as db:
+                previous = self._previous_creation(db, idempotency)
+            if previous is not None:
+                return self._metadata(previous)
+            if upload_id not in self._uploads:
+                raise DraftImageMissing("临时图片已失效，请重试上传")
+            temporary, filename, content_type, added = self._uploads[upload_id]
+            if time.monotonic() - added >= 900:
+                self._uploads.pop(upload_id)[0].close()
+                raise DraftImageMissing("临时图片已失效，请重试上传")
+            temporary.seek(0)
+            node = self.import_bytes(temporary.read(), filename, content_type, note=note,
+                                     idempotency=idempotency, tag_ids=tag_ids, new_tag_name=new_tag_name)
+            self._uploads.pop(upload_id)[0].close()
+            return node
 
     def node_id_for_sequence(self, sequence, *, include_deleting=False):
         with closing(self._connect()) as db:
@@ -895,7 +948,7 @@ class Drafts:
             raise DraftImageMissing("找不到这条记录")
         return row["id"]
 
-    def import_path(self, value, *, node_id=None, note=None):
+    def import_path(self, value, *, node_id=None, note=None, tag_ids=None, new_tag_name=None):
         note = _note(note) if note is not None else None
         source = _source_path(value)
         if source.suffix.lower() not in IMAGE_SUFFIXES:
@@ -907,7 +960,8 @@ class Drafts:
             if not resolved.is_file():
                 raise ValueError("图片路径须指向文件")
             managed_name = MANAGED_STEM.fullmatch(resolved.stem)
-            if node_id is None and note is None and resolved.parent == self.images and managed_name:
+            if (node_id is None and note is None and tag_ids is None and new_tag_name is None
+                    and resolved.parent == self.images and managed_name):
                 with self._media_lock:
                     image = self._lookup_node(managed_name[1])
                     if image is not None and image["mime"] is not None and self._image_file(image) == resolved:
@@ -915,7 +969,8 @@ class Drafts:
             data = _read_local_image(resolved)
         except (OSError, RuntimeError) as exc:
             raise ValueError("找不到本机图片或无法读取") from exc
-        return self._add_image(data, source.name, node_id=node_id, note=note)
+        return self._add_image(data, source.name, node_id=node_id, note=note,
+                               tag_ids=tag_ids, new_tag_name=new_tag_name)
 
     def _unallocated_file(self, image):
         file = self._image_file(image)
@@ -1031,7 +1086,9 @@ class Drafts:
             filters.append("timeline.created_at >= ? AND timeline.created_at < ?")
             args.extend((midnight(first), midnight(last) + 86400))
         if q is not None:
-            q = _note(q.strip())
+            q = q.strip()
+            if len(q) > MAX_KEYWORD_CHARS or "\0" in q:
+                raise ValueError(f"搜索词不能超过 {MAX_KEYWORD_CHARS} 个字符")
             if q:
                 filters.append(f"(instr(lower(timeline.note), lower(?)) > 0 OR {_ANNOTATION_KEYWORD_MATCH})")
                 args.extend((q, q))

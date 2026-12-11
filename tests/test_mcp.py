@@ -461,7 +461,7 @@ class McpHttpTests(unittest.TestCase):
         self.request("POST", "/api/draft/mcp", {"tool": "create_screenshot_timeline_node", "enabled": True})
         tools = self.rpc(token, "tools/list")[1]["result"]["tools"]
         self.assertTrue(all(tool["outputSchema"]["type"] == "object" for tool in tools))
-        self.assertEqual(tools[1]["inputSchema"]["properties"]["note"]["maxLength"], 2000)
+        self.assertEqual(tools[1]["inputSchema"]["properties"]["note"]["maxLength"], 20_000)
 
         tag = self.drafts.save_tag("项目")
         later = self.drafts.create_note("复盘 A", created_at=1709290000)

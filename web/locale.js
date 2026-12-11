@@ -478,6 +478,7 @@ const focusEnglish = Object.freeze({
   "暂无记录": "No records yet",
   "正在保存图片…": "Saving image…",
   "正在保存…": "Saving…",
+  "备注最多可保存 20,000 个字符。": "Notes can contain up to 20,000 characters.",
   "正在保留草稿…": "Keeping draft…",
   "草稿已保留": "Draft kept",
   "记录已保存": "Record saved",
