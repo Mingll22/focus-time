@@ -7,10 +7,22 @@ use windows_sys::Win32::{
         DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
         DwmSetWindowAttribute,
     },
-    UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    UI::{
+        Shell::{SetCurrentProcessExplicitAppUserModelID, ShellExecuteW},
+        WindowsAndMessaging::SW_SHOWNORMAL,
+    },
 };
 
 use super::wide;
+
+pub fn set_taskbar_app_id(app_id: &str) -> windows_core::Result<()> {
+    unsafe {
+        windows_core::HRESULT(SetCurrentProcessExplicitAppUserModelID(
+            wide(app_id).as_ptr(),
+        ))
+        .ok()
+    }
+}
 
 pub fn style(window: HWND, dark: bool) {
     let (caption, border, text) = if dark {

@@ -224,6 +224,7 @@ struct State {
     hotkey: Mutex<Hotkey>,
     worker: Mutex<Option<Worker>>,
     isolated: bool,
+    taskbar_app_id: String,
     port: u16,
     network: Mutex<network::Network>,
     capture_worker: Mutex<Option<native_capture::Worker>>,
@@ -386,6 +387,15 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     fs::create_dir_all(&root)?;
     let root = fs::canonicalize(root)?;
     let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
+    let identifier = &app.config().identifier;
+    let taskbar_app_id = if isolated {
+        format!("{identifier}.Preview.{}", options.port)
+    } else {
+        identifier.clone()
+    };
+    if let Err(error) = windows::frame::set_taskbar_app_id(&taskbar_app_id) {
+        log(&root, &format!("无法设置 Windows 任务栏应用标识：{error}"));
+    }
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -448,6 +458,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
             error: None,
         }),
         isolated,
+        taskbar_app_id,
         port: options.port,
         network: Mutex::new(network),
         capture_worker: Mutex::new(None),
