@@ -369,11 +369,6 @@ namespace FocusTimeDraft
 
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
         {
-            if (keyboardSelection && (keyData == Keys.Tab || keyData == (Keys.Tab | Keys.Shift)))
-            {
-                CycleTag(keyData == (Keys.Tab | Keys.Shift));
-                return true;
-            }
             if (keyData == Keys.Enter || (keyData == Keys.Escape && expanded))
             {
                 HandleKeys(this, new KeyEventArgs(keyData));

@@ -427,7 +427,7 @@ function mountTimelineTags(get, {request, loadTags, escapeHTML, icon, confirmAct
   });
 
   function message(text = '', error = false) {
-    feedback.textContent = text;
+    feedback.textContent = feedback.title = text;
     feedback.classList.toggle('error', error);
   }
 
@@ -1303,7 +1303,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (pendingPage) return pendingPage;
     if (more && nextBefore == null) return Promise.resolve();
     const listState = get('list-state');
-    if (!more && !records.size) listState.textContent = draftText("正在读取记录…");
+    if (!more && !records.size) listState.textContent = listState.title = draftText("正在读取记录…");
     loadingOlder = more;
     const params = new URLSearchParams();
     if (dateRange) {
@@ -1355,14 +1355,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       showNative(data.native);
       if (!more) {
         listReadFailed = false;
-        listState.textContent = '';
+        listState.textContent = listState.title = '';
       }
     }).catch(error => {
       if (controller.signal.aborted) return;
       if (more) olderPageFailed = true;
       else {
         listReadFailed = true;
-        listState.textContent = draftText("记录读取失败。") + error.message;
+        listState.textContent = listState.title = draftText("记录读取失败。") + error.message;
       }
     }).finally(() => {
       if (pageController !== controller) return;

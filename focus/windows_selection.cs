@@ -253,11 +253,29 @@ namespace FocusTimeDraft
         bool IMessageFilter.PreFilterMessage(ref Message message)
         {
             const int RightButtonDown = 0x0204;
+            const int KeyDown = 0x0100;
             // The modal overlay owns this thread while the filter is installed, including native popups.
-            if (message.Msg != RightButtonDown)
-                return false;
-            CancelCapture();
-            return true;
+            if (message.Msg == RightButtonDown)
+            {
+                CancelCapture();
+                return true;
+            }
+            if (message.Msg == KeyDown && message.WParam.ToInt32() == (int)Keys.Tab &&
+                (ModifierKeys == Keys.None || ModifierKeys == Keys.Shift) &&
+                ContainsFocus && gesture == Gesture.None && textInput == null)
+            {
+                // Handle Tab before the dialog can advance focus to a toolbar button.
+                if (!selected)
+                {
+                    selected = true;
+                    InvalidateFrame(Selection);
+                }
+                if (openPanel != ToolbarPanel.Note)
+                    SetToolbarPanel(ToolbarPanel.Note);
+                tagPicker.CycleTag(ModifierKeys == Keys.Shift);
+                return true;
+            }
+            return false;
         }
 
         protected override void OnPaint(PaintEventArgs args)
@@ -1129,13 +1147,6 @@ namespace FocusTimeDraft
 
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
         {
-            if (selected && gesture == Gesture.None && textInput == null && !noteInput.Focused &&
-                (keyData == Keys.Tab || keyData == (Keys.Tab | Keys.Shift)))
-            {
-                SetToolbarPanel(ToolbarPanel.Note);
-                tagPicker.CycleTag(keyData == (Keys.Tab | Keys.Shift));
-                return true;
-            }
             if (keyData == Keys.Enter && !noteInput.Focused && !tagPicker.HasFocus && (textInput == null || !textInput.Focused))
             {
                 CompleteCapture(pin: false);

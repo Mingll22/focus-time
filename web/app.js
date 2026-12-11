@@ -165,9 +165,12 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
     <section class="panel day-preview" id="day-records">${panelHead(focusText("当天记录"),timelineLegend())}<div id="timeline"></div><details class="disclosure record-disclosure" id="today-segments"><summary>${focusText("时间片段")} <span id="interval-count"></span>${icon('chevron')}</summary>${collectionToolbar('record')}<div id="interval-table" class="table-scroll"></div></details><details class="disclosure"><summary>${focusText("当日输入与计时说明 {0}", (icon('chevron')))}</summary><div id="input-counts"></div><div class="notice-box" id="detail-notice"></div></details></section>
   </div>`;}
 function timelineLegend(){return `<div class="timeline-legend">${[['active',focusText("专注工作")],['away',focusText("离开/锁屏")],['paused',focusText("手动暂停")],['offline',focusText("未记录")]].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
-function settingsRow(label,control,{labelId='',className='',value=''}={}){
+function settingsRow(label,control,{labelId='',className='',value='',feedbackId=''}={}){
   return `<div class="setting-row${className?' '+className:''}">
-    <div class="setting-label"${labelId?' id="'+labelId+'"':''}>${label}</div>
+    <div class="setting-label${feedbackId?' setting-label-with-feedback':''}">
+      <span${labelId?' id="'+labelId+'"':''}>${label}</span>
+      ${feedbackId?`<span id="${feedbackId}" class="save-feedback inline-feedback" role="status"></span>`:''}
+    </div>
     ${value}
     ${control}
   </div>`;
@@ -179,7 +182,7 @@ function settingControl(key,title,min,max,step){
       <div class="stepper">
         <div class="stepper-controls">
           <button type="button" data-action="step" data-field="${key}" data-step="-${step}" aria-label="${focusText("减少{0}", (title))}">−</button>
-          <input id="${key}" name="${key}" type="number" min="${min}" max="${max}" step="1" value="${value}" required aria-describedby="settings-feedback">
+          <input id="${key}" name="${key}" type="number" min="${min}" max="${max}" step="1" value="${value}" required aria-describedby="${key}-feedback">
           <button type="button" data-action="step" data-field="${key}" data-step="${step}" aria-label="${focusText("增加{0}", (title))}">+</button>
         </div>
         <span class="unit">${focusText("分钟")}</span>
@@ -187,7 +190,7 @@ function settingControl(key,title,min,max,step){
       <input class="range-input" type="range" min="${min}" max="${max}" step="1" value="${value}" data-sync="${key}" aria-label="${focusText("{0}滑块", (title))}">
       <div class="range-labels"><span>${min}</span><span>${max}</span></div>
     </div>
-  `);
+  `,{feedbackId:key+'-feedback'});
 }
 function appearanceOptions(key,options){const labels={theme:focusText("主题模式"),palette:focusText("配色"),hour12:focusText("时间显示格式")};return `<div class="segmented" aria-label="${labels[key]}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
 function keyIndicatorMenu(key,title,options){
@@ -225,7 +228,6 @@ function settingsLayout(){
           <form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>
           ${settingControl('idle_minutes',focusText("离开阈值"),1,60,1)}
           ${settingControl('daily_goal_minutes',focusText("每日目标"),15,1440,15)}
-          <p id="settings-feedback" class="save-feedback" aria-live="polite"></p>
           </form>
         `)}
       </section>
@@ -238,25 +240,23 @@ function settingsLayout(){
               title="${focusText("录入截图快捷键")}" disabled>
               ${icon('keyboard')}<span id="hotkey-capture-label">${focusText("读取中…")}</span>
             </button>
-          `,{labelId:'hotkey-title'})}
-          <p id="hotkey-feedback" class="save-feedback" role="status"></p>
+          `,{labelId:'hotkey-title',feedbackId:'hotkey-feedback'})}
           </form>
         `)}
         ${settingsGroup('keyboard-lock-keys',focusText("锁定键提示"),focusText("切换 Caps Lock、Num Lock 或 Scroll Lock 时，在屏幕上显示按键状态。"),`
         ${settingsRow(focusText("显示提示"),`
           <div class="key-indicator-top-actions">
             <button type="button" id="key-indicator-enable" class="switch" role="switch"
-              aria-labelledby="key-indicator-title" aria-checked="false" disabled></button>
+              aria-labelledby="key-indicator-title" aria-describedby="key-indicator-feedback" aria-checked="false" disabled></button>
             ${button('key-indicator-preview',focusText("预览提示"),'','outline','id="key-indicator-preview" disabled')}
           </div>
-        `,{labelId:'key-indicator-title'})}
+        `,{labelId:'key-indicator-title',feedbackId:'key-indicator-feedback'})}
         ${keyIndicatorMenu('style',focusText("样式"),[['dark',focusText("深色")],['light',focusText("浅色")],['green',focusText("森林绿")]])}
         ${keyIndicatorMenu('position',focusText("位置"),[
           ['top-left',focusText("左上")],['top-center',focusText("顶部居中")],['top-right',focusText("右上")],
           ['bottom-left',focusText("左下")],['bottom-center',focusText("底部居中")],['bottom-right',focusText("右下")],
         ])}
         ${keyIndicatorMenu('size',focusText("大小"),[['small',focusText("小")],['medium',focusText("标准")],['large',focusText("大")]])}
-        <p id="key-indicator-feedback" class="save-feedback" role="status"></p>
         `)}
       </section>
       <section id="mcp-settings" data-settings-panel="mcp" hidden>
@@ -330,8 +330,8 @@ function settingsLayout(){
           ${settingsRow(focusText("数据目录"),`<button type="button" id="desktop-open-data" class="button outline">${focusText("打开目录")}</button>`,{
             className:'desktop-value-row',value:'<span class="subtle desktop-field-value" id="desktop-data-path"></span>',
           })}
-          ${settingsRow(focusText("完整备份"),`<button type="button" id="desktop-backup" class="button outline">${focusText("创建备份")}</button>`)}
-          <p class="save-feedback" id="desktop-backup-feedback" role="status"></p>
+          ${settingsRow(focusText("完整备份"),`<button type="button" id="desktop-backup" class="button outline"
+            aria-describedby="desktop-backup-feedback">${focusText("创建备份")}</button>`,{feedbackId:'desktop-backup-feedback'})}
         `)}
       </section>
       <section data-settings-panel="about" hidden>
@@ -403,15 +403,19 @@ function mountDesktopSettings(panel){
     method:'POST',body:'{}',
   }).catch(error=>notify(error.message,true)));
   const backup=$('#desktop-backup',panel);
+  function showBackupFeedback(text,error=false){
+    backupFeedback.textContent=backupFeedback.title=text;
+    backupFeedback.classList.toggle('error', error);
+  }
   backup.addEventListener('click',async ()=>{
     backup.disabled=true;
-    backupFeedback.textContent='';
+    showBackupFeedback('');
     try{
       const response=await focusFetch('/api/desktop/data/backup',{method:'POST',body:'{}'});
       const data=await response.json();
       if(!response.ok)throw new Error(data.error||focusText("备份失败"));
-      if(!data.cancelled)backupFeedback.textContent=focusText("已备份到") +data.path;
-    }catch(error){backupFeedback.textContent=error.message;}
+      if(!data.cancelled)showBackupFeedback(focusText("已备份到")+data.path);
+    }catch(error){showBackupFeedback(error.message,true);}
     finally{backup.disabled=false;}
   });
   const closeButtons=$$('[data-close-behavior]',panel);
@@ -468,7 +472,7 @@ function mountKeyIndicatorSettings(panel){
   let settings, available=false;
 
   function message(text='',error=false){
-    feedback.textContent=text;
+    feedback.textContent=feedback.title=text;
     feedback.classList.toggle('error',error);
   }
   function paint(busy=false){
@@ -526,7 +530,7 @@ function chartStyleControl(key,title){
   return `<div class="segmented" role="group" aria-label="${focusText("{0}图表类型", (title))}">${[['bar',focusText("柱形图")],['line',focusText("曲线图")]].map(([value,label])=>`<button type="button" data-action="chart-style" data-key="${key}" data-value="${value}" aria-pressed="${prefs[key]===value}">${label}</button>`).join('')}</div>`;
 }
 function analysisLayout(){return `${pageHeading(focusText("统计分析"),rangeControls())}
-  <section class="panel analysis-summary" aria-label="${focusText("统计摘要与半年热力图")}"><div id="statistics"></div><div class="stale-note" id="statistics-note"></div>${heatmapSummary()}</section>
+  <section class="panel analysis-summary" aria-label="${focusText("统计摘要与半年热力图")}"><div id="statistics"></div><div class="stale-note inline-feedback" id="statistics-note" role="status"></div>${heatmapSummary()}</section>
   <section class="panel analysis-chart-panel activity-panel">${panelHead(focusText("活动趋势"),chartStyleControl('trendStyle',focusText("活动趋势")))}<div id="activity-chart"></div></section>
   <section class="panel analysis-chart-panel workspace-fill">${panelHead(focusText("一天中的专注分布"),chartStyleControl('hourStyle',focusText("一天中的专注分布")))}<div class="hour-chart" id="hour-chart"></div></section>`;}
 function behaviorLayout(){return `${pageHeading(focusText("输入活动"),rangeControls())}
@@ -691,7 +695,7 @@ function screenshotLayout(){return `
         </div>
       </div>
       <div id="screenshot-scroll" class="screenshot-scroll">
-        <div id="screenshot-list-state" class="stale-note" role="status"></div>
+        <div id="screenshot-list-state" class="stale-note inline-feedback" role="status"></div>
         <div id="screenshot-list" class="screenshot-list"></div>
         <div class="screenshot-history-foot">
           <div id="screenshot-pagination" class="screenshot-pagination" hidden>
@@ -798,7 +802,7 @@ function screenshotLayout(){return `
       </div>
       <div id="screenshot-tag-existing"></div>
     </div>
-    <p class="save-feedback" id="screenshot-tag-feedback" role="status"></p>
+    <p class="save-feedback inline-feedback" id="screenshot-tag-feedback" role="status"></p>
     <form id="screenshot-tag-color-form" class="screenshot-tag-color-form" aria-labelledby="screenshot-tag-color-title" novalidate hidden>
       <div class="screenshot-tag-color-head">
         <div>
@@ -936,10 +940,12 @@ let focusSettingsTimer, applyingFocusSettings;
 function focusSettingsFeedback(){
   const form=$('#settings-form');
   if(!form)return;
-  const invalid=$('input[type=number]:invalid',form);
-  const feedback=$('#settings-feedback',form);
-  feedback.textContent=invalid?focusText("请输入 {0}–{1} 之间的整数。", (invalid.min), (invalid.max)):'';
-  feedback.classList.toggle('error',Boolean(invalid));
+  for(const field of $$('input[type=number]',form)){
+    const feedback=$('#'+field.id+'-feedback',form);
+    const invalid=!field.validity.valid;
+    feedback.textContent=feedback.title=invalid?focusText("请输入 {0}–{1} 之间的整数。",field.min,field.max):'';
+    feedback.classList.toggle('error',invalid);
+  }
 }
 
 function queueFocusSetting(input,form){
@@ -1521,8 +1527,8 @@ function openRange({initial=model,maxDays=366,apply=applyRange}={}){
   openDialog(focusText("选择日期范围"),`<form id="range-form">
     <div class="date-fields">${fields}</div>
     <div id="calendar"></div>
-    <div id="range-error" class="dialog-error" aria-live="polite"></div>
     <div class="dialog-actions">
+      <div id="range-error" class="dialog-error inline-feedback" role="status"></div>
       ${button('close-dialog',focusText("取消"),'','quiet')}
       <button class="button" type="submit">${focusText("应用日期范围")}</button>
     </div>
@@ -1541,7 +1547,8 @@ function paintRangeEditor(){
     time.textContent=value;
     control.setAttribute('aria-pressed',String(control.dataset.field===calendarState.target));
   }
-  $('#range-error').textContent='';
+  const error=$('#range-error');
+  error.textContent=error.title='';
   paintCalendar();
 }
 function chooseRange(trigger){
@@ -1555,9 +1562,10 @@ function submitRange(){
   const {range,start,end,maxDays,apply}=rangeDraft;
   const days=(dayDate(end)-dayDate(start))/86400000+1;
   if(days<1||end>model.today||days>maxDays){
-    $('#range-error').textContent=Number.isFinite(maxDays)
-      ? focusText("范围须为 1–366 天，结束日期须在开始日期当天或之后，且不晚于今天。")
-      : focusText("结束日期须在开始日期当天或之后，且不晚于今天。");
+    const error=$('#range-error');
+    const message=days<1?focusText("结束日期早于开始日期"):
+      end>model.today?focusText("结束日期晚于今天"):focusText("范围超过 {0} 天",maxDays);
+    error.textContent=error.title=message;
     return;
   }
   dialog.close();

@@ -285,6 +285,10 @@
   align-items:center;gap:16px;padding-block:8px
 }
 .setting-label {font-size:13px;font-weight:500;line-height:1.5;color:var(--muted)}
+.setting-label-with-feedback {
+  display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;column-gap:12px
+}
+.inline-feedback {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .setting-row > :nth-child(2) {min-inline-size:0}
 .setting-row > .segmented {inline-size:100%}
 .setting-row > .segmented button {flex:1;min-inline-size:0;padding-inline:6px}
@@ -314,13 +318,14 @@
   .settings-link {justify-content:center;min-block-size:40px;padding-inline:3px}
   .settings-link .icon {display:none}
 }
-.save-feedback:empty {display:none}
-.save-feedback:not(:empty) {margin-top:12px}
+#range-error {flex:1 1 0;margin:0}
+#range-form .dialog-actions > button {flex:none}
 
 .heatmap-controls{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}
 
 /* Keep analysis anchors steady while a date filter loads. */
 .analysis-summary .stat-bottom{min-height:1.6em}
+#statistics-note,#screenshot-list-state {min-block-size:20px}
 
 .heatmap-controls [hidden]{display:none}
 .heatmap-controls .button{min-height:34px;padding-block:6px}
@@ -601,7 +606,7 @@
 .screenshot-tag-row button[data-remove] {color:var(--red)}
 .screenshot-tag-list .tag-empty {margin:10px 0}
 .screenshot-tag-dialog::backdrop {backdrop-filter:none}
-.screenshot-tag-dialog .save-feedback {margin:0}
+.screenshot-tag-dialog .save-feedback {margin:0;line-height:18px;block-size:18px;flex:none}
 .screenshot-tag-controls {display:flex;flex:none;align-items:center;gap:6px;min-width:0;margin-bottom:6px}
 .screenshot-tag-chips {display:flex;min-width:0;gap:6px;overflow:auto;scrollbar-width:thin}
 .screenshot-tag-add {
@@ -873,8 +878,7 @@
 @media (prefers-reduced-motion:reduce) {
   .screenshot-note-outline-float,.screenshot-note-outline-title,.screenshot-note-outline {transition:none}
 }
-.screenshot-note-actions {justify-content:flex-end;min-height:22px;margin-top:4px}
-.screenshot-note-actions:not(:has(#screenshot-note-status:not(:empty),button:not([hidden]))) {display:none}
+.screenshot-note-actions {justify-content:flex-end;height:28px;flex:none;margin-top:4px}
 #screenshot-retry-attachment {min-height:28px;padding:3px 9px;border-radius:7px;font-size:12px}
 #screenshot-note,#screenshot-note-reader {
   width:100%;padding:var(--note-padding-block) 12px;min-height:0;overflow:auto;overscroll-behavior:contain;
@@ -900,7 +904,7 @@
   padding:12px;overflow:hidden;border:1px solid var(--line);border-radius:18px
 }
 .screenshot-viewer[open] {
-  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:36px minmax(0,1fr) auto auto;gap:9px
+  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:36px minmax(0,1fr) auto;gap:9px
 }
 .screenshot-viewer-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding-inline:6px}
 .screenshot-viewer-head span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px}
@@ -943,8 +947,7 @@
 .screenshot-editor-options [aria-pressed=true] .editor-color {outline:1px solid var(--blue);outline-offset:2px}
 .screenshot-editor-options .editor-weight {width:15px;border-radius:4px;background:currentColor}
 .editor-divider {height:19px;margin-inline:1px;border-inline-start:1px solid var(--line)}
-.screenshot-editor-error:empty {display:none}
-.screenshot-editor-error {color:var(--red);font-size:12px;margin-inline:6px}
+.screenshot-viewer-head .screenshot-editor-error {color:var(--red);font-size:12px;flex:1 1 0}
 @media (min-width:761px) and (max-width:1100px) {
   .screenshot-history {--bar-button-size:26px}
   .screenshot-history .screenshot-bar {--bar-gap:3px}
