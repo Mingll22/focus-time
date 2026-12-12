@@ -228,7 +228,7 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
     let end = text("end").unwrap_or(&date_text);
     match (request.method.as_str(), path) {
         ("GET", "/api/status") => {
-            Response::json(state.collector.lock().unwrap().tracker.status(now()))
+            Response::json(state.collector.lock().unwrap().status())
         }
         ("GET", "/api/report" | "/api/export") => {
             let inputs = text("inputs").unwrap_or("0");

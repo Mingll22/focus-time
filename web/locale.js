@@ -273,6 +273,7 @@ const focusEnglish = Object.freeze({
   "已离开": "Away",
   "已锁屏": "Locked",
   "正在记录": "Tracking",
+  "示例采集": "Demo activity",
   "重试连接": "Retry connection",
   "继续记录": "Resume tracking",
   "暂停记录": "Pause tracking",

@@ -1016,7 +1016,7 @@ function paintStatus(){
   syncSettingsForm();
   const s=model.status;
   const state=model.connected===null?'connecting':collectorUnavailable()?'disconnected':s.settings.paused?'paused':s.state;
-  const title={connecting:focusText("正在连接"),disconnected:focusText("采集已断开"),paused:focusText("已暂停"),away:focusText("已离开"),locked:focusText("已锁屏"),active:focusText("正在记录")}[state];
+  const title={connecting:focusText("正在连接"),disconnected:focusText("采集已断开"),paused:focusText("已暂停"),away:focusText("已离开"),locked:focusText("已锁屏"),active:s?.demo_activity?focusText("示例采集"):focusText("正在记录")}[state];
   const connecting=state==='connecting',unavailable=connecting||state==='disconnected',paused=state==='paused';
   const action=$('#global-action');
   const actionLabel=unavailable?focusText("重试连接"):paused?focusText("继续记录"):focusText("暂停记录");

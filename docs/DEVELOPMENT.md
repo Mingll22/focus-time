@@ -53,7 +53,7 @@ $focusPreview = Join-Path $env:TEMP ('focus-time-preview-' + [guid]::NewGuid())
 .\desktop\target\x86_64-pc-windows-msvc\release\focus-time.exe --data-dir $focusPreview --port 18765 --hotkey Ctrl+Alt+Shift+F8 --no-focus-collector
 ```
 
-用 `--no-focus-collector` 验收示例数据，用 `--background` 验收直接启动托盘。涉及截图时，用可丢弃的图片核对保存、取消、置顶、图文复制和粘贴。涉及采集时，在 Windows 交互会话确认两次 `/api/status` 的 `last_sample` 推进且 `error` 为空。
+用 `--no-focus-collector` 验收示例数据。要在调试构建预览实时计时，可同时传入 `--demo-activity` 和独立的 `--data-dir`。该模式只生成示例采样，不监听真实输入。用 `--background` 验收直接启动托盘。涉及截图时，用可丢弃的图片核对保存、取消、置顶、图文复制和粘贴。涉及采集时，在 Windows 交互会话确认两次 `/api/status` 的 `last_sample` 推进且 `error` 为空。
 
 系统最小化按钮保留当前页面，可通过任务栏或托盘恢复。主窗口右上角的「×」默认关闭主窗并留在托盘，设置中可改为退出。验收结束后，从候选实例的托盘菜单退出，再检查对应进程和端口。
 
