@@ -16,7 +16,7 @@ internal static class Program
                 if (result < 0)
                     Console.Error.WriteLine("Cannot set the capture taskbar application ID: 0x{0:X8}", result);
             }
-            DesktopHost.Run(false, null, 0, 0, null, null, null, true);
+            DesktopHost.Run();
             return 0;
         }
         catch (Exception error)
