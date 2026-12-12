@@ -35,11 +35,10 @@ fn build_native_capture() {
     compiler.arg(format!("/out:{}", output.display()));
     for source in [
         r"..\native-capture\Main.cs",
-        r"..\..\focus\windows_draft.cs",
-        r"..\..\focus\windows_selection.cs",
-        r"..\..\focus\windows_capture_toolbar.cs",
-        r"..\..\focus\windows_clipboard_confirmation.cs",
-        r"..\..\focus\windows_key_indicator.cs",
+        r"..\native-capture\windows_draft.cs",
+        r"..\native-capture\windows_selection.cs",
+        r"..\native-capture\windows_capture_toolbar.cs",
+        r"..\native-capture\windows_clipboard_confirmation.cs",
     ] {
         println!("cargo:rerun-if-changed={source}");
         compiler.arg(source);

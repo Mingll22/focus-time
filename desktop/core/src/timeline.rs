@@ -1,10 +1,10 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     fs,
-    io::{Cursor, Write},
+    io::{Cursor, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -13,6 +13,7 @@ use image::{ImageFormat, ImageReader};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -22,7 +23,8 @@ use crate::{
 };
 
 pub const MAX_IMAGE_BYTES: usize = 24 * 1024 * 1024;
-pub const MAX_NOTE: usize = 2000;
+pub const MAX_NOTE: usize = 20_000;
+pub const MAX_KEYWORD: usize = 2000;
 pub const PALETTE: [&str; 16] = [
     "#db707d", "#d88053", "#d0a34a", "#a7ad52", "#78aa62", "#58a77f", "#4ca4a0", "#4f9abd",
     "#6d94d6", "#8587d3", "#a57cc9", "#c37ab5", "#a8655b", "#ba8c6a", "#728fa0", "#a18496",
@@ -245,12 +247,20 @@ pub enum ImageChange<'a> {
     Set(ImageData<'a>),
 }
 
+struct DraftUpload {
+    file: fs::File,
+    filename: String,
+    mime: String,
+    added: Instant,
+}
+
 pub struct Timeline {
     root: PathBuf,
     images: PathBuf,
     wsl_images: OnceLock<Option<String>>,
     resolve_wsl_path: Option<fn(&Path) -> Option<String>>,
     media: Mutex<()>,
+    uploads: Mutex<HashMap<String, DraftUpload>>,
 }
 
 impl Timeline {
@@ -265,6 +275,7 @@ impl Timeline {
             wsl_images: OnceLock::new(),
             resolve_wsl_path: None,
             media: Mutex::new(()),
+            uploads: Mutex::new(HashMap::new()),
         };
         let db = store.connect()?;
         db.pragma_update(None, "journal_mode", "WAL")?;
@@ -342,13 +353,31 @@ impl Timeline {
     }
 
     fn metadata(&self, db: &Connection, mut node: Node) -> Result<Node> {
+        node.tags = Self::tags_for(db, std::iter::once(node.id.as_str()))?
+            .remove(&node.id)
+            .unwrap_or_default();
+        self.image_metadata(node)
+    }
+
+    fn tags_for<'a>(
+        db: &Connection,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Result<HashMap<String, Vec<Tag>>> {
+        let ids = serde_json::to_string(&ids.collect::<Vec<_>>())?;
         let mut statement = db.prepare(
-            "SELECT tags.id,tags.name,tags.color FROM timeline_tags
-             JOIN tags ON tags.id=timeline_tags.tag_id WHERE node_id=?1 ORDER BY tags.created_at,tags.id",
+            "SELECT tags.id,tags.name,tags.color,link.node_id FROM json_each(?1) item
+             JOIN timeline_tags link ON link.node_id=item.value
+             JOIN tags ON tags.id=link.tag_id ORDER BY tags.created_at,tags.id",
         )?;
-        node.tags = statement
-            .query_map([&node.id], read_tag)?
-            .collect::<rusqlite::Result<_>>()?;
+        let mut rows = statement.query([ids])?;
+        let mut tags = HashMap::<String, Vec<Tag>>::new();
+        while let Some(row) = rows.next()? {
+            tags.entry(row.get(3)?).or_default().push(read_tag(row)?);
+        }
+        Ok(tags)
+    }
+
+    fn image_metadata(&self, mut node: Node) -> Result<Node> {
         if let Some(mime) = node.mime() {
             let filename = image_filename(&node.id, &node.version, mime)?;
             let path = self.images.join(&filename).to_string_lossy().into_owned();
@@ -380,7 +409,10 @@ impl Timeline {
 
     pub fn list(&self, filter: Filter<'_>) -> Result<Value> {
         let keyword = filter.keyword.unwrap_or("").trim();
-        check_note(keyword)?;
+        ensure!(
+            keyword.chars().count() <= MAX_KEYWORD,
+            "搜索词不能超过 {MAX_KEYWORD} 个字符"
+        );
         let tag = tag_text(filter.tag.unwrap_or(""))?.to_ascii_lowercase();
         ensure!(
             (1..=100).contains(&filter.limit),
@@ -486,29 +518,24 @@ impl Timeline {
             "SELECT {NODE_COLUMNS},{matching} {NODE_FROM} WHERE {condition} ORDER BY t.created_at DESC,t.id DESC LIMIT :maximum"
         ))?;
         let mut rows = statement.query(&bindings[..])?;
-        let mut page = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut more = false;
+        let mut nodes = Vec::with_capacity(filter.limit + 1);
         while let Some(row) = rows.next()? {
-            if page.len() == filter.limit {
-                more = true;
-                break;
-            }
             let mut node = Node::row(row)?;
-            cursor = Some(format!("{}~{}", node.created_at, node.id));
-            if filter.notes_only {
-                page.push(
-                    json!({"sequence":node.sequence,"created_at":node.created_at,"note":node.note}),
-                );
-            } else {
-                node.annotation_match = row.get(10)?;
-                page.push(serde_json::to_value(
-                    self.with_wsl_path(self.metadata(&tx, node)?),
-                )?);
-            }
+            node.annotation_match = row.get(10)?;
+            nodes.push(node);
         }
-        let mut result = json!({"items":page,"next_before":if more { cursor } else { None }});
-        if !filter.notes_only
+        let more = nodes.len() > filter.limit;
+        nodes.truncate(filter.limit);
+        let cursor = nodes
+            .last()
+            .filter(|_| more)
+            .map(|node| format!("{}~{}", node.created_at, node.id));
+        let mut tags = if filter.notes_only || nodes.is_empty() {
+            HashMap::new()
+        } else {
+            Self::tags_for(&tx, nodes.iter().map(|node| node.id.as_str()))?
+        };
+        let legacy_text = !filter.notes_only
             && tx
                 .query_row(
                     &format!("SELECT 1 FROM blocks WHERE {LEGACY_TEXT} LIMIT 1"),
@@ -516,8 +543,21 @@ impl Timeline {
                     |_| Ok(()),
                 )
                 .optional()?
-                .is_some()
-        {
+                .is_some();
+        drop(rows);
+        drop(statement);
+        tx.commit()?;
+        let mut page = Vec::with_capacity(nodes.len());
+        for mut node in nodes {
+            page.push(if filter.notes_only {
+                json!({"sequence":node.sequence,"created_at":node.created_at,"note":node.note})
+            } else {
+                node.tags = tags.remove(&node.id).unwrap_or_default();
+                serde_json::to_value(self.with_wsl_path(self.image_metadata(node)?))?
+            });
+        }
+        let mut result = json!({"items":page,"next_before":cursor});
+        if legacy_text {
             result["legacy_text_url"] = json!("/api/draft/timeline/legacy-text");
         }
         Ok(result)
@@ -543,6 +583,88 @@ impl Timeline {
         Ok(self.with_wsl_path(self.metadata(&db, node)?))
     }
 
+    pub fn stage_upload(&self, image: ImageData<'_>) -> Result<String> {
+        image.validate()?;
+        let mut uploads = self.uploads.lock().unwrap();
+        uploads.retain(|_, upload| upload.added.elapsed() < Duration::from_secs(900));
+        if uploads.len() >= 16
+            && let Some(oldest) = uploads
+                .iter()
+                .min_by_key(|(_, upload)| upload.added)
+                .map(|(id, _)| id.clone())
+        {
+            uploads.remove(&oldest);
+        }
+        let mut file = tempfile::tempfile()?;
+        file.write_all(image.bytes)?;
+        let id = id();
+        uploads.insert(
+            id.clone(),
+            DraftUpload {
+                file,
+                filename: image.name.to_owned(),
+                mime: image.mime.to_owned(),
+                added: Instant::now(),
+            },
+        );
+        Ok(id)
+    }
+
+    pub fn create_from_upload(
+        &self,
+        upload_id: &str,
+        fields: Fields<'_>,
+        new_tag: Option<&str>,
+    ) -> Result<Node> {
+        check_id(upload_id)?;
+        let key = format!("web-upload:{upload_id}");
+        let fingerprint = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(fields.note, fields.tags, new_tag))?)
+        );
+        let mut uploads = self.uploads.lock().unwrap();
+        if let Some(sequence) = Self::previous_creation(&self.connect()?, &key, &fingerprint)? {
+            return self.by_sequence(sequence);
+        }
+        let upload = uploads
+            .get_mut(upload_id)
+            .filter(|upload| upload.added.elapsed() < Duration::from_secs(900))
+            .ok_or_else(|| missing("临时图片已失效，请重试上传"))?;
+        let mut bytes = Vec::new();
+        upload.file.rewind()?;
+        upload.file.read_to_end(&mut bytes)?;
+        let node = self.create(Creation {
+            fields,
+            image: Some(ImageData {
+                bytes: &bytes,
+                mime: &upload.mime,
+                name: &upload.filename,
+            }),
+            at: None,
+            retry: Some((&key, &fingerprint)),
+            screenshot: false,
+            editor: None,
+            new_tag,
+        })?;
+        uploads.remove(upload_id);
+        Ok(node)
+    }
+
+    fn previous_creation(db: &Connection, key: &str, fingerprint: &str) -> Result<Option<i64>> {
+        let previous = db
+            .query_row(
+                "SELECT fingerprint,sequence FROM mcp_timeline_creations WHERE key=?1",
+                [key],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        if let Some((saved, sequence)) = previous {
+            ensure!(saved == fingerprint, "idempotency_key 已用于不同的新建请求");
+            return Ok(Some(sequence));
+        }
+        Ok(None)
+    }
+
     pub fn create(&self, input: Creation<'_>) -> Result<Node> {
         let note = input.fields.note.unwrap_or("");
         check_note(note)?;
@@ -565,19 +687,11 @@ impl Timeline {
         let _media = self.media.lock().unwrap();
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some((key, fingerprint)) = input.retry {
-            let previous = tx
-                .query_row(
-                    "SELECT fingerprint,sequence FROM mcp_timeline_creations WHERE key=?1",
-                    [key],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-                )
-                .optional()?;
-            if let Some((saved, sequence)) = previous {
-                ensure!(saved == fingerprint, "idempotency_key 已用于不同的新建请求");
-                drop(tx);
-                return self.by_sequence(sequence);
-            }
+        if let Some((key, fingerprint)) = input.retry
+            && let Some(sequence) = Self::previous_creation(&tx, key, fingerprint)?
+        {
+            drop(tx);
+            return self.by_sequence(sequence);
         }
         let id = id();
         let at = input.at.unwrap_or_else(now);

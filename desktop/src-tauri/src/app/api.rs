@@ -228,7 +228,7 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
     let end = text("end").unwrap_or(&date_text);
     match (request.method.as_str(), path) {
         ("GET", "/api/status") => {
-            Response::json(state.collector.lock().unwrap().tracker.status(now()))
+            Response::json(state.collector.lock().unwrap().status())
         }
         ("GET", "/api/report" | "/api/export") => {
             let inputs = text("inputs").unwrap_or("0");
@@ -288,13 +288,16 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
         ("POST", "/api/settings") => {
             Response::json(state.collector.lock().unwrap().configure(request.body()?)?)
         }
-        ("POST", "/api/pause" | "/api/resume") => Response::json(
-            state
-                .collector
-                .lock()
-                .unwrap()
-                .pause(path.ends_with("/pause"))?,
-        ),
+        ("POST", "/api/pause" | "/api/resume") => {
+            request.body::<serde_json::Map<String, Value>>()?;
+            Response::json(
+                state
+                    .collector
+                    .lock()
+                    .unwrap()
+                    .pause(path.ends_with("/pause"))?,
+            )
+        }
         ("GET", "/api/draft/timeline") => {
             let mut page = store.list(read_filter(&query)?)?;
             page["native"] = serde_json::to_value(state.hotkey.lock().unwrap().clone())?;
@@ -337,19 +340,31 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
             #[derive(Deserialize)]
             struct NewNote {
                 note: String,
+                tag_ids: Option<Vec<String>>,
+                new_tag_name: Option<String>,
+                upload_id: Option<String>,
             }
             let body: NewNote = request.body()?;
+            let fields = Fields {
+                note: Some(&body.note),
+                tags: body.tag_ids.as_deref(),
+                ..Fields::default()
+            };
+            if let Some(upload_id) = body.upload_id.as_deref() {
+                return Response::json(store.create_from_upload(
+                    upload_id,
+                    fields,
+                    body.new_tag_name.as_deref(),
+                )?);
+            }
             Response::json(store.create(Creation {
-                fields: Fields {
-                    note: Some(&body.note),
-                    ..Fields::default()
-                },
+                fields,
                 image: None,
                 at: None,
                 retry: None,
                 screenshot: false,
                 editor: None,
-                new_tag: None,
+                new_tag: body.new_tag_name.as_deref(),
             })?)
         }
         ("POST", "/api/draft/timeline/note") => {
@@ -368,29 +383,53 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
                 ImageChange::Keep,
             )?)
         }
+        ("POST", "/api/draft/uploads") => {
+            let bytes = request.image()?;
+            let mime = request
+                .mime
+                .as_deref()
+                .context("缺少图片类型")?
+                .replace("image/x-ms-bmp", "image/bmp");
+            let filename = text("filename").context("缺少图片文件名")?;
+            let upload_id = store.stage_upload(ImageData {
+                bytes: &bytes,
+                mime: &mime,
+                name: filename,
+            })?;
+            Response::json(json!({"upload_id":upload_id}))
+        }
         ("POST", "/api/draft/import") => {
-            #[derive(Deserialize)]
+            #[derive(Default, Deserialize)]
             struct Import {
-                path: String,
+                path: Option<String>,
                 note: Option<String>,
+                tag_ids: Option<Vec<String>>,
+                new_tag_name: Option<String>,
             }
-            let (name, mime, bytes, note) = if request.binary {
-                let name = text("name").unwrap_or("图片").to_owned();
+            let mut upload = if request.binary {
+                Import::default()
+            } else {
+                request.body::<Import>()?
+            };
+            let (name, mime, bytes) = if request.binary {
+                let name = text("filename")
+                    .or_else(|| text("name"))
+                    .unwrap_or("图片")
+                    .to_owned();
                 let mime = request
                     .mime
                     .as_deref()
                     .context("缺少图片类型")?
                     .replace("image/x-ms-bmp", "image/bmp");
-                let note = request
+                upload.note = request
                     .note
                     .as_deref()
                     .map(|note| percent_encoding::percent_decode_str(note).decode_utf8())
                     .transpose()?
                     .map(|note| note.into_owned());
-                (name, mime, request.image()?, note)
+                (name, mime, request.image()?)
             } else {
-                let upload: Import = request.body()?;
-                let path = local_image_path(&upload.path)?;
+                let path = local_image_path(upload.path.as_deref().context("须提供本机图片路径")?)?;
                 let mut bytes = Vec::new();
                 File::open(&path)?
                     .take((MAX_IMAGE_BYTES + 1) as u64)
@@ -401,7 +440,7 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
                     .unwrap_or("图片")
                     .to_owned();
                 let mime = image::guess_format(&bytes)?.to_mime_type().to_owned();
-                (name, mime, bytes, upload.note)
+                (name, mime, bytes)
             };
             let image = ImageData {
                 bytes: &bytes,
@@ -409,10 +448,15 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
                 name: &name,
             };
             let fields = Fields {
-                note: note.as_deref(),
+                note: upload.note.as_deref(),
+                tags: upload.tag_ids.as_deref(),
                 ..Fields::default()
             };
             if let Some(id) = text("id") {
+                ensure!(
+                    upload.tag_ids.is_none() && upload.new_tag_name.is_none(),
+                    "请通过记录标签接口修改已有记录的标签"
+                );
                 Response::json(store.attach(id, fields, image)?)
             } else {
                 Response::json(store.create(Creation {
@@ -422,7 +466,7 @@ pub(super) fn dispatch(app: &AppHandle, request: Request) -> Result<Response> {
                     retry: None,
                     screenshot: false,
                     editor: None,
-                    new_tag: None,
+                    new_tag: upload.new_tag_name.as_deref(),
                 })?)
             }
         }

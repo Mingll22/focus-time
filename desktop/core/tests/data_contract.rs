@@ -4,11 +4,67 @@ use flate2::read::GzDecoder;
 use focus_time_core::{
     data::{self, FOCUS_DB, TIMELINE},
     date, midnight, report,
-    timeline::{Creation, Fields, Filter, ImageChange, ImageData, Timeline, TimelineError},
+    timeline::{
+        Creation, Fields, Filter, ImageChange, ImageData, MAX_NOTE, Timeline, TimelineError,
+    },
     tracker::{Sample, Tracker},
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
+
+#[test]
+fn draft_upload_is_private_until_successful_idempotent_creation() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let timeline = Timeline::open(root.path())?;
+    let bytes = png([20, 60, 40])?;
+    let upload_id = timeline.stage_upload(ImageData {
+        bytes: &bytes,
+        mime: "image/png",
+        name: "fixture.png",
+    })?;
+    assert!(timeline.image(&upload_id, None).is_err());
+    assert_eq!(fs::read_dir(root.path().join("images"))?.count(), 0);
+    let note = "🙂".repeat(MAX_NOTE);
+    let missing = vec!["0".repeat(32)];
+    assert!(
+        timeline
+            .create_from_upload(
+                &upload_id,
+                Fields {
+                    note: Some(&note),
+                    tags: Some(&missing),
+                    ..Fields::default()
+                },
+                Some("草稿标签")
+            )
+            .is_err()
+    );
+    assert_eq!(fs::read_dir(root.path().join("images"))?.count(), 0);
+    assert!(timeline.tags("", None)?.is_empty());
+
+    let create = || {
+        timeline.create_from_upload(
+            &upload_id,
+            Fields {
+                note: Some(&note),
+                ..Fields::default()
+            },
+            Some("草稿标签"),
+        )
+    };
+    let saved = create()?;
+    assert_eq!(saved.note, note);
+    assert_eq!(saved.tags[0].name, "草稿标签");
+    assert_eq!(saved.id, create()?.id);
+    let page = timeline.list(Filter {
+        limit: 1,
+        ..Filter::default()
+    })?;
+    assert_eq!(page["items"][0]["tags"][0]["id"], saved.tags[0].id);
+    assert_eq!(page["next_before"], Value::Null);
+    assert_eq!(timeline.image(&saved.id, None)?.1, bytes);
+    Ok(())
+}
 
 #[test]
 fn records_before_deriving_and_replays_to_an_independent_database() -> anyhow::Result<()> {

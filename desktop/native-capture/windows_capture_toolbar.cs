@@ -95,21 +95,24 @@ namespace FocusTimeDraft
         private readonly ListBox options;
         private readonly CaptureToolbar.IconButton add;
         private readonly Action<string> createTag;
+        private readonly Action confirmCapture;
         private CaptureTag[] tags = new CaptureTag[0];
         private CaptureTag selected;
         private string status, creationError;
         private bool canCreate;
         private bool expanded;
+        private bool keyboardSelection;
 
         public string TagId { get { return selected.Id; } }
         public bool HasFocus { get { return ContainsFocus || options.ContainsFocus; } }
         public bool IsCreating { get; private set; }
 
-        public CaptureTagPicker(Control overlay, Font font, Rectangle bounds, Action<string> createTag)
+        public CaptureTagPicker(Control overlay, Font font, Rectangle bounds, Action<string> createTag, Action confirmCapture)
         {
             selected = noTag;
             this.overlay = overlay;
             this.createTag = createTag;
+            this.confirmCapture = confirmCapture;
             Bounds = bounds;
             BackColor = Color.FromArgb(250, 252, 250);
             DoubleBuffered = true;
@@ -175,7 +178,10 @@ namespace FocusTimeDraft
             selected = Array.Find(tags, tag => tag.Id == selected.Id) ?? noTag;
             status = error;
             input.ReadOnly = status != null || IsCreating;
+            bool resumeKeyboard = keyboardSelection && HasFocus && status == null;
             Close();
+            if (resumeKeyboard)
+                CycleTag(false);
         }
 
         private void Open()
@@ -194,6 +200,7 @@ namespace FocusTimeDraft
         {
             bool wasExpanded = expanded;
             expanded = false;
+            keyboardSelection = false;
             popup.Hide();
             canCreate = add.Visible = false;
             input.Width = Width - 44;
@@ -308,6 +315,21 @@ namespace FocusTimeDraft
             Close();
         }
 
+        public void CycleTag(bool reverse)
+        {
+            bool wasCycling = keyboardSelection;
+            keyboardSelection = true;
+            input.Focus();
+            Open();
+            if (!expanded || IsCreating || !(options.Items.Count > 0 && options.Items[0] is CaptureTag))
+                return;
+            int count = options.Items.Count;
+            if (wasCycling)
+                options.SelectedIndex = (options.SelectedIndex + (reverse ? -1 : 1) + count) % count;
+            else
+                options.SelectedIndex = reverse ? count - 1 : Math.Min(1, count - 1);
+        }
+
         private void HandleKeys(object sender, KeyEventArgs args)
         {
             if (status != null)
@@ -326,7 +348,12 @@ namespace FocusTimeDraft
                     else if (canCreate)
                         Create();
                     else if (options.SelectedIndex >= 0)
+                    {
+                        bool finish = keyboardSelection;
                         Choose(options.SelectedIndex);
+                        if (finish)
+                            confirmCapture();
+                    }
                     break;
                 case Keys.Escape:
                     if (!expanded)

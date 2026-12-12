@@ -44,6 +44,7 @@ struct Options {
     hotkey: Option<String>,
     background: bool,
     no_collection: bool,
+    demo_activity: bool,
     port: u16,
     import: Option<PathBuf>,
 }
@@ -55,6 +56,7 @@ impl Options {
             hotkey: None,
             background: false,
             no_collection: false,
+            demo_activity: false,
             port: 8765,
             import: None,
         };
@@ -85,10 +87,16 @@ impl Options {
                 }
                 Some("--background") => options.background = true,
                 Some("--no-focus-collector") => options.no_collection = true,
+                Some("--demo-activity") if cfg!(debug_assertions) => options.demo_activity = true,
                 _ => anyhow::bail!("无法识别的启动参数：{}", argument.to_string_lossy()),
             }
         }
         ensure!(options.port != 0, "端口须在 1–65535 范围内");
+        ensure!(
+            !options.demo_activity
+                || (options.root.is_some() && options.no_collection && options.import.is_none()),
+            "示例采样需要独立的 --data-dir 和 --no-focus-collector"
+        );
         Ok(options)
     }
 }
@@ -96,17 +104,18 @@ impl Options {
 struct Collector {
     tracker: Tracker,
     input: Option<Input>,
+    demo_activity: bool,
     pending: Vec<InputEvent>,
     run: String,
 }
 
 impl Collector {
     fn sample(&mut self) -> Result<()> {
-        let Some(input) = &self.input else {
-            return Ok(());
+        let (session, (idle, mut events, mut error)) = match &self.input {
+            Some(input) => (input::locked(), input.take()),
+            None if self.demo_activity => (Ok(false), (Some(0.0), Vec::new(), None)),
+            None => return Ok(()),
         };
-        let session = input::locked();
-        let (idle, mut events, mut error) = input.take();
         if let Err(ref locked_error) = session {
             error = Some(format!("读取 Windows 会话状态：{locked_error:#}"));
         }
@@ -130,6 +139,14 @@ impl Collector {
         Ok(())
     }
 
+    fn status(&self) -> serde_json::Value {
+        let mut status = self.tracker.status(now());
+        if self.demo_activity {
+            status["demo_activity"] = true.into();
+        }
+        status
+    }
+
     fn pause(&mut self, pause: bool) -> Result<serde_json::Value> {
         if pause && let Some(input) = &self.input {
             input.set_recording(false);
@@ -140,7 +157,7 @@ impl Collector {
                 self.tracker.pause(pause)?;
                 self.sample()?;
             }
-            Ok(self.tracker.status(now()))
+            Ok(self.status())
         })();
         if let Some(input) = &self.input {
             input.set_recording(!self.tracker.settings().paused);
@@ -224,6 +241,7 @@ struct State {
     hotkey: Mutex<Hotkey>,
     worker: Mutex<Option<Worker>>,
     isolated: bool,
+    taskbar_app_id: String,
     port: u16,
     network: Mutex<network::Network>,
     capture_worker: Mutex<Option<native_capture::Worker>>,
@@ -386,6 +404,15 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     fs::create_dir_all(&root)?;
     let root = fs::canonicalize(root)?;
     let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
+    let identifier = &app.config().identifier;
+    let taskbar_app_id = if isolated {
+        format!("{identifier}.Preview.{}", options.port)
+    } else {
+        identifier.clone()
+    };
+    if let Err(error) = windows::frame::set_taskbar_app_id(&taskbar_app_id) {
+        log(&root, &format!("无法设置 Windows 任务栏应用标识：{error}"));
+    }
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -422,11 +449,12 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
     let collector = Arc::new(Mutex::new(Collector {
         tracker,
         input,
+        demo_activity: options.demo_activity,
         pending: Vec::new(),
         run: Uuid::new_v4().simple().to_string(),
     }));
     collector.lock().unwrap().sample()?;
-    let worker = if options.no_collection {
+    let worker = if options.no_collection && !options.demo_activity {
         None
     } else {
         Some(Worker::start(collector.clone(), root.clone())?)
@@ -448,6 +476,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<()> {
             error: None,
         }),
         isolated,
+        taskbar_app_id,
         port: options.port,
         network: Mutex::new(network),
         capture_worker: Mutex::new(None),

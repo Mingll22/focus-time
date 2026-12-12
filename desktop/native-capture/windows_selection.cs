@@ -14,6 +14,7 @@ namespace FocusTimeDraft
         private const int FramePadding = 10;
         private const int HandleSize = 9;
         private const int TextFramePadding = 6;
+        private const int MaxNoteCharacters = 20000;
         private const float MinimumTextSize = 6f;
         private const TextFormatFlags TextLayout = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
             TextFormatFlags.TextBoxControl |
@@ -208,13 +209,14 @@ namespace FocusTimeDraft
                 Location = new Point(12, 32), Size = new Size(notePanel.Width - 24, 71),
                 Font = noteFont, BackColor = notePanel.BackColor, ForeColor = CapturePanel.Ink,
                 Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical,
-                BorderStyle = BorderStyle.None, MaxLength = 2000, AccessibleName = CaptureLanguage.Text("截图备注", "Screenshot note"),
+                BorderStyle = BorderStyle.None, MaxLength = int.MaxValue, AccessibleName = CaptureLanguage.Text("截图备注", "Screenshot note"),
             };
             var tagLabel = new Label
             {
                 Text = CaptureLanguage.Text("标签", "Tags"), Font = noteLabelFont, AutoSize = true, Location = new Point(12, 118),
             };
-            tagPicker = new CaptureTagPicker(this, noteFont, new Rectangle(62, 110, notePanel.Width - 74, 30), createTag);
+            tagPicker = new CaptureTagPicker(this, noteFont, new Rectangle(62, 110, notePanel.Width - 74, 30),
+                createTag, () => CompleteCapture(pin: false));
             SetTags(null, CaptureLanguage.Text("正在读取标签…", "Loading tags…"));
             notePanel.Controls.Add(noteLabel);
             notePanel.Controls.Add(tagLabel);
@@ -251,11 +253,29 @@ namespace FocusTimeDraft
         bool IMessageFilter.PreFilterMessage(ref Message message)
         {
             const int RightButtonDown = 0x0204;
+            const int KeyDown = 0x0100;
             // The modal overlay owns this thread while the filter is installed, including native popups.
-            if (message.Msg != RightButtonDown)
-                return false;
-            CancelCapture();
-            return true;
+            if (message.Msg == RightButtonDown)
+            {
+                CancelCapture();
+                return true;
+            }
+            if (message.Msg == KeyDown && message.WParam.ToInt32() == (int)Keys.Tab &&
+                (ModifierKeys == Keys.None || ModifierKeys == Keys.Shift) &&
+                ContainsFocus && gesture == Gesture.None && textInput == null)
+            {
+                // Handle Tab before the dialog can advance focus to a toolbar button.
+                if (!selected)
+                {
+                    selected = true;
+                    InvalidateFrame(Selection);
+                }
+                if (openPanel != ToolbarPanel.Note)
+                    SetToolbarPanel(ToolbarPanel.Note);
+                tagPicker.CycleTag(ModifierKeys == Keys.Shift);
+                return true;
+            }
+            return false;
         }
 
         protected override void OnPaint(PaintEventArgs args)
@@ -1004,11 +1024,13 @@ namespace FocusTimeDraft
                     textInput.SetBackdrop(surface);
                 }
                 textInput.Bounds = bounds;
-                textInput.Invalidate();
                 Invalidate(Rectangle.Union(EditorFrame(before), EditorFrame(bounds)));
             }
             if (textInput.Focused)
                 textInput.ScrollToCaret();
+            // The transparent Win32 edit control can leave old glyphs after an in-place edit.
+            // Repaint the whole control from its backdrop even when its bounds did not change.
+            textInput.Invalidate(true);
         }
 
         private void SetEditorFont(float size)
@@ -1162,9 +1184,33 @@ namespace FocusTimeDraft
         {
             if (!selected || gesture != Gesture.None || tagPicker.IsCreating)
                 return;
+            if (!pin && NoteExceedsLimit())
+            {
+                MessageBox.Show(this,
+                    CaptureLanguage.Text("截图备注最多可保存 20,000 个字符。", "Screenshot notes can contain up to 20,000 characters."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                SetToolbarPanel(ToolbarPanel.Note);
+                noteInput.Focus();
+                return;
+            }
             FinishText();
             Pin = pin;
             DialogResult = DialogResult.OK;
+        }
+
+        private bool NoteExceedsLimit()
+        {
+            string value = Note;
+            if (value.Length <= MaxNoteCharacters)
+                return false;
+            int characters = value.Length;
+            for (int i = 0; i + 1 < value.Length; i++)
+                if (char.IsSurrogatePair(value, i))
+                {
+                    characters--;
+                    i++;
+                }
+            return characters > MaxNoteCharacters;
         }
 
         private static int Bound(int value, int min, int max)

@@ -91,7 +91,7 @@ let loadGeneration=0,statusGeneration=0,notifyTimer,statusTimer,reportTimer,acti
 const renderedMarkup = new WeakMap();
 function markup(selector,html){const el=$(selector);if(!el||renderedMarkup.get(el)===html)return;renderedMarkup.set(el,html);const active=document.activeElement;const key=el.contains(active)?active.dataset.focus:null;el.innerHTML=html;if(key){const target=$$('[data-focus]',el).find(n=>n.dataset.focus===key);target?.focus({preventScroll:true});}}
 function notify(message,error=false){clearTimeout(notifyTimer);const el=$('#notification');el.textContent=message;el.className=`notification${error?' error':''}`;el.hidden=false;notifyTimer=setTimeout(()=>el.hidden=true,error?8000:3500);}
-async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await (typeof focusFetch === 'function' ? focusFetch : fetch)(path,{...options,signal:controller.signal,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.error||focusText("请求失败 ({0})", (res.status)));}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
+async function request(path,options={},signal){const controller=new AbortController();const cancel=()=>controller.abort();if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(()=>controller.abort(),8000);try{const res=await (typeof focusFetch === 'function' ? focusFetch : fetch)(path,{...options,signal:controller.signal,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});if(!res.ok){const body=await res.json().catch(()=>({}));throw Object.assign(new Error(body.error||focusText("请求失败 ({0})", (res.status))),{status:res.status});}return await res.json();}finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}}
 const reportURL=(a,b)=>`/api/report?start=${a}&end=${b}`;
 function comparison(field){if(!model.summary||!model.prior)return '';const before=model.prior[field],now=model.summary[field];if(!model.prior.days.some(d=>d.observed_seconds>0))return `<span>${focusText("上期无记录")}</span>`;if(field==='active_days'){const change=now-before;return `<span class="comparison ${change<0?'negative':''}">${focusText("{0}{1} 天", (change>0?'+':''), (change))}</span><span>${focusText("较上期")}</span>`;}if(!before)return `<span>${focusText("上期无专注")}</span>`;const pct=Math.round((now-before)/before*100);return `<span class="comparison ${pct<0?'negative':''}">${pct>0?'↑ +':pct<0?'↓ ':''}${pct}%</span><span>${focusText("较上期")}</span>`;}
 function pageHeading(title,controls=''){
@@ -165,9 +165,12 @@ function overviewLayout(){const isToday=model.selectedDay===model.today;return `
     <section class="panel day-preview" id="day-records">${panelHead(focusText("当天记录"),timelineLegend())}<div id="timeline"></div><details class="disclosure record-disclosure" id="today-segments"><summary>${focusText("时间片段")} <span id="interval-count"></span>${icon('chevron')}</summary>${collectionToolbar('record')}<div id="interval-table" class="table-scroll"></div></details><details class="disclosure"><summary>${focusText("当日输入与计时说明 {0}", (icon('chevron')))}</summary><div id="input-counts"></div><div class="notice-box" id="detail-notice"></div></details></section>
   </div>`;}
 function timelineLegend(){return `<div class="timeline-legend">${[['active',focusText("专注工作")],['away',focusText("离开/锁屏")],['paused',focusText("手动暂停")],['offline',focusText("未记录")]].map(([k,t])=>`<span>${dot(k)}${t}</span>`).join('')}</div>`;}
-function settingsRow(label,control,{labelId='',className='',value=''}={}){
+function settingsRow(label,control,{labelId='',className='',value='',feedbackId=''}={}){
   return `<div class="setting-row${className?' '+className:''}">
-    <div class="setting-label"${labelId?' id="'+labelId+'"':''}>${label}</div>
+    <div class="setting-label${feedbackId?' setting-label-with-feedback':''}">
+      <span${labelId?' id="'+labelId+'"':''}>${label}</span>
+      ${feedbackId?`<span id="${feedbackId}" class="save-feedback inline-feedback" role="status"></span>`:''}
+    </div>
     ${value}
     ${control}
   </div>`;
@@ -179,7 +182,7 @@ function settingControl(key,title,min,max,step){
       <div class="stepper">
         <div class="stepper-controls">
           <button type="button" data-action="step" data-field="${key}" data-step="-${step}" aria-label="${focusText("减少{0}", (title))}">−</button>
-          <input id="${key}" name="${key}" type="number" min="${min}" max="${max}" step="1" value="${value}" required aria-describedby="settings-feedback">
+          <input id="${key}" name="${key}" type="number" min="${min}" max="${max}" step="1" value="${value}" required aria-describedby="${key}-feedback">
           <button type="button" data-action="step" data-field="${key}" data-step="${step}" aria-label="${focusText("增加{0}", (title))}">+</button>
         </div>
         <span class="unit">${focusText("分钟")}</span>
@@ -187,7 +190,7 @@ function settingControl(key,title,min,max,step){
       <input class="range-input" type="range" min="${min}" max="${max}" step="1" value="${value}" data-sync="${key}" aria-label="${focusText("{0}滑块", (title))}">
       <div class="range-labels"><span>${min}</span><span>${max}</span></div>
     </div>
-  `);
+  `,{feedbackId:key+'-feedback'});
 }
 function appearanceOptions(key,options){const labels={theme:focusText("主题模式"),palette:focusText("配色"),hour12:focusText("时间显示格式")};return `<div class="segmented" aria-label="${labels[key]}">${options.map(([v,t])=>`<button data-action="preference" data-key="${key}" data-value="${v}" aria-pressed="${String(prefs[key])===String(v)}">${t}</button>`).join('')}</div>`;}
 function keyIndicatorMenu(key,title,options){
@@ -225,7 +228,6 @@ function settingsLayout(){
           <form id="settings-form" ${model.status?'data-initialized="true"':''} novalidate>
           ${settingControl('idle_minutes',focusText("离开阈值"),1,60,1)}
           ${settingControl('daily_goal_minutes',focusText("每日目标"),15,1440,15)}
-          <p id="settings-feedback" class="save-feedback" aria-live="polite"></p>
           </form>
         `)}
       </section>
@@ -238,25 +240,23 @@ function settingsLayout(){
               title="${focusText("录入截图快捷键")}" disabled>
               ${icon('keyboard')}<span id="hotkey-capture-label">${focusText("读取中…")}</span>
             </button>
-          `,{labelId:'hotkey-title'})}
-          <p id="hotkey-feedback" class="save-feedback" role="status"></p>
+          `,{labelId:'hotkey-title',feedbackId:'hotkey-feedback'})}
           </form>
         `)}
         ${settingsGroup('keyboard-lock-keys',focusText("锁定键提示"),focusText("切换 Caps Lock、Num Lock 或 Scroll Lock 时，在屏幕上显示按键状态。"),`
         ${settingsRow(focusText("显示提示"),`
           <div class="key-indicator-top-actions">
             <button type="button" id="key-indicator-enable" class="switch" role="switch"
-              aria-labelledby="key-indicator-title" aria-checked="false" disabled></button>
+              aria-labelledby="key-indicator-title" aria-describedby="key-indicator-feedback" aria-checked="false" disabled></button>
             ${button('key-indicator-preview',focusText("预览提示"),'','outline','id="key-indicator-preview" disabled')}
           </div>
-        `,{labelId:'key-indicator-title'})}
+        `,{labelId:'key-indicator-title',feedbackId:'key-indicator-feedback'})}
         ${keyIndicatorMenu('style',focusText("样式"),[['dark',focusText("深色")],['light',focusText("浅色")],['green',focusText("森林绿")]])}
         ${keyIndicatorMenu('position',focusText("位置"),[
           ['top-left',focusText("左上")],['top-center',focusText("顶部居中")],['top-right',focusText("右上")],
           ['bottom-left',focusText("左下")],['bottom-center',focusText("底部居中")],['bottom-right',focusText("右下")],
         ])}
         ${keyIndicatorMenu('size',focusText("大小"),[['small',focusText("小")],['medium',focusText("标准")],['large',focusText("大")]])}
-        <p id="key-indicator-feedback" class="save-feedback" role="status"></p>
         `)}
       </section>
       <section id="mcp-settings" data-settings-panel="mcp" hidden>
@@ -330,8 +330,8 @@ function settingsLayout(){
           ${settingsRow(focusText("数据目录"),`<button type="button" id="desktop-open-data" class="button outline">${focusText("打开目录")}</button>`,{
             className:'desktop-value-row',value:'<span class="subtle desktop-field-value" id="desktop-data-path"></span>',
           })}
-          ${settingsRow(focusText("完整备份"),`<button type="button" id="desktop-backup" class="button outline">${focusText("创建备份")}</button>`)}
-          <p class="save-feedback" id="desktop-backup-feedback" role="status"></p>
+          ${settingsRow(focusText("完整备份"),`<button type="button" id="desktop-backup" class="button outline"
+            aria-describedby="desktop-backup-feedback">${focusText("创建备份")}</button>`,{feedbackId:'desktop-backup-feedback'})}
         `)}
       </section>
       <section data-settings-panel="about" hidden>
@@ -403,15 +403,19 @@ function mountDesktopSettings(panel){
     method:'POST',body:'{}',
   }).catch(error=>notify(error.message,true)));
   const backup=$('#desktop-backup',panel);
+  function showBackupFeedback(text,error=false){
+    backupFeedback.textContent=backupFeedback.title=text;
+    backupFeedback.classList.toggle('error', error);
+  }
   backup.addEventListener('click',async ()=>{
     backup.disabled=true;
-    backupFeedback.textContent='';
+    showBackupFeedback('');
     try{
       const response=await focusFetch('/api/desktop/data/backup',{method:'POST',body:'{}'});
       const data=await response.json();
       if(!response.ok)throw new Error(data.error||focusText("备份失败"));
-      if(!data.cancelled)backupFeedback.textContent=focusText("已备份到") +data.path;
-    }catch(error){backupFeedback.textContent=error.message;}
+      if(!data.cancelled)showBackupFeedback(focusText("已备份到")+data.path);
+    }catch(error){showBackupFeedback(error.message,true);}
     finally{backup.disabled=false;}
   });
   const closeButtons=$$('[data-close-behavior]',panel);
@@ -468,7 +472,7 @@ function mountKeyIndicatorSettings(panel){
   let settings, available=false;
 
   function message(text='',error=false){
-    feedback.textContent=text;
+    feedback.textContent=feedback.title=text;
     feedback.classList.toggle('error',error);
   }
   function paint(busy=false){
@@ -526,7 +530,7 @@ function chartStyleControl(key,title){
   return `<div class="segmented" role="group" aria-label="${focusText("{0}图表类型", (title))}">${[['bar',focusText("柱形图")],['line',focusText("曲线图")]].map(([value,label])=>`<button type="button" data-action="chart-style" data-key="${key}" data-value="${value}" aria-pressed="${prefs[key]===value}">${label}</button>`).join('')}</div>`;
 }
 function analysisLayout(){return `${pageHeading(focusText("统计分析"),rangeControls())}
-  <section class="panel analysis-summary" aria-label="${focusText("统计摘要与半年热力图")}"><div id="statistics"></div><div class="stale-note" id="statistics-note"></div>${heatmapSummary()}</section>
+  <section class="panel analysis-summary" aria-label="${focusText("统计摘要与半年热力图")}"><div id="statistics"></div><div class="stale-note inline-feedback" id="statistics-note" role="status"></div>${heatmapSummary()}</section>
   <section class="panel analysis-chart-panel activity-panel">${panelHead(focusText("活动趋势"),chartStyleControl('trendStyle',focusText("活动趋势")))}<div id="activity-chart"></div></section>
   <section class="panel analysis-chart-panel workspace-fill">${panelHead(focusText("一天中的专注分布"),chartStyleControl('hourStyle',focusText("一天中的专注分布")))}<div class="hour-chart" id="hour-chart"></div></section>`;}
 function behaviorLayout(){return `${pageHeading(focusText("输入活动"),rangeControls())}
@@ -691,7 +695,7 @@ function screenshotLayout(){return `
         </div>
       </div>
       <div id="screenshot-scroll" class="screenshot-scroll">
-        <div id="screenshot-list-state" class="stale-note" role="status"></div>
+        <div id="screenshot-list-state" class="stale-note inline-feedback" role="status"></div>
         <div id="screenshot-list" class="screenshot-list"></div>
         <div class="screenshot-history-foot">
           <div id="screenshot-pagination" class="screenshot-pagination" hidden>
@@ -754,7 +758,7 @@ function screenshotLayout(){return `
               aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" hidden></div>
             <div class="screenshot-note-field">
               <label for="screenshot-note" class="sr-only">${focusText("备注")}</label>
-              <textarea id="screenshot-note" maxlength="2000" rows="2" placeholder="${focusText("添加备注")}"
+              <textarea id="screenshot-note" rows="2" placeholder="${focusText("添加备注")}"
                 aria-describedby="screenshot-note-status"></textarea>
               <div class="screenshot-note-reading" id="screenshot-note-reading" hidden>
                 <article id="screenshot-note-reader" aria-label="${focusText("Markdown 备注")}" tabindex="0"></article>
@@ -787,7 +791,6 @@ function screenshotLayout(){return `
       </label>
       <div class="screenshot-actions screenshot-tag-head-actions">
         ${screenshotButton('tag-close',focusText("关闭标签窗口"),'close')}
-        ${screenshotButton('tag-save',focusText("保存标签"),'save','hidden')}
       </div>
     </div>
     <div class="screenshot-tag-list" id="screenshot-tag-list">
@@ -795,11 +798,11 @@ function screenshotLayout(){return `
         <input type="checkbox" id="screenshot-tag-new-selected" class="sr-only" aria-label="${focusText("保存并关联新标签")}" disabled>
         <label class="screenshot-tag-mark" for="screenshot-tag-new-selected" aria-hidden="true">${icon('check')}</label>
         <input type="text" id="screenshot-tag-new-name" aria-label="${focusText("新标签名称")}" placeholder="${focusText("输入新标签名称")}" maxlength="64">
-        ${icon('plus')}
+        ${screenshotButton('tag-add-new',focusText("添加标签"),'plus','disabled')}
       </div>
       <div id="screenshot-tag-existing"></div>
     </div>
-    <p class="save-feedback" id="screenshot-tag-feedback" role="status"></p>
+    <p class="save-feedback inline-feedback" id="screenshot-tag-feedback" role="status"></p>
     <form id="screenshot-tag-color-form" class="screenshot-tag-color-form" aria-labelledby="screenshot-tag-color-title" novalidate hidden>
       <div class="screenshot-tag-color-head">
         <div>
@@ -937,10 +940,12 @@ let focusSettingsTimer, applyingFocusSettings;
 function focusSettingsFeedback(){
   const form=$('#settings-form');
   if(!form)return;
-  const invalid=$('input[type=number]:invalid',form);
-  const feedback=$('#settings-feedback',form);
-  feedback.textContent=invalid?focusText("请输入 {0}–{1} 之间的整数。", (invalid.min), (invalid.max)):'';
-  feedback.classList.toggle('error',Boolean(invalid));
+  for(const field of $$('input[type=number]',form)){
+    const feedback=$('#'+field.id+'-feedback',form);
+    const invalid=!field.validity.valid;
+    feedback.textContent=feedback.title=invalid?focusText("请输入 {0}–{1} 之间的整数。",field.min,field.max):'';
+    feedback.classList.toggle('error',invalid);
+  }
 }
 
 function queueFocusSetting(input,form){
@@ -989,23 +994,45 @@ async function applyFocusSettings(){
     if(queuedFocusSettings.size)void applyFocusSettings();
   }
 }
+let sessionSampleAt=null,sessionClockTimer;
+function setStatusSnapshot(status){
+  model.status=status;
+  // Transfer the sample's age to the monotonic clock used for display.
+  sessionSampleAt=Number.isFinite(status.last_sample)
+    ? performance.now()-Math.max(0,Date.now()-status.last_sample*1000)
+    : null;
+}
+function paintSessionClock(seconds,running){
+  clearTimeout(sessionClockTimer);
+  const clock=$('#session-clock');
+  if(!clock||document.hidden)return;
+  const ticking=seconds!=null&&running&&sessionSampleAt!=null;
+  const elapsed=ticking?Math.max(0,performance.now()-sessionSampleAt):0;
+  const text=clockText(seconds==null?null:seconds+elapsed/1000);
+  if(clock.textContent!==text)clock.textContent=text;
+  if(ticking)sessionClockTimer=setTimeout(()=>paintSessionClock(seconds,running),Math.ceil(1000-elapsed%1000));
+}
 function paintStatus(){
   syncSettingsForm();
   const s=model.status;
   const state=model.connected===null?'connecting':collectorUnavailable()?'disconnected':s.settings.paused?'paused':s.state;
-  const title={connecting:focusText("正在连接"),disconnected:focusText("采集已断开"),paused:focusText("已暂停"),away:focusText("已离开"),locked:focusText("已锁屏"),active:focusText("正在记录")}[state];
+  const title={connecting:focusText("正在连接"),disconnected:focusText("采集已断开"),paused:focusText("已暂停"),away:focusText("已离开"),locked:focusText("已锁屏"),active:s?.demo_activity?focusText("示例采集"):focusText("正在记录")}[state];
   const connecting=state==='connecting',unavailable=connecting||state==='disconnected',paused=state==='paused';
   const action=$('#global-action');
   const actionLabel=unavailable?focusText("重试连接"):paused?focusText("继续记录"):focusText("暂停记录");
   markup('#global-action',icon(unavailable?'refresh':paused?'play':'pause'));
   action.parentElement.dataset.state=state;
-  $('#recording-state').textContent=title;
+  const recordingState=$('#recording-state');
+  if(recordingState.textContent!==title)recordingState.textContent=title;
   action.dataset.action=unavailable?'retry':'toggle';
   action.dataset.tip=connecting?title:`${title} · ${actionLabel}`;
   action.setAttribute('aria-label',connecting?focusText("正在连接采集服务"):`${title}，${actionLabel}`);
   action.disabled=actionBusy||connecting;
   const version=$('#app-version');
   if(version)version.textContent=s?.version||'—';
+  const focusSession=state==='active'||paused;
+  const started=unavailable?null:focusSession?s.session_started_at??(paused?null:s.state_since):s.state_since;
+  paintSessionClock(focusSession&&started!=null?s.session_seconds:null,state==='active');
   if(!$('#session-label'))return;
   const sec=model.todayReport?.total_seconds,goal=s?.settings.daily_goal_minutes;
   const ratio=sec!=null&&goal?sec/(goal*60):null;
@@ -1013,12 +1040,9 @@ function paintStatus(){
   $('#goal-arc').setAttribute('opacity',ratio>0?'1':'0');
   $('#goal-arc').setAttribute('stroke-dasharray',`${Math.min(1,ratio??0)*540.354} 541`);
   markup('#goal-foot',`<span>${focusText("目标 {0}", (goal?fmt(goal*60):'—'))}</span><span>${focusText("完成度")} <b>${ratio===null?'—':Math.round(ratio*100)+'%'}</b></span>`);
-  const focusSession=state==='active'||paused;
-  const started=unavailable?null:focusSession?s.session_started_at??(paused?null:s.state_since):s.state_since;
   const timeLabel=state==='away'?focusText("离开于"):state==='locked'?focusText("锁屏于"):focusText("开始于");
   $('#session-indicator').className=`dot ${connecting?'offline':unavailable?'error':state}`;
   $('#session-label').textContent=focusSession?focusText("本次专注"):title;
-  $('#session-clock').textContent=clockText(focusSession&&started!=null?s.session_seconds:null);
   $('#session-info').textContent=started!=null?`${timeLabel} ${timeText(started)}`:'—';
 }
 function dayPeriods(report){
@@ -1340,7 +1364,7 @@ async function refreshStatus(){
     const s=await request('/api/status');
     if(s.app!=='focus-time')throw new Error(focusText("服务标识不匹配"));
     if(generation!==statusGeneration)return;
-    model.status=s;model.connected=true;
+    setStatusSnapshot(s);model.connected=true;
   }catch{
     if(generation!==statusGeneration)return;
     model.connected=false;
@@ -1521,8 +1545,8 @@ function openRange({initial=model,maxDays=366,apply=applyRange}={}){
   openDialog(focusText("选择日期范围"),`<form id="range-form">
     <div class="date-fields">${fields}</div>
     <div id="calendar"></div>
-    <div id="range-error" class="dialog-error" aria-live="polite"></div>
     <div class="dialog-actions">
+      <div id="range-error" class="dialog-error inline-feedback" role="status"></div>
       ${button('close-dialog',focusText("取消"),'','quiet')}
       <button class="button" type="submit">${focusText("应用日期范围")}</button>
     </div>
@@ -1541,7 +1565,8 @@ function paintRangeEditor(){
     time.textContent=value;
     control.setAttribute('aria-pressed',String(control.dataset.field===calendarState.target));
   }
-  $('#range-error').textContent='';
+  const error=$('#range-error');
+  error.textContent=error.title='';
   paintCalendar();
 }
 function chooseRange(trigger){
@@ -1555,9 +1580,10 @@ function submitRange(){
   const {range,start,end,maxDays,apply}=rangeDraft;
   const days=(dayDate(end)-dayDate(start))/86400000+1;
   if(days<1||end>model.today||days>maxDays){
-    $('#range-error').textContent=Number.isFinite(maxDays)
-      ? focusText("范围须为 1–366 天，结束日期须在开始日期当天或之后，且不晚于今天。")
-      : focusText("结束日期须在开始日期当天或之后，且不晚于今天。");
+    const error=$('#range-error');
+    const message=days<1?focusText("结束日期早于开始日期"):
+      end>model.today?focusText("结束日期晚于今天"):focusText("范围超过 {0} 天",maxDays);
+    error.textContent=error.title=message;
     return;
   }
   dialog.close();
@@ -1624,7 +1650,7 @@ async function toggle(){
   actionBusy=true;statusGeneration++;paintStatus();
   try{
     const paused=model.status.settings.paused;
-    model.status=await request(paused?'/api/resume':'/api/pause',{method:'POST',body:'{}'});
+    setStatusSnapshot(await request(paused?'/api/resume':'/api/pause',{method:'POST',body:'{}'}));
     if(model.view==='overview'&&model.selectedDay===model.today)void loadData({refresh:true});
   }catch(exc){notify(focusText("操作失败：")+exc.message,true);await refreshStatus();}
   finally{actionBusy=false;paintStatus();}
@@ -1677,9 +1703,31 @@ document.addEventListener('keydown',e=>{
   if(el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();if(el.dataset.action)el.dispatchEvent(new MouseEvent('click',{bubbles:true}));else showTip(el);}
   if(el&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();const bars=$$('[role="button"]',el.closest('svg')),index=bars.indexOf(el);bars[Math.max(0,Math.min(bars.length-1,index+(e.key==='ArrowRight'?1:-1)))].focus();}
 });
-async function statusLoop(){clearTimeout(statusTimer);if(document.hidden)return;if(!actionBusy)await refreshStatus();statusTimer=setTimeout(statusLoop,2500);}
+let pollingStatus=false;
+async function statusLoop(){
+  clearTimeout(statusTimer);
+  if(document.hidden||pollingStatus)return;
+  pollingStatus=true;
+  try{
+    if(!actionBusy)await refreshStatus();
+  }finally{
+    pollingStatus=false;
+    if(!document.hidden)statusTimer=setTimeout(statusLoop,30000);
+  }
+}
 async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();if(model.view==='behavior'&&model.range!=='custom')void loadEvents(true);}if(model.view==='draft')await screenshotTimeline?.refreshVisible();else if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
-document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clearTimeout(reportTimer);if(document.hidden){cancelDataRequests();}else{void statusLoop();void reportLoop();}});
+document.addEventListener('visibilitychange',()=>{
+  clearTimeout(statusTimer);
+  clearTimeout(reportTimer);
+  if(document.hidden){
+    clearTimeout(sessionClockTimer);
+    sessionSampleAt=null;
+    cancelDataRequests();
+  }else{
+    void statusLoop();
+    void reportLoop();
+  }
+});
 addEventListener('hashchange',()=>void route());
 void route().catch(error => {
   window.focusStartupError = error.message;

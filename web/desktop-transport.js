@@ -14,6 +14,14 @@ function focusImageUrl(path) {
     ? 'http://focus-image.localhost' + path
     : path;
 }
+function focusBlobBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => resolve(reader.result.split(',', 2)[1]);
+    reader.readAsDataURL(blob);
+  });
+}
 async function focusFetch(path, options = {}) {
   if (!focusDesktop) return fetch(path, options);
   options.signal?.throwIfAborted();
@@ -21,17 +29,12 @@ async function focusFetch(path, options = {}) {
   const binary = options.body instanceof Blob;
   let body = options.body ?? null;
   if (binary) {
-    body = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(reader.error);
-      reader.onload = () => resolve(reader.result.split(',', 2)[1]);
-      reader.readAsDataURL(options.body);
-    });
+    body = await focusBlobBase64(options.body);
   }
   options.signal?.throwIfAborted();
   const request = window.__TAURI__.core.invoke('desktop_request', {request:{
     url:path, method:options.method || 'GET', mime:headers.get('Content-Type'),
-    note:headers.get('X-Focus-Note'), body, binary,
+    body, binary,
   }});
   let abort;
   try {

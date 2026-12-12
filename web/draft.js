@@ -6,6 +6,9 @@ const draftImageTypes = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp',
 };
 const draftImageMaxBytes = 24 * 1024 * 1024;
+const draftNoteMaxChars = 20000;
+const draftNoteError = value => value.length > draftNoteMaxChars && [...value].length > draftNoteMaxChars
+  ? draftText("备注最多可保存 20,000 个字符。") : '';
 const foldSearchText = value => value.replace(/[A-Z]/g, letter => letter.toLowerCase());
 
 function draftPath(line) {
@@ -394,7 +397,7 @@ function mountScreenshotTagColorEditor(get, {apply, close}) {
   return {open, dismiss, isOpen: () => !form.hidden};
 }
 
-function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, record, refresh, save}) {
+function mountTimelineTags(get, {request, loadTags, escapeHTML, icon, confirmAction, record, refresh, save}) {
   const dialog = get('tag-dialog');
   const list = get('tag-list');
   const existing = get('tag-existing');
@@ -406,9 +409,12 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   const submit = get('tag-submit');
   const form = get('tag-form');
   const cancelEdit = get('tag-cancel-edit');
-  const apply = get('tag-save');
+  const addNew = get('tag-add-new');
   const feedback = get('tag-feedback');
   let tags = [], colors = [], item, editing, selected, busy = false, loaded = false, colorTag;
+  let keyboardSelection = false, pendingSelection = false, writingSelection = false;
+  let closeAfterSelection = false;
+  let pendingName, savedName;
   const colorEditor = mountScreenshotTagColorEditor(get, {
     apply: (tag, color) => mutate('/api/draft/tags', {id:tag.id, color}),
     close: tag => {
@@ -421,7 +427,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   });
 
   function message(text = '', error = false) {
-    feedback.textContent = text;
+    feedback.textContent = feedback.title = text;
     feedback.classList.toggle('error', error);
   }
 
@@ -456,50 +462,63 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
 
   function setBusy(value) {
     busy = value;
-    for (const control of [apply, submit, name, get('tag-close')]) control.disabled = value;
+    for (const control of [submit, name]) control.disabled = value;
+    get('tag-close').disabled = value || writingSelection;
     list.inert = value;
   }
 
-  async function fetchTags() {
-    const response = await request('/api/draft/tags');
-    tags = response.items;
+  async function fetchTags(refresh = false) {
+    const response = await loadTags(refresh);
+    if (JSON.stringify(tags) !== JSON.stringify(response.items)) tags = response.items;
     colors = (response.palette ?? []).map(screenshotTagColor).filter(Boolean).map(color => color.toLowerCase());
     loaded = true;
-    paintList();
   }
 
-  async function open(node = null) {
-    if (dialog.open) return;
+  async function open(node = null, keyboard = false) {
+    if (dialog.open || writingSelection) return;
     item = node;
+    keyboardSelection = keyboard;
+    closeAfterSelection = false;
     colorTag = undefined;
     colorEditor.dismiss(false);
     selected = new Set(node?.tags?.map(tag => tag.id));
-    tags = [];
-    loaded = false;
     dialog.setAttribute('aria-label', item ? draftText("记录标签") : draftText("标签管理"));
     form.hidden = Boolean(item);
     newRow.hidden = !item;
-    newName.value = '';
+    newName.value = node?.newTagName ?? '';
+    pendingName = savedName = node?.newTagName;
     selectNewTag();
-    apply.hidden = !item;
     editTag();
     message();
     search.value = '';
-    setBusy(true);
+    setBusy(!loaded || !item);
     paintList();
     dialog.showModal();
-    search.focus();
+    if (keyboard) focusTag(0);
+    else search.focus();
     try {
-      await fetchTags();
-      const available = new Set(tags.map(tag => tag.id));
-      selected = new Set([...selected].filter(id => available.has(id)));
+      const previous = tags;
+      await fetchTags(true);
+      if (previous !== tags) {
+        const focus = document.activeElement;
+        const focusedTag = existing.contains(focus) ? focus.value : null;
+        paintList();
+        const reachable = focusedTag && [...existing.querySelectorAll('input')].find(input => input.value === focusedTag);
+        if (reachable) reachable.focus();
+        else if (keyboard && (focus === search || focusedTag)) focusTag(0);
+      }
     } catch (error) {
-      existing.textContent = '';
+      if (!loaded) existing.textContent = '';
       message(error.message, true);
     } finally {
       setBusy(false);
-      apply.disabled = !loaded;
     }
+  }
+
+  function focusTag(index) {
+    const inputs = [...existing.querySelectorAll('input[type=checkbox]')];
+    if (!inputs.length) return search.focus();
+    (inputs.at(index) ?? inputs[0]).focus();
   }
 
   async function mutate(path, body) {
@@ -524,8 +543,9 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   }
 
   function selectNewTag() {
-    newSelected.checked = Boolean(newName.value.trim());
-    newSelected.disabled = !newSelected.checked;
+    const value = newName.value.trim();
+    newSelected.checked = Boolean(value && value === savedName);
+    newSelected.disabled = addNew.disabled = !value;
   }
 
   newName.addEventListener('input', selectNewTag);
@@ -534,13 +554,34 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
     if (!event.target.closest('.screenshot-tag-mark')) newName.focus();
   });
   newName.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) apply.click();
+    if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      addNew.click();
+    }
+  });
+  addNew.addEventListener('click', () => {
+    pendingName = newName.value.trim();
+    void saveSelection();
+  });
+  newSelected.addEventListener('change', () => {
+    pendingName = newSelected.checked ? newName.value.trim() : undefined;
+    void saveSelection();
   });
   get('tag-manage').addEventListener('click', () => void open());
-  get('assign-tags').addEventListener('click', () => { const node = record(); if (node) void open(node); });
+  const assign = get('assign-tags');
+  let focusAfterPicture = false;
+  assign.addEventListener('click', () => { const node = record(); if (node) void open(node); });
+  assign.addEventListener('blur', () => { focusAfterPicture = false; });
+  assign.addEventListener('keydown', event => {
+    if (event.key !== 'Tab' || event.shiftKey || !focusAfterPicture) return;
+    const node = record();
+    if (!node) return;
+    event.preventDefault();
+    void open(node, true);
+  });
   get('tag-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('cancel', event => {
-    if (busy) event.preventDefault();
+    if (busy || writingSelection) event.preventDefault();
     else if (colorEditor.isOpen()) {
       event.preventDefault();
       colorEditor.dismiss();
@@ -549,6 +590,19 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
   search.addEventListener('input', () => {
     if (loaded) paintList();
   });
+  dialog.addEventListener('keydown', event => {
+    if (!item || event.isComposing || event.keyCode === 229) return;
+    const inputs = [...existing.querySelectorAll('input[type=checkbox]')];
+    const index = inputs.indexOf(event.target);
+    if (keyboardSelection && event.key === 'Tab' && (index >= 0 || event.target === search) && inputs.length) {
+      event.preventDefault();
+      focusTag((index + (event.shiftKey ? -1 : 1) + inputs.length) % inputs.length);
+    } else if (event.key === 'Enter' && index >= 0) {
+      event.preventDefault();
+      closeAfterSelection = keyboardSelection;
+      event.target.click();
+    }
+  });
   cancelEdit.addEventListener('click', () => { editTag(); name.focus(); });
   existing.addEventListener('change', event => {
     const input = event.target;
@@ -556,6 +610,7 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
       const {value, checked} = event.target;
       if (checked) selected.add(value);
       else selected.delete(value);
+      void saveSelection();
     }
   });
   list.addEventListener('click', event => {
@@ -604,26 +659,50 @@ function mountTimelineTags(get, {request, escapeHTML, icon, confirmAction, recor
       name.focus();
     }
   });
-  apply.addEventListener('click', async () => {
+  async function saveSelection() {
     if (!item || busy || !loaded) return;
-    setBusy(true);
+    pendingSelection = true;
+    if (writingSelection) return;
+    writingSelection = true;
+    get('tag-close').disabled = true;
     message();
     try {
-      await save(item, [...selected], newSelected.checked ? newName.value.trim() : undefined);
-      dialog.close();
+      while (pendingSelection) {
+        pendingSelection = false;
+        const newTag = pendingName;
+        const chosen = tags.filter(tag => selected.has(tag.id));
+        const saved = await save(item, chosen, newTag);
+        savedName = item.draft ? newTag : undefined;
+        if (!item.draft && newTag) {
+          for (const tag of saved) {
+            if (!tags.some(choice => choice.id === tag.id)) tags = [tag, ...tags];
+            if (!chosen.some(choice => choice.id === tag.id)) selected.add(tag.id);
+          }
+          if (pendingName === newTag) pendingName = undefined;
+          if (newName.value.trim() === newTag) newName.value = '';
+          paintList();
+        }
+        selectNewTag();
+      }
+      if (closeAfterSelection) dialog.close();
     } catch (error) {
       message(error.message, true);
-      try {
-        await fetchTags();
-      } catch {
-        loaded = false;
-      }
-      selected = new Set([...selected].filter(id => tags.some(tag => tag.id === id)));
+      selected = new Set(record()?.tags?.map(tag => tag.id));
+      pendingName = savedName = record()?.newTagName;
+      paintList();
+      selectNewTag();
     } finally {
-      setBusy(false);
-      apply.disabled = !loaded;
+      writingSelection = false;
+      closeAfterSelection = false;
+      get('tag-close').disabled = busy;
     }
-  });
+  }
+
+  void fetchTags().catch(() => {});
+  return {focusAfterPicture: () => {
+    focusAfterPicture = true;
+    assign.focus({preventScroll:true});
+  }};
 }
 
 function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState, timeText, icon, confirmAction, openDateRange}) {
@@ -659,6 +738,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   let tagFilter = '';
   let tagId = '';
   let tagChoices, tagLoad, tagError;
+  let tagCatalog, tagCatalogRequest;
   let activeTagOption = -1;
   let searchTimer, tagTimer;
   let sheetOpen = false;
@@ -688,6 +768,16 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   const post = (operation, body) => request('/api/draft/timeline/' + operation, {
     method:'POST', body:JSON.stringify(body),
   });
+  function loadTags(refresh = false) {
+    if (tagCatalog && !refresh) return Promise.resolve(tagCatalog);
+    if (!tagCatalogRequest) {
+      tagCatalogRequest = request('/api/draft/tags').then(data => {
+        tagCatalog = data;
+        return data;
+      }).finally(() => { tagCatalogRequest = undefined; });
+    }
+    return tagCatalogRequest;
+  }
   const dayName = item => screenshotDay.format(item.created_at * 1000);
   const labelTime = item => dayName(item) + ' · ' + timeText(item.created_at);
   const ordered = () => [...records.values()].sort((a,b) => b.created_at-a.created_at);
@@ -699,14 +789,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     confirmAction,
     onLoad: item => request('/api/draft/timeline/editor?' + editorParams(item)),
     onSave: async (item, png, marks) => {
-      const dataURL = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(png);
-      });
+      const data = await focusBlobBase64(png);
       const saved = await request('/api/draft/timeline/image?' + editorParams(item), {
-        method:'POST', body:JSON.stringify({png:dataURL.split(',')[1], marks}),
+        method:'POST', body:JSON.stringify({png:data, marks}),
       });
       updateMedia(saved, marks);
       paint();
@@ -752,9 +837,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     paintActions();
   }
 
-  function hasNewDraft() {
+  function canSaveNewRecord() {
     const edit = edits.get(newNode);
     return Boolean(edit?.attachment || edit?.note?.trim());
+  }
+
+  function hasNewDraft() {
+    const edit = edits.get(newNode);
+    return canSaveNewRecord() || Boolean(edit?.tags?.length || edit?.newTagName);
   }
 
   function selectDefaultRecord() {
@@ -771,6 +861,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         const attachment = snapshot.attachment;
         edits.set(newNode, {
           note:snapshot.note,
+          tags:snapshot.tags,
+          newTagName:snapshot.newTagName,
           attachment:attachment && {...attachment, preview:attachment.file ? URL.createObjectURL(attachment.file) : null},
         });
       }
@@ -795,11 +887,13 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       while (draftNeedsWrite) {
         draftNeedsWrite = false;
         if (hasNewDraft()) {
-          const {note, attachment} = edits.get(newNode);
+          const {note, attachment, tags, newTagName} = edits.get(newNode);
           const revision = crypto.randomUUID();
           const draft = {
-            revision, note,
-            attachment:attachment && {file:attachment.file, path:attachment.path, name:attachment.name},
+            revision, note, tags, newTagName,
+            attachment:attachment && {
+              file:attachment.file, path:attachment.path, name:attachment.name, uploadId:attachment.uploadId,
+            },
           };
           await screenshotDraftTransaction(database, 'readwrite', store => store.put(draft, screenshotDraftKey));
           draftRevision = revision;
@@ -889,8 +983,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     const attachment = edit?.attachment;
     get('detail-media').hidden = !(item?.url || attachment);
     get('detail-divider').hidden = !(item?.url || attachment?.preview);
-    get('tag-controls').hidden = get('copy').hidden = get('delete').hidden = !item;
-    get('tag-add-label').hidden = Boolean(item?.tags?.length);
+    get('copy').hidden = get('delete').hidden = !item;
+    get('tag-controls').hidden = !item && !isNew;
+    get('tag-add-label').hidden = !get('tag-chips').hidden;
     get('assign-tags').disabled = writing || selecting;
     get('copy').disabled = !item || !(item.url || item.note.trim()) || !native.available || selectionBusy || writing;
     get('delete').disabled = !item || writing || selectionBusy || importBusy;
@@ -905,7 +1000,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('close').hidden = isNew || !mobile.matches;
     get('save').hidden = !isNew;
     get('back').disabled = get('close').disabled = saving === active;
-    get('save').disabled = writing || importBusy || !isNew || !hasNewDraft();
+    get('save').disabled = writing || importBusy || !isNew || Boolean(draftNoteError(edit?.note ?? '')) || !canSaveNewRecord();
     get('retry-attachment').hidden = !item || Boolean(item.url) || !attachment || !edit.error;
     get('retry-attachment').disabled = writing;
     const retryList = listReadFailed && !records.size;
@@ -946,7 +1041,8 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       const id = escapeHTML(item.id);
       const time = escapeHTML(timeText(item.created_at));
       const sequence = escapeHTML(item.sequence);
-      const summary = item.note.split(/\r?\n/).find(line => line.trim())?.trim() || '';
+      const line = item.note.split(/\r?\n/).find(line => line.trim())?.trim() || '';
+      const summary = line.length <= 160 ? line : line.slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '') + '…';
       const thumb = item.url
         ? `<img src="${escapeHTML(focusImageUrl(item.url))}" alt="" loading="lazy">`
         : `<span class="screenshot-text-thumb" aria-hidden="true">${icon('file')}</span>`;
@@ -993,7 +1089,9 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     get('detail-content').hidden = !visible;
     if (!visible) return;
     const chips = get('tag-chips');
-    const labels = item?.tags ?? [];
+    const edit = edits.get(active);
+    const labels = isNew ? [...(edit?.tags ?? [])] : item?.tags ?? [];
+    if (isNew && edit?.newTagName) labels.push({name:edit.newTagName});
     chips.hidden = !labels.length;
     const tagMarkup = labels.map(tag => screenshotTagChip(tag, escapeHTML)).join('');
     if (renderedTags !== tagMarkup) {
@@ -1002,7 +1100,6 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       paintScreenshotTagColors(chips);
     }
 
-    const edit = edits.get(active);
     const attachment = edit?.attachment;
     paintImage(get('preview'), focusImageUrl(item?.url));
     const pending = get('pending-preview');
@@ -1025,14 +1122,16 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     note.disabled = deleting === active || saving === active;
 
     const state = get('note-status');
-    const error = edit?.noteError || edit?.error || (isNew && hasNewDraft() ? draftError : '');
+    const error = draftNoteError(value) || edit?.noteError || edit?.error || (isNew && hasNewDraft() ? draftError : '');
     state.classList.toggle('error', Boolean(error));
     let status = '';
     if (edit?.attachmentWriting) status = draftText("正在保存图片…");
     else if (saving === active || (!isNew && edit?.note !== undefined)) status = draftText("正在保存…");
     else if (isNew && hasNewDraft()) status = draftWrite ? draftText("正在保留草稿…") : draftText("草稿已保留");
-    state.textContent = error || status;
-    state.title = state.textContent;
+    if (state.textContent !== (error || status)) {
+      state.textContent = error || status;
+      state.title = state.textContent;
+    }
   }
 
   function paintImage(image, url) {
@@ -1082,15 +1181,16 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
   async function saveNewRecord() {
     if (active !== newNode || get('save').disabled) return;
     const edit = edits.get(newNode);
-    const {note:value, attachment} = edit;
+    const {note:value, attachment, tags, newTagName} = edit;
+    const fields = {note:value ?? '', tag_ids:tags?.map(tag => tag.id), new_tag_name:newTagName};
     delete edit.error;
     saving = newNode;
     paint();
     try {
-      const item = attachment ? await savePicture(attachment, null, value?.trim() ? value : '') :
-        await post('create', {note:value});
+      const item = attachment ? await savePicture(attachment, null, fields) : await post('create', fields);
       mutation++;
       clearEdit(newNode);
+      if (newTagName) tagCatalog = undefined;
       if (active === newNode) active = item.id;
       storeSavedRecord(item);
       notify(draftText("记录已保存"));
@@ -1127,7 +1227,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
   }
 
-  async function saveNote(id) {
+  async function saveNote(id, leaving = document.hidden) {
     if (id === newNode) return;
     const edit = edits.get(id);
     if (edit?.note === undefined || edit.composing) return;
@@ -1136,16 +1236,19 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (edit.noteWriting || deleting === id) return edit.noteWriting;
 
     const value = edit.note;
-    edit.noteWriting = persistNote(id, edit, value);
+    if (draftNoteError(value)) return;
+    edit.noteWriting = persistNote(id, edit, value, leaving);
     if (active === id) paintDetail();
     return edit.noteWriting;
   }
 
-  async function persistNote(id, edit, value) {
+  async function persistNote(id, edit, value, leaving) {
     delete edit.noteError;
     try {
+      const body = JSON.stringify({id, note:value});
+      const keepalive = leaving && new Blob([body]).size <= 64 * 1024;
       const saved = await request('/api/draft/timeline/note', {
-        method:'POST', body:JSON.stringify({id, note:value}), keepalive:true,
+        method:'POST', body, keepalive,
       });
       mutation++;
       const record = recordFor(id);
@@ -1200,7 +1303,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (pendingPage) return pendingPage;
     if (more && nextBefore == null) return Promise.resolve();
     const listState = get('list-state');
-    if (!more && !records.size) listState.textContent = draftText("正在读取记录…");
+    if (!more && !records.size) listState.textContent = listState.title = draftText("正在读取记录…");
     loadingOlder = more;
     const params = new URLSearchParams();
     if (dateRange) {
@@ -1252,14 +1355,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       showNative(data.native);
       if (!more) {
         listReadFailed = false;
-        listState.textContent = '';
+        listState.textContent = listState.title = '';
       }
     }).catch(error => {
       if (controller.signal.aborted) return;
       if (more) olderPageFailed = true;
       else {
         listReadFailed = true;
-        listState.textContent = draftText("记录读取失败。") + error.message;
+        listState.textContent = listState.title = draftText("记录读取失败。") + error.message;
       }
     }).finally(() => {
       if (pageController !== controller) return;
@@ -1327,21 +1430,39 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     return type;
   }
 
-  function uploadPicture(file, id, note) {
+  function uploadPicture(file, id) {
     const headers = {'Content-Type':pictureType(file)};
-    if (note !== undefined) headers['X-Focus-Note'] = encodeURIComponent(note);
-    const params = new URLSearchParams({name:file.name});
+    const params = new URLSearchParams({filename:file.name});
     if (id) params.set('id', id);
     return request('/api/draft/import?' + params, {method:'POST', body:file, headers});
   }
 
-  function importPicturePath(path, id, note) {
+  function importPicturePath(path, id, fields) {
     const query = id ? '?id=' + encodeURIComponent(id) : '';
-    return request('/api/draft/import' + query, {method:'POST', body:JSON.stringify({path, note})});
+    return request('/api/draft/import' + query, {method:'POST', body:JSON.stringify({path, ...fields})});
   }
 
-  function savePicture(attachment, id, note) {
-    return attachment.file ? uploadPicture(attachment.file, id, note) : importPicturePath(attachment.path, id, note);
+  async function savePicture(attachment, id, fields) {
+    const {file, path} = attachment;
+    if (!file) return importPicturePath(path, id, fields);
+    if (!fields) return uploadPicture(file, id);
+    if (!attachment.uploadId) {
+      const params = new URLSearchParams({filename:file.name});
+      const staged = await request('/api/draft/uploads?' + params, {
+        method:'POST', body:file, headers:{'Content-Type':pictureType(file)},
+      });
+      attachment.uploadId = staged.upload_id;
+      queueDraftWrite();
+    }
+    try {
+      return await post('create', {...fields, upload_id:attachment.uploadId});
+    } catch (error) {
+      if (error.status === 404) {
+        delete attachment.uploadId;
+        queueDraftWrite();
+      }
+      throw error;
+    }
   }
 
   async function importPictures(files, paths = []) {
@@ -1376,7 +1497,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (edit.attachment?.preview) URL.revokeObjectURL(edit.attachment.preview);
     edit.attachment = attachment;
     delete edit.error;
-    if (attachment || edit.note !== undefined) edits.set(id, edit);
+    if (attachment || edit.note !== undefined || edit.tags?.length || edit.newTagName) edits.set(id, edit);
     else edits.delete(id);
     if (id === newNode) queueDraftWrite();
   }
@@ -1394,7 +1515,10 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
       const name = file?.name || path.split(/[\\/]/).at(-1).replace(/"$/, '');
       const preview = file ? URL.createObjectURL(file) : null;
       setAttachment(id, {file, path, name, preview});
-      if (id === newNode) paint();
+      if (id === newNode) {
+        paint();
+        tagDialog.focusAfterPicture();
+      }
       else void saveAttachment(id);
     } catch (error) {
       notify(draftText("添加图片失败。") + error.message, true);
@@ -1426,7 +1550,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     edit.note = note.value === previous && !edit.noteWriting && !edit.noteError ? undefined : note.value;
     delete edit.noteError;
     if (id === newNode) delete edit.error;
-    if (edit.note === undefined && !edit.attachment) edits.delete(id);
+    if (edit.note === undefined && !edit.attachment && !edit.tags?.length && !edit.newTagName) edits.delete(id);
     else edits.set(id, edit);
     if (active === newNode) {
       queueDraftWrite();
@@ -1625,7 +1749,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     }
     if (changed && !tagLoad) {
       tagError = '';
-      const load = request('/api/draft/tags');
+      const load = loadTags(true);
       tagLoad = load;
       load.then(({items}) => {
         if (tagLoad === load) tagChoices = items;
@@ -1716,11 +1840,14 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     tagFilterInput.focus();
     showTagOptions(true);
   });
-  mountTimelineTags(get, {request, escapeHTML, icon, confirmAction,
-    record: () => recordFor(active),
+  const tagDialog = mountTimelineTags(get, {request, loadTags, escapeHTML, icon, confirmAction,
+    record: () => active === newNode ? {
+      id:newNode, draft:true, tags:edits.get(newNode)?.tags, newTagName:edits.get(newNode)?.newTagName,
+    } : recordFor(active),
     refresh: (tags, tagNamesChanged) => {
       mutation++;
       if (tags) {
+        if (tagCatalog) tagCatalog = {...tagCatalog, items:tags};
         tagLoad = tagError = undefined;
         tagChoices = tags;
         const tagsById = new Map(tags.map(tag => [tag.id, tag]));
@@ -1746,12 +1873,25 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
         void loadPage();
       }
     },
-    save: async (item, ids, newName) => {
+    save: async (item, tags, newName) => {
+      if (item.draft) {
+        const edit = edits.get(newNode) ?? {};
+        edit.tags = tags;
+        edit.newTagName = newName;
+        delete edit.error;
+        edits.set(newNode, edit);
+        queueDraftWrite();
+        paint();
+        return tags;
+      }
+      const ids = tags.map(tag => tag.id);
       const saved = await post('tags', {id:item.id, tag_ids:ids, new_tag_name:newName});
       mutation++;
       const current = recordFor(item.id) ?? item;
       storeSavedRecord({...current, tags:saved.tags});
+      if (newName) tagCatalog = undefined;
       paint();
+      return saved.tags;
     },
   });
   get('attach').addEventListener('click', () => {
@@ -1824,7 +1964,7 @@ function mountScreenshotTimeline(root, {request, notify, escapeHTML, emptyState,
     if (document.hidden) void saveNote(active);
   });
   window.addEventListener('beforeunload', event => {
-    void saveNote(active);
+    void saveNote(active, true);
     const dirtyExisting = [...edits].some(([id, edit]) => id !== newNode && (edit.note !== undefined || edit.attachment));
     const dirtyDraft = draftWrite || saving === newNode || (draftError && hasNewDraft());
     if (!dirtyExisting && !dirtyDraft && !viewer.hasChanges()) return;
