@@ -306,26 +306,55 @@ async fn browser_request(AxumState(app): AxumState<AppHandle>, request: Request)
             "image/png" | "image/jpeg" | "image/gif" | "image/bmp" | "image/x-ms-bmp"
         )
     });
-    if parts.method == Method::POST && !(binary || mime.as_deref() == Some("application/json")) {
-        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    let accepted = if binary {
+        matches!(path, "/api/draft/import" | "/api/draft/uploads")
+            || path == "/api/draft/timeline/image" && mime.as_deref() == Some("image/png")
+    } else {
+        path != "/api/draft/uploads" && mime.as_deref() == Some("application/json")
+    };
+    if parts.method == Method::POST && !accepted {
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            axum::Json(json!({
+                "error":"不支持此接口的请求格式"
+            })),
+        )
+            .into_response();
     }
     let limit = if binary {
         MAX_IMAGE_BYTES
     } else if path == "/api/draft/timeline/image" {
         MAX_IMAGE_BYTES.div_ceil(3) * 4 + 2 * 1024 * 1024 + 1024
+    } else if matches!(
+        path,
+        "/api/draft/timeline/create" | "/api/draft/timeline/note" | "/api/draft/import"
+    ) {
+        512 * 1024
     } else {
         64 * 1024
     };
     let Ok(body) = to_bytes(body, limit).await else {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            axum::Json(json!({
+                "error":"请求体过大"
+            })),
+        )
+            .into_response();
     };
     let content = if binary {
         Some(STANDARD.encode(body))
     } else if !body.is_empty() {
-        let Ok(text) = String::from_utf8(body.to_vec()) else {
-            return StatusCode::BAD_REQUEST.into_response();
+        let Ok(text) = std::str::from_utf8(&body) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(json!({
+                    "error":"请求体须为 UTF-8"
+                })),
+            )
+                .into_response();
         };
-        Some(text)
+        Some(text.to_owned())
     } else {
         None
     };

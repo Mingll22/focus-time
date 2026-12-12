@@ -22,7 +22,7 @@ function mountHotkeySettings(form, {request, onUpdate}) {
   }
 
   function showFeedback(message, error = false) {
-    feedback.textContent = message;
+    feedback.textContent = feedback.title = message;
     feedback.classList.toggle('error', error);
   }
 

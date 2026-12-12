@@ -256,6 +256,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
   dialog.innerHTML = `
     <div class="screenshot-viewer-head">
       <span data-viewer="name"></span>
+      <span class="screenshot-editor-error inline-feedback" role="status"></span>
       <div class="screenshot-actions">
         ${control('close',editorText("关闭"),icon('close'))}
         ${control('save',editorText("保存涂鸦"),icon('save'),'disabled hidden','editor-confirm')}
@@ -291,8 +292,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
             'aria-pressed="false" hidden','editor-font-size')).join('')}
         </div>
       </div>
-    </div>
-    <div class="screenshot-editor-error" role="status"></div>`;
+    </div>`;
   const get = key => dialog.querySelector('[data-viewer="' + key + '"]');
   const stage = dialog.querySelector('.screenshot-editor-stage');
   const stack = dialog.querySelector('.screenshot-image-stack');
@@ -665,7 +665,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
     finishText();
     if (!allowUnchanged && !undoActions.length) return;
     busy = true;
-    error.textContent = '';
+    error.textContent = error.title = '';
     paintTools();
     const output = document.createElement('canvas');
     try {
@@ -680,7 +680,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
       undoActions.length = 0;
       dialog.close();
     } catch (reason) {
-      error.textContent = editorText("保存涂鸦失败。") + reason.message;
+      error.textContent = error.title = editorText("保存涂鸦失败。") + reason.message;
     } finally {
       output.width = output.height = 0;
       busy = false;
@@ -757,7 +757,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
     const session = opening = {};
     editing = annotate;
     ready = busy = false;
-    error.textContent = '';
+    error.textContent = error.title = '';
     image.alt = editorText("截图");
     image.hidden = base.hidden = true;
     get('name').textContent = label;
@@ -793,7 +793,7 @@ function mountScreenshotViewer(dialog, {onLoad, onSave, confirmAction, allowUnch
       layout();
       paintTools();
     } catch (reason) {
-      if (opening === session && dialog.open) error.textContent = editorText("无法读取截图。") + reason.message;
+      if (opening === session && dialog.open) error.textContent = error.title = editorText("无法读取截图。") + reason.message;
     }
   }
   return {open, hasChanges};

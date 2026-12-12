@@ -105,6 +105,7 @@ fn with_worker(app: &AppHandle, action: impl FnOnce(&mut Worker) -> Result<()>) 
 fn launch(app: &AppHandle) -> Result<Worker> {
     let executable = env::current_exe()?.with_file_name("focus-time-capture.exe");
     let mut child = Command::new(executable)
+        .arg(&app.state::<State>().taskbar_app_id)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

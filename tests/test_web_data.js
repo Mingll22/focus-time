@@ -20,10 +20,17 @@ for(const isDesktop of [true,false]){
 const model={view:'analysis',range:'7',start:'2026-10-17',end:'2026-10-23',today:'2026-10-23',year:2026,half:2};
 const requests=[],painted=[];
 const {focusText, focusLanguage}=require("../web/locale.js");
-const context=vm.createContext({focusText,focusLanguage,model,AbortController,Date,Map,Set,Promise,
+const clock={textContent:''};
+let monotonicTime=5000,wallTime=10000,tick=null,tickDelay=0;
+const context=vm.createContext({focusText,focusLanguage,model,AbortController,Map,Set,Promise,
+  Date:class extends Date{static now(){return wallTime;}},
+  document:{hidden:false},
+  performance:{now:()=>monotonicTime},
+  clearTimeout:()=>{tick=null;},
+  setTimeout:(callback,delay)=>{tick=callback;tickDelay=delay;return 1;},
   paint:()=>painted.push(model.summary?.tag),
   requestAnimationFrame:setImmediate,cancelAnimationFrame:clearImmediate,
-  paintEvents:()=>{},paintStatus:()=>{},notify:()=>{},$:()=>null,
+  paintEvents:()=>{},paintStatus:()=>{},notify:()=>{},$:selector=>selector==='#session-clock'?clock:null,
   request:(url,options,signal)=>new Promise((resolve,reject)=>requests.push({url,signal,resolve,reject})),
 });
 vm.runInContext(`let loadGeneration=0,statusGeneration=0,eventRequest,actionBusy=false;
@@ -33,14 +40,49 @@ const reportURL=(a,b,inputs=false)=>'/api/report?start='+a+'&end='+b+(inputs?'&i
 `+source.slice(source.indexOf('function halfYearRange('),source.indexOf('function paintHeatmap('))+
 source.slice(source.indexOf('const loadedURLs='),source.indexOf('async function refreshStatus(')),context);
 vm.runInContext(source.slice(source.indexOf('const eventLimit='),source.indexOf('const eventLabels=')),context);
-vm.runInContext(source.slice(source.indexOf('async function refreshStatus('),source.indexOf('async function route('))+
+vm.runInContext(source.match(/^const clockText = .*$/m)[0]+'\n'+
+  source.slice(source.indexOf('let sessionSampleAt='),source.indexOf('function paintStatus('))+
+  source.slice(source.indexOf('async function refreshStatus('),source.indexOf('async function route('))+
   source.slice(source.indexOf('async function toggle('),source.indexOf('async function exportCSV(')),context);
 
 async function flush(){
   await new Promise(resolve=>setImmediate(resolve));
   await new Promise(resolve=>setImmediate(resolve));
 }
+function checkSessionClock(){
+  const status={session_seconds:89,last_sample:8.75};
+  context.setStatusSnapshot(status);
+  context.paintSessionClock(status.session_seconds,true);
+  assert.equal(clock.textContent,'00:01:30','Use the accumulated time and age of the latest sample');
+  assert.equal(tickDelay,750,'Schedule the next displayed second');
+  monotonicTime+=tickDelay;
+  tick();
+  assert.equal(clock.textContent,'00:01:31');
+  monotonicTime+=3400;
+  tick();
+  assert.equal(clock.textContent,'00:01:34','A late callback accounts for the elapsed time');
+
+  context.paintSessionClock(94,false);
+  assert.equal(clock.textContent,'00:01:34');
+  assert.equal(tick,null,'Pause freezes the server-confirmed count');
+  context.paintSessionClock(null,false);
+  assert.equal(clock.textContent,'--:--:--','Unavailable sessions show the existing placeholder');
+
+  wallTime+=4000;
+  context.setStatusSnapshot({session_seconds:94,last_sample:14});
+  context.paintSessionClock(94,true);
+  monotonicTime+=tickDelay;
+  tick();
+  assert.equal(clock.textContent,'00:01:35','Resume continues from the updated server count');
+  context.document.hidden=true;
+  tick();
+  assert.equal(tick,null,'Background pages stop scheduling display updates');
+  context.document.hidden=false;
+  assert.equal(requests.length,0,'The clock needs no additional requests');
+}
+
 async function run(){
+  checkSessionClock();
   const first=context.loadData();
   assert.equal(requests.length,3);
   assert(!requests.some(r=>r.url.includes('/api/activity')||r.url.includes('inputs=1')));

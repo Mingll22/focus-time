@@ -22,7 +22,9 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     DAY_SECONDS, date, midnight,
-    timeline::{Creation, Fields, Filter, ImageChange, ImageData, MAX_NOTE, Node, Timeline, blank},
+    timeline::{
+        Creation, Fields, Filter, ImageChange, ImageData, MAX_KEYWORD, Node, Timeline, blank,
+    },
 };
 
 const INLINE_BYTES: usize = 8 * 1024 * 1024;
@@ -344,7 +346,7 @@ impl Mcp {
         ensure!(limit <= maximum, "limit 超出允许范围");
         let keyword = text(arguments, "keyword")?;
         ensure!(
-            keyword.is_none_or(|value| value.chars().count() <= MAX_NOTE),
+            keyword.is_none_or(|value| value.chars().count() <= MAX_KEYWORD),
             "关键词太长"
         );
         let page = self.timeline.list(Filter {
