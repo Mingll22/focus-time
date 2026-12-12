@@ -994,6 +994,24 @@ async function applyFocusSettings(){
     if(queuedFocusSettings.size)void applyFocusSettings();
   }
 }
+let sessionSampleAt=null,sessionClockTimer;
+function setStatusSnapshot(status){
+  model.status=status;
+  // Transfer the sample's age to the monotonic clock used for display.
+  sessionSampleAt=Number.isFinite(status.last_sample)
+    ? performance.now()-Math.max(0,Date.now()-status.last_sample*1000)
+    : null;
+}
+function paintSessionClock(seconds,running){
+  clearTimeout(sessionClockTimer);
+  const clock=$('#session-clock');
+  if(!clock||document.hidden)return;
+  const ticking=seconds!=null&&running&&sessionSampleAt!=null;
+  const elapsed=ticking?Math.max(0,performance.now()-sessionSampleAt):0;
+  const text=clockText(seconds==null?null:seconds+elapsed/1000);
+  if(clock.textContent!==text)clock.textContent=text;
+  if(ticking)sessionClockTimer=setTimeout(()=>paintSessionClock(seconds,running),Math.ceil(1000-elapsed%1000));
+}
 function paintStatus(){
   syncSettingsForm();
   const s=model.status;
@@ -1012,6 +1030,9 @@ function paintStatus(){
   action.disabled=actionBusy||connecting;
   const version=$('#app-version');
   if(version)version.textContent=s?.version||'—';
+  const focusSession=state==='active'||paused;
+  const started=unavailable?null:focusSession?s.session_started_at??(paused?null:s.state_since):s.state_since;
+  paintSessionClock(focusSession&&started!=null?s.session_seconds:null,state==='active');
   if(!$('#session-label'))return;
   const sec=model.todayReport?.total_seconds,goal=s?.settings.daily_goal_minutes;
   const ratio=sec!=null&&goal?sec/(goal*60):null;
@@ -1019,12 +1040,9 @@ function paintStatus(){
   $('#goal-arc').setAttribute('opacity',ratio>0?'1':'0');
   $('#goal-arc').setAttribute('stroke-dasharray',`${Math.min(1,ratio??0)*540.354} 541`);
   markup('#goal-foot',`<span>${focusText("目标 {0}", (goal?fmt(goal*60):'—'))}</span><span>${focusText("完成度")} <b>${ratio===null?'—':Math.round(ratio*100)+'%'}</b></span>`);
-  const focusSession=state==='active'||paused;
-  const started=unavailable?null:focusSession?s.session_started_at??(paused?null:s.state_since):s.state_since;
   const timeLabel=state==='away'?focusText("离开于"):state==='locked'?focusText("锁屏于"):focusText("开始于");
   $('#session-indicator').className=`dot ${connecting?'offline':unavailable?'error':state}`;
   $('#session-label').textContent=focusSession?focusText("本次专注"):title;
-  $('#session-clock').textContent=clockText(focusSession&&started!=null?s.session_seconds:null);
   $('#session-info').textContent=started!=null?`${timeLabel} ${timeText(started)}`:'—';
 }
 function dayPeriods(report){
@@ -1346,7 +1364,7 @@ async function refreshStatus(){
     const s=await request('/api/status');
     if(s.app!=='focus-time')throw new Error(focusText("服务标识不匹配"));
     if(generation!==statusGeneration)return;
-    model.status=s;model.connected=true;
+    setStatusSnapshot(s);model.connected=true;
   }catch{
     if(generation!==statusGeneration)return;
     model.connected=false;
@@ -1632,7 +1650,7 @@ async function toggle(){
   actionBusy=true;statusGeneration++;paintStatus();
   try{
     const paused=model.status.settings.paused;
-    model.status=await request(paused?'/api/resume':'/api/pause',{method:'POST',body:'{}'});
+    setStatusSnapshot(await request(paused?'/api/resume':'/api/pause',{method:'POST',body:'{}'}));
     if(model.view==='overview'&&model.selectedDay===model.today)void loadData({refresh:true});
   }catch(exc){notify(focusText("操作失败：")+exc.message,true);await refreshStatus();}
   finally{actionBusy=false;paintStatus();}
@@ -1698,7 +1716,18 @@ async function statusLoop(){
   }
 }
 async function reportLoop(){clearTimeout(reportTimer);if(document.hidden)return;const today=isoToday();if(today!==model.today){const followingToday=model.selectedDay===model.today&&location.hash==='#overview';model.today=today;if(followingToday)model.selectedDay=today;if(model.range!=='custom'&&(model.view!=='overview'||followingToday)){model.end=today;model.start=model.range==='year'?`${today.slice(0,4)}-01-01`:addDays(today,1-Number(model.range));}renderShell();if(model.view==='behavior'&&model.range!=='custom')void loadEvents(true);}if(model.view==='draft')await screenshotTimeline?.refreshVisible();else if(!dataRequests.size)await loadData({refresh:true});reportTimer=setTimeout(reportLoop,15000);}
-document.addEventListener('visibilitychange',()=>{clearTimeout(statusTimer);clearTimeout(reportTimer);if(document.hidden){cancelDataRequests();}else{void statusLoop();void reportLoop();}});
+document.addEventListener('visibilitychange',()=>{
+  clearTimeout(statusTimer);
+  clearTimeout(reportTimer);
+  if(document.hidden){
+    clearTimeout(sessionClockTimer);
+    sessionSampleAt=null;
+    cancelDataRequests();
+  }else{
+    void statusLoop();
+    void reportLoop();
+  }
+});
 addEventListener('hashchange',()=>void route());
 void route().catch(error => {
   window.focusStartupError = error.message;
