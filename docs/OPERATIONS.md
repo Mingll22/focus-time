@@ -6,9 +6,25 @@ Windows 客户端负责日常采集、截图和统计，通过桌面或开始菜
 
 Windows x64 桌面安装程序从 [GitHub Releases](https://github.com/Mingll22/focus-time/releases) 下载，当前用户安装。应用和安装程序的 Authenticode 状态以该 Release 的发布说明及 `Get-AuthenticodeSignature` 为准。WebView2 缺失时由安装程序运行 Microsoft Evergreen bootstrapper。
 
-应用默认使用 `%LOCALAPPDATA%\com.mingll.focus-time`。更新前从托盘退出并准备完整备份。卸载时保留应用数据可在重装后继续使用。同一用户下安装可以复用目录中的数据库、截图和设置。
+当前用户的正式程序安装在 `%LOCALAPPDATA%\Focus Time`，个人数据默认保存在 `%LOCALAPPDATA%\com.mingll.focus-time`。开发检出、`.runtime` 和构建目录只用于开发与预览。更新前从托盘退出并准备完整备份。卸载时保留应用数据可在重装后继续使用。同一用户下安装可以复用目录中的数据库、截图和设置。
 
 桌面版登录自启由设置开关控制，通过当前用户 Run 项以 `--background` 启动。正常退出从托盘操作。Windows 应用重启由 WER 处理，适用于至少运行 60 秒后发生的未处理异常或无响应，且可以需要用户同意。任务管理器终止、正常退出和系统更新不适用本应用的恢复注册。[Windows RegisterApplicationRestart](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-registerapplicationrestart)
+
+### 安装、升级和迁移
+
+桌面安装时选用上述当前用户目录。维护人员在 PowerShell 中可用仓库的安装脚本。先从对应 Release 下载 x64 安装包与 `SHA256SUMS`，核对版本、文件名与来源。升级前从托盘退出客户端和预览，等截图组件退出，完成下节的备份后再安装。
+
+```powershell
+$setup = Read-Host '安装包完整路径'
+$sha256 = Read-Host '该安装包在 SHA256SUMS 中的 64 位校验值'
+.\desktop\install-windows.ps1 -Installer $setup -Sha256 $sha256
+```
+
+脚本固定安装目录，校验安装包、安装版本、卸载和下次更新的目录以及登录启动项。加 `-WhatIf` 可只做安装前检查。安装后按原使用方式启动。
+
+如果旧版安装在临时目录，先记录登录自启、运行状态和快捷方式，保留同版本安装包，退出后完成备份。用 Windows「已安装的应用」卸载旧版，保留应用数据。安装程序可能记住旧路径，请用上述脚本安装同一版本。卸载会移除登录启动项，重装后在设置中恢复原开关。迁移失败时保留旧目录和备份，使用同版本安装包恢复，程序路径变化无需回写数据库。
+
+验收时核对桌面及开始菜单快捷方式、卸载登记和已启用的登录命令。主程序和 `focus-time-capture.exe` 应从同一正式目录运行，原数据目录只由一个主实例采集。按原设置检查采样、截图记录和已开启的本机服务，确认后再清理旧检出。
 
 ### 导出、备份和重算
 

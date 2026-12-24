@@ -31,7 +31,7 @@ Set-Location desktop
 .\build-windows.ps1
 ```
 
-本机 Release 构建输出到 `desktop/target/x86_64-pc-windows-msvc/release/`，安装包在其 `bundle/nsis/` 下。
+本机 Release 构建输出到 `desktop/target/x86_64-pc-windows-msvc/release/`，安装包在其 `bundle/nsis/` 下。开发预览直接运行独立实例，避免用安装包把当前用户的正式安装登记到检出中。已发布版本的安装与更新见[正式运行与维护](OPERATIONS.md#安装升级和迁移)。
 
 ## 测试
 
